@@ -11,6 +11,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.net.ConnectException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -20,19 +21,24 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.osgi.util.NLS;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.client.SonarConnection;
+import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.provider.IIssueProvider;
+import ru.jimmo.edt.sonarq.core.provider.ServerIssueProvider;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
 
@@ -144,7 +150,8 @@ public class RefreshIssuesJobTest
         provider.failure = new SonarServerException(500, "boom");
         RefreshResult result = run(provider, new ProjectBinding("p", "", ""), null);
         assertTrue(result.isError());
-        assertEquals("boom", result.errorMessage());
+        assertEquals(NLS.bind(Messages.ServerFailure_ServerError, "500") + System.lineSeparator() + "boom",
+            result.errorMessage());
     }
 
     @Test
@@ -194,7 +201,40 @@ public class RefreshIssuesJobTest
         provider.failure = new SonarServerException(401, "HTTP 401");
         RefreshResult result = run(provider, new ProjectBinding("p", "", ""), null);
         assertTrue(result.isError());
-        assertEquals(NLS.bind(Messages.IssuesView_Status_AuthError, "401"), result.errorMessage());
+        assertEquals(NLS.bind(Messages.IssuesView_Status_AuthError, "401"),
+            SonarIssuesView.headlineOf(result.errorMessage()));
+    }
+
+    /** Regression test: a transport failure without a message was taken for a success. */
+    @Test
+    public void failureWithoutAMessageIsReportedAsAnError() throws Exception
+    {
+        FakeProvider provider = new FakeProvider();
+        provider.failure = new SonarServerException((String)null, new ConnectException());
+        RefreshResult result = run(provider, new ProjectBinding("p", "", ""), null);
+        assertTrue(result.isError());
+        assertFalse(result.errorMessage().isBlank());
+    }
+
+    /** Cancelling the job must reach a request that is already waiting for the server. */
+    @Test(timeout = 60_000)
+    public void cancellingTheJobAbortsAStalledRequest() throws Exception
+    {
+        try (StubSonarServer server = new StubSonarServer();
+            SonarHttpClient client = new SonarHttpClient(SonarConnection.of(server.url(), "t", 50)))
+        {
+            server.stall("/api/navigation/global");
+            AtomicReference<RefreshResult> result = new AtomicReference<>();
+            RefreshIssuesJob job = new RefreshIssuesJob(new ServerIssueProvider(client), project,
+                new ProjectBinding("p", "", ""), null, result::set);
+            job.schedule();
+            assertTrue(server.awaitStalled());
+            job.cancel();
+            assertTrue("the job must stop long before the timeout",
+                job.join(5_000, new NullProgressMonitor()));
+            assertEquals(IStatus.CANCEL, job.getResult().getSeverity());
+            assertNull(result.get());
+        }
     }
 
     /**
