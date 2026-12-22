@@ -271,6 +271,19 @@ public class ServerIssuesLoaderTest
         assertEquals(FailureKind.NOT_FOUND, layer.failure());
     }
 
+    /** As when the branch is deleted between the choice of the scope and the load of its issues. */
+    @Test
+    public void aMissingBranchIsNotAMissingProject() throws Exception
+    {
+        project.analysesStatus = 404;
+        project.server.respond("/api/project_branches/list", 200, "{\"branches\":[]}");
+        project.server.on("/api/components/show", exchange -> StubSonarServer.answer(exchange,
+            StubProject.query(exchange).containsKey("branch") ? 404 : 200, "{\"component\":{\"key\":\"trade\"}}"));
+        LoadedLayer layer = load(BRANCH_ONLY).baseline();
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.BRANCH_NOT_FOUND, layer.failure());
+    }
+
     @Test
     public void withRefusedAnalysesAnEmptyListProvesNothing() throws Exception
     {

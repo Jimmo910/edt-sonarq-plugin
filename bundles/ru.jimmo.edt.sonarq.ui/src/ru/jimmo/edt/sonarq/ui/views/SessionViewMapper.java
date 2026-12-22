@@ -198,9 +198,9 @@ public final class SessionViewMapper
             case INVALID_TOKEN, UNAUTHORIZED -> ConnectionStatus.Kind.DENIED;
             case NOT_ANALYSED -> ConnectionStatus.Kind.NOT_ANALYSED;
             case INVALID_URL, URL_WITH_CREDENTIALS, TLS, INTERRUPTED, REDIRECTED, FORBIDDEN, NOT_FOUND,
-                ANALYSES_REFUSED, RATE_LIMITED, REJECTED, SERVER_ERROR, NOT_SONARQUBE, CERTIFICATE_ISSUER,
-                CERTIFICATE_EXPIRED, CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER ->
-                ConnectionStatus.Kind.FAILED;
+                BRANCH_NOT_FOUND, ANALYSES_REFUSED, RATE_LIMITED, REJECTED, SERVER_ERROR, NOT_SONARQUBE,
+                CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED, CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST,
+                CERTIFICATE_FILE, OTHER -> ConnectionStatus.Kind.FAILED;
         };
         return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure, subject));
     }
