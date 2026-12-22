@@ -460,7 +460,8 @@ public class IssuesPresenterTest
     @Test
     public void aModuleOfThisSessionWithoutAResultIsNotCalledClean()
     {
-        ViewInput input = unchecked().withEditedOnly(Set.of(Samples.ORDER, Samples.ORDERS), ChangesProblem.NO_GIT);
+        ViewInput input = unchecked().withEditedOnly(Set.of(Samples.ORDER, Samples.ORDERS), ChangesProblem.NO_GIT)
+            .withModules(Set.of(Samples.ORDER, Samples.ORDERS), Set.of());
         FileIssues checked =
             Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
         ViewModel model =
@@ -471,6 +472,82 @@ public class IssuesPresenterTest
 
         ViewModel nothing = mine(input.withSnapshot(ProjectIssuesSnapshot.EMPTY));
         assertEquals("Проверяем ваши изменения", nothing.page().title());
+    }
+
+    /** Two changed modules: one is clean, about the other one the live analysis has said nothing. */
+    private static List<ViewInput> oneUnread()
+    {
+        FileIssues checked =
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        Set<String> both = Set.of(Samples.ORDER, Samples.ORDERS);
+        ViewInput alone = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(checked)));
+        ViewInput listed = Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(),
+            List.of(Samples.file(Samples.ORDER, LiveState.COMPLETE, 0, List.of()))));
+        return List.of(alone.withEditedOnly(both, ChangesProblem.NO_GIT), alone.withChanges(ChangeScope.of(both)),
+            listed.withEditedOnly(both, ChangesProblem.NO_GIT), listed.withChanges(ChangeScope.of(both)));
+    }
+
+    @Test
+    public void aChangedModuleWithoutAResultIsNeverCalledClean()
+    {
+        for (ViewInput unread : oneUnread())
+        {
+            ViewInput input =
+                unread.withOpenFile(Samples.ORDERS).withModules(Set.of(Samples.ORDER, Samples.ORDERS), Set.of());
+            for (LiveStatus live : List.of(LiveStatus.READY, LiveStatus.PREPARING))
+            {
+                ViewModel model = mine(input.withLive(live));
+                assertEquals("Проверяем ваши изменения", model.page().title());
+                assertEquals("Проверка 1 модуля не закончена.", model.shortStatus());
+                assertEquals("Проверяем этот модуль", module(input.withLive(live)).title());
+            }
+            for (LiveStatus live : List.of(LiveStatus.failed("Не хватило памяти"), LiveStatus.OFF))
+            {
+                PageModel page = mine(input.withLive(live)).page();
+                assertEquals("Проверка не закончена", page.title());
+                assertEquals(List.of("Проверено модулей: 1 из 2."), page.lines());
+                assertEquals("Проверка не закончена", module(input.withLive(live)).title());
+            }
+            for (LiveStatus live : List.of(LiveStatus.READY, LiveStatus.PREPARING, LiveStatus.failed(null),
+                LiveStatus.OFF, LiveStatus.DISABLED))
+            {
+                for (IssuesTab tab : IssuesTab.values())
+                {
+                    ViewModel model = presenter.present(input.withLive(live), ViewChoices.DEFAULT.withTab(tab));
+                    for (String clean : List.of("В ваших изменениях замечаний нет", "В этом модуле замечаний нет",
+                        "В модулях, изменённых в этом сеансе, замечаний нет", "В проекте замечаний нет"))
+                    {
+                        assertFalse(live + " " + tab, clean.equals(model.page().title()));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void anUnsavedModuleIsNotCalledCleanBeforeTheChangesAreKnown()
+    {
+        ViewInput input = Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of()))
+            .withUnknownChanges(ChangesProblem.CALCULATING).withModules(Set.of(Samples.ORDERS), Set.of());
+        assertEquals("Проверяем этот модуль", module(input).title());
+        assertEquals("На сервере замечаний к проекту нет",
+            presenter.present(input.withLive(LiveStatus.DISABLED), WHOLE).page().title());
+        assertTrue(module(input.withLive(LiveStatus.DISABLED)).title().startsWith("На сервере замечаний к"));
+    }
+
+    @Test
+    public void leftOutModulesCountAsNotChecked()
+    {
+        String note = "Проверяем на лету первые 1 изменённых модулей из 2";
+        for (ViewInput unread : oneUnread())
+        {
+            ViewModel model = mine(unread.withModules(Set.of(Samples.ORDER), Set.of(Samples.ORDERS))
+                .withLive(new LiveStatus(LiveStatus.Kind.READY, note)));
+            assertEquals("Проверка не закончена", model.page().title());
+            assertEquals(List.of("Проверено модулей: 1 из 2.", note + "."), model.page().lines());
+            assertTrue(model.status(), model.status().startsWith("Проверка 1 модуля не закончена."));
+        }
     }
 
     @Test

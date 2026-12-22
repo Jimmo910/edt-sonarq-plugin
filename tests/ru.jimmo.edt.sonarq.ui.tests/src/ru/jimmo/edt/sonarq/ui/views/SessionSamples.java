@@ -66,7 +66,7 @@ final class SessionSamples
     static ChangesState changes(int modules, int analysed)
     {
         return new ChangesState(true, null, ChangeScope.of(Set.of(Samples.ORDERS, Samples.ORDER)), Set.of(), modules,
-            analysed);
+            analysed, Set.of(Samples.ORDERS, Samples.ORDER), Set.of());
     }
 
     static EngineStatus off(EngineStatus.OffReason reason)
@@ -91,7 +91,7 @@ final class SessionSamples
             new ScopeState(null, List.of(), List.of(), List.of(), null, null, null),
             new ListState(ListState.Kind.EMPTY, null, null, ""), READY);
         ChangesState changes = new ChangesState(true, LocalChanges.Problem.NO_REPOSITORY, ChangeScope.unknown(), edited,
-            edited.size(), edited.size());
+            edited.size(), edited.size(), edited, Set.of());
         return new SessionState(state.project(), null, state.binding(), state.scope(), state.list(), changes,
             state.engine(), null);
     }

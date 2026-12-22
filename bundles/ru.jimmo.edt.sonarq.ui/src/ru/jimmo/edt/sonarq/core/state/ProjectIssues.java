@@ -265,7 +265,8 @@ public final class ProjectIssues
 
     /**
      * Sets the current text of a locally changed file and awaits its live result. Until the result arrives, the
-     * previous one is shown as stale. A file is added with its first text and stays until {@link #closeFile}.
+     * previous one is shown as stale. A file is added with its first text and stays until {@link #closeFile}. A
+     * deleted file that gets a text is another file: nothing known about the deleted one is used for it.
      *
      * @param path the project-relative path, not {@code null}
      * @param text the text, not {@code null}
@@ -400,12 +401,17 @@ public final class ProjectIssues
         {
             WorkingFile file = files.get(path);
             boolean presenceChanged = file == null || file.deleted() != (text == null);
-            WorkingFile updated = (file != null ? file : WorkingFile.added(path, ++lastLifetime))
-                .withText(text, changedLines);
+            boolean known = file != null && (text == null || !file.deleted());
+            WorkingFile base = known ? file : WorkingFile.added(path, ++lastLifetime);
+            WorkingFile updated = text != null ? base.withText(text, changedLines) : base.withoutText();
             files.put(path, updated);
             dirty.add(path);
             if (presenceChanged)
             {
+                if (file != null)
+                {
+                    markOwnersDirty(file);
+                }
                 markOwnersDirty(updated);
             }
             ticket = ticket(updated);

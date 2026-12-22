@@ -277,6 +277,8 @@ public class ProjectSessionLiveTest
         assertEquals(5, changes.modules());
         assertEquals(2, changes.analysed());
         assertEquals(3, changes.leftOut());
+        assertEquals(2, changes.chosen().size());
+        assertEquals("the rest is known by name", 3, changes.skipped().size());
         assertEquals(2, kit.asked().stream().distinct().count());
 
         kit.edit(SessionKit.C, MORE);
@@ -422,6 +424,85 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aSavedTextThatCannotBeReadLeavesNoResult() throws Exception
+    {
+        kit.activate();
+        for (boolean git : new boolean[] { true, false })
+        {
+            if (!git)
+            {
+                loseGit();
+            }
+            kit.host.unreadable.clear();
+            kit.save(SessionKit.C, "// nothing " + git + "\n");
+            kit.scan();
+            assertEquals(LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+            assertEquals(Set.of(SessionKit.C), kit.session.state().changes().chosen());
+
+            kit.host.unreadable.add(SessionKit.C);
+            kit.save(SessionKit.C, MORE + "// " + git + "\n");
+            kit.scan();
+            assertNull("the result belongs to another text", kit.file(SessionKit.C));
+            assertEquals(Set.of(SessionKit.C), kit.session.state().changes().skipped());
+            assertEquals(Set.of(), kit.session.state().changes().chosen());
+        }
+
+        kit.host.unreadable.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("tried again", LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+        assertTrue(liveIssues(SessionKit.C).contains("live@4"));
+        assertEquals(Set.of(SessionKit.C), kit.session.state().changes().chosen());
+    }
+
+    @Test
+    public void aSaveKeepsTheResultUntilTheNewTextIsRead() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.C, "// nothing\n");
+        kit.scan();
+        LiveState[] seen = new LiveState[1];
+        kit.host.afterText.set(() -> seen[0] = kit.file(SessionKit.C).liveState());
+        kit.save(SessionKit.C, "// nothing\n");
+        assertEquals(LiveState.COMPLETE, seen[0]);
+        assertEquals(LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+    }
+
+    @Test
+    public void aModuleGitToldOfIsKnownToBeDeletedAtOnce() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.A, MORE);
+        kit.scan();
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
+        kit.scheduler.run();
+        assertEquals("not a module that cannot be read", Set.of(), kit.session.state().changes().skipped());
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+
+        kit.scan();
+        kit.save(SessionKit.A, MORE);
+        assertEquals("and to be back", Set.of(SessionKit.A), kit.session.state().changes().chosen());
+        assertEquals(List.of("live@4"), liveIssues(SessionKit.A));
+    }
+
+    @Test
+    public void aModuleCreatedAgainShowsNothingOfTheDeletedOne() throws Exception
+    {
+        kit.activate();
+        loseGit();
+        kit.save(SessionKit.A, MORE);
+        assertEquals(List.of("live@4"), liveIssues(SessionKit.A));
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
+        kit.scheduler.run();
+
+        kit.save(SessionKit.A, "PARSE\n" + MORE);
+        assertEquals(LiveState.FAILED, kit.file(SessionKit.A).liveState());
+        assertEquals(List.of(), liveIssues(SessionKit.A));
+    }
+
+    @Test
     public void withoutGitAMovedModuleKeepsItsIssues() throws Exception
     {
         kit.activate();
@@ -434,6 +515,61 @@ public class ProjectSessionLiveTest
         assertEquals(List.of("a2@2"), kit.shown(moved));
         assertEquals(List.of(), kit.shown(SessionKit.A));
         assertEquals(Set.of(moved), edited());
+    }
+
+    private void move(String from, String to) throws IOException
+    {
+        kit.repository.write(to, Files.readString(kit.repository.root().resolve(from)));
+        Files.delete(kit.repository.root().resolve(from));
+        kit.session.filesChanged(new FileChanges(Set.of(), Set.of(), Map.of(to, from), true));
+        kit.scheduler.run();
+    }
+
+    @Test
+    public void aModuleMovedOutOfTheSourcesIsDeletedAndOneMovedIntoThemIsNew() throws Exception
+    {
+        kit.activate();
+        for (String module : List.of(SessionKit.A, SessionKit.B))
+        {
+            if (module.equals(SessionKit.B))
+            {
+                loseGit();
+            }
+            String archived = "archive/" + module;
+            kit.session.editorChanged(module, SessionKit.TEXT, false);
+            move(module, archived);
+            kit.session.editorClosed(module);
+            kit.scheduler.run();
+            assertEquals("at once", List.of(), kit.shown(module));
+            kit.scan();
+            assertEquals("and after git was asked", List.of(), kit.shown(module));
+            assertEquals(Set.of(), kit.session.state().changes().chosen());
+
+            String back = module.replace("/Module.bsl", "New/Module.bsl");
+            move(archived, back);
+            assertEquals(Set.of(back), kit.session.state().changes().chosen());
+            assertEquals(LiveState.COMPLETE, kit.file(back).liveState());
+            assertEquals("still deleted", List.of(), kit.shown(module));
+            kit.scan();
+        }
+    }
+
+    @Test
+    public void aModuleMovedBeforeItsFirstEditKeepsItsIssuesWhenGitFails() throws Exception
+    {
+        kit.activate();
+        String moved = "src/CommonModules/Moved/Module.bsl";
+        kit.repository.write(moved, SessionKit.TEXT);
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(new FileChanges(Set.of(), Set.of(), Map.of(moved, SessionKit.A), true));
+        kit.scan();
+        kit.session.editorChanged(moved, SessionKit.TEXT, false);
+        kit.edit(moved, MORE);
+        kit.session.editorChanged(moved, MORE, false);
+        kit.save(moved, MORE);
+        loseGit();
+        assertEquals(Set.of(moved), edited());
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(moved));
     }
 
     @Test
@@ -465,6 +601,25 @@ public class ProjectSessionLiveTest
         assertEquals("not those of the update", Set.of(SessionKit.A), edited());
         kit.scan();
         assertEquals(Set.of(SessionKit.A), edited());
+    }
+
+    @Test
+    public void anUpdateFromTheInfobaseDoesNotDisplaceWhatTheUserSaved() throws Exception
+    {
+        kit.create(kit.scheduler, 2);
+        kit.activate();
+        loseGit();
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        kit.edit(SessionKit.A, MORE);
+        kit.session.editorChanged(SessionKit.A, MORE, false);
+        kit.save(SessionKit.A, MORE);
+        kit.session.editorClosed(SessionKit.A);
+        writeMany(25);
+        kit.scan();
+        ChangesState changes = kit.session.state().changes();
+        assertEquals(26, changes.modules());
+        assertTrue(changes.chosen().contains(SessionKit.A));
+        assertEquals(LiveState.COMPLETE, kit.file(SessionKit.A).liveState());
     }
 
     @Test

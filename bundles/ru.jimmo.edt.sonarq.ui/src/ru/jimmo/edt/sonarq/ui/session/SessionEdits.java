@@ -24,10 +24,16 @@ import ru.jimmo.edt.sonarq.core.scope.LocalChanges;
  * <p>A module saved in an editor was changed by the user. Files written otherwise may come from a checkout or from an
  * update from the infobase, so they are added only when git cannot tell whether they count.
  *
+ * <p>Where a file was at first is remembered also for files that are not in the set, because they may get into it
+ * later.
+ *
  * <p>Must be used on the lane of the session.
  */
 final class SessionEdits
 {
+    /** How many moved files are remembered; more are not the work of a user. */
+    private static final int MAX_ORIGINS = 10_000;
+
     private final Map<String, LocalChange> edits = new HashMap<>();
 
     /** The paths of {@link #edits} no editor saved. */
@@ -35,6 +41,9 @@ final class SessionEdits
 
     /** What changed on the disk since git was asked last. */
     private final Map<String, LocalChange> undecided = new HashMap<>();
+
+    /** The first paths of moved files by their present ones: what git told last and the moves since. */
+    private final Map<String, String> origins = new HashMap<>();
 
     /** Whether git was asked and could not tell the changes. */
     private boolean withoutGit;
@@ -57,6 +66,15 @@ final class SessionEdits
     LocalChange undecided(String path)
     {
         return undecided.get(path);
+    }
+
+    /**
+     * @param path the project-relative path, not {@code null}
+     * @return whether the user saved the file in an editor, and it was not written by something else only
+     */
+    boolean isSavedInEditor(String path)
+    {
+        return edits.containsKey(path) && !onlyOnDisk.contains(path);
     }
 
     /**
@@ -90,6 +108,25 @@ final class SessionEdits
         edits.keySet().stream().filter(path -> !before.contains(path) && !changes.moved().containsKey(path))
             .forEach(onlyOnDisk::add);
         onlyOnDisk.retainAll(edits.keySet());
+        followOrigins(changes);
+    }
+
+    private void followOrigins(FileChanges changes)
+    {
+        Map<String, String> moved = new HashMap<>();
+        changes.moved().forEach((path, old) -> moved.put(path, origins.getOrDefault(old, old)));
+        origins.keySet().removeAll(changes.moved().values());
+        changes.deleted().forEach(origins::remove);
+        moved.forEach(this::rememberOrigin);
+    }
+
+    private void rememberOrigin(String path, String origin)
+    {
+        origins.remove(path);
+        if (!origin.equals(path) && origins.size() < MAX_ORIGINS)
+        {
+            origins.put(path, origin);
+        }
     }
 
     /**
@@ -111,17 +148,34 @@ final class SessionEdits
                 }
             });
         }
+        if (!withoutGit)
+        {
+            origins.keySet().retainAll(meanwhile);
+        }
         for (LocalChange change : changes.files().values())
         {
-            LocalChange old = change.kind() == Kind.RENAMED ? edits.get(change.oldPath()) : null;
-            if (old != null && old.kind() == Kind.DELETED)
+            if (change.kind() == Kind.RENAMED && !meanwhile.contains(change.path()))
             {
-                edits.remove(change.oldPath());
-                edits.put(change.path(), change);
+                gitToldRename(change);
             }
         }
         undecided.keySet().retainAll(meanwhile);
         checkedOut = false;
+    }
+
+    private void gitToldRename(LocalChange change)
+    {
+        rememberOrigin(change.path(), change.oldPath());
+        LocalChange old = edits.get(change.oldPath());
+        boolean deleted = old != null && old.kind() == Kind.DELETED;
+        if (deleted)
+        {
+            edits.remove(change.oldPath());
+        }
+        if (deleted || edits.containsKey(change.path()))
+        {
+            edits.put(change.path(), change);
+        }
     }
 
     /** Forgets what may have been written by a checkout. What the user saved in an editor stays. */
@@ -130,6 +184,7 @@ final class SessionEdits
         edits.keySet().removeAll(onlyOnDisk);
         onlyOnDisk.clear();
         undecided.clear();
+        origins.clear();
         checkedOut = true;
         withoutGit = false;
     }
@@ -145,7 +200,7 @@ final class SessionEdits
      * @param target the map to update
      * @param all whether to add files that are not in the map
      */
-    private static void apply(FileChanges changes, Map<String, LocalChange> target, boolean all)
+    private void apply(FileChanges changes, Map<String, LocalChange> target, boolean all)
     {
         Map<String, LocalChange> moved = new HashMap<>();
         changes.moved().forEach((path, old) ->
@@ -153,8 +208,7 @@ final class SessionEdits
             LocalChange before = target.get(old);
             if (all || before != null)
             {
-                String origin = originOf(before, old);
-                moved.put(path, new LocalChange(path, origin.equals(path) ? Kind.MODIFIED : Kind.RENAMED, origin));
+                moved.put(path, changed(path, originOf(before, old)));
             }
         });
         target.keySet().removeAll(changes.moved().values());
@@ -174,17 +228,23 @@ final class SessionEdits
     }
 
     /** The path the file had at first. */
-    private static String originOf(LocalChange change, String path)
+    private String originOf(LocalChange change, String path)
     {
-        return change != null && change.kind() == Kind.RENAMED ? change.oldPath() : path;
+        return change == null ? origins.getOrDefault(path, path)
+            : change.kind() == Kind.RENAMED ? change.oldPath() : path;
     }
 
-    private static void write(Map<String, LocalChange> target, String path)
+    private void write(Map<String, LocalChange> target, String path)
     {
         LocalChange before = target.get(path);
         if (before == null || before.kind() == Kind.DELETED)
         {
-            target.put(path, new LocalChange(path, Kind.MODIFIED, path));
+            target.put(path, changed(path, originOf(before, path)));
         }
+    }
+
+    private static LocalChange changed(String path, String origin)
+    {
+        return new LocalChange(path, origin.equals(path) ? Kind.MODIFIED : Kind.RENAMED, origin);
     }
 }

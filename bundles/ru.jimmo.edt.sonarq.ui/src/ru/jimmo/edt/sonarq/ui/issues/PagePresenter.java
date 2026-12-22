@@ -246,7 +246,7 @@ final class PagePresenter
         }
         PageModel unproven = unprovenPage(input, projection);
         if (unproven == null && input.live().kind() == LiveStatus.Kind.DISABLED
-            && !input.changes().paths().isEmpty())
+            && input.hasChanges())
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ProjectServerClean, false);
         }
@@ -310,8 +310,7 @@ final class PagePresenter
         {
             return PageModel.insteadOfRows(IssuesMessages.Page_NotFinished,
                 lines(joined(IssuesMessages.format(IssuesMessages.Page_CheckedOf, coverage.checked(),
-                    coverage.total()), whole(input)),
-                    coverage.broken() > 0 && live == LiveStatus.Kind.READY ? IssuesMessages.Page_NotFinished_Text
+                    coverage.total()), whole(input)), live == LiveStatus.Kind.READY ? unfinished(input, projection)
                         : ""), //$NON-NLS-1$
                 showWhole(input));
         }
@@ -322,6 +321,14 @@ final class PagePresenter
         }
         return input.lacksList()
             ? PageModel.insteadOfRows(IssuesMessages.Page_NeverLoaded, lines(whole(input)), showWhole(input)) : null;
+    }
+
+    /** Says why a working live analysis has no results for some modules. */
+    private static String unfinished(ViewInput input, IssueProjection projection)
+    {
+        boolean broken = projection.files().stream()
+            .anyMatch(file -> file.liveState() == LiveState.FAILED && !input.skipped().contains(file.path()));
+        return broken ? IssuesMessages.Page_NotFinished_Text : sentence(input.live().note());
     }
 
     private static PageModel modulePage(ViewInput input, IssueProjection projection)
@@ -344,7 +351,7 @@ final class PagePresenter
         {
             return uncheckedModulePage(input);
         }
-        if (unproven == null && input.changes().paths().contains(input.openFile())
+        if (unproven == null && input.isChanged(input.openFile())
             && !isChecked(input, projection))
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ModuleServerClean, true);

@@ -45,7 +45,8 @@ import ru.jimmo.edt.sonarq.ui.session.TrackedModule.LinesBase;
  *
  * <p>For each of them it gets the current text (of the editor, or the saved one), the texts the server analysed and,
  * when these cannot be read, the changed lines; gives all of that to {@link ProjectIssues}; and tells the engine what
- * to analyse next. The active module comes first, then the other open ones, then those edited last.
+ * to analyse next. The active module comes first, then the other open ones, then those the user saved in an editor,
+ * which many files written at once must not displace, then those changed last.
  *
  * <p>Must be used on the lane of the session.
  */
@@ -206,14 +207,31 @@ final class ChangedModules
      */
     void setChanges(LocalChanges changes, Set<String> savedMeanwhile)
     {
-        found = changes;
-        edits.gitTold(changes, savedMeanwhile);
+        found = inScope(changes);
+        edits.gitTold(found, savedMeanwhile);
         if (changes.isKnown())
         {
             presumed.retainAll(savedMeanwhile);
         }
         presume(savedMeanwhile);
+        modules.values().stream().filter(module -> module.unreadable).forEach(TrackedModule::wantText);
         update();
+    }
+
+    /** Makes a file that was moved out of the modules a deleted one, and a file moved into them an added one. */
+    private LocalChanges inScope(LocalChanges changes)
+    {
+        Map<String, LocalChange> files = new HashMap<>(changes.files());
+        for (LocalChange change : changes.files().values())
+        {
+            if (change.kind() == Kind.RENAMED && isModule(change.path()) != isModule(change.oldPath()))
+            {
+                files.put(change.path(), new LocalChange(change.path(), Kind.ADDED, null));
+                files.putIfAbsent(change.oldPath(),
+                    new LocalChange(change.oldPath(), Kind.DELETED, change.oldPath()));
+            }
+        }
+        return new LocalChanges(changes.problem(), changes.mergeBase(), files);
     }
 
     /**
@@ -285,12 +303,13 @@ final class ChangedModules
     }
 
     /**
-     * Records that modules were written, created, moved or deleted on the disk.
+     * Records that files were written, created, moved or deleted on the disk. Only the modules among them count.
      *
-     * @param changes the modules, not {@code null}
+     * @param files the files, not {@code null}
      */
-    void saved(FileChanges changes)
+    void saved(FileChanges files)
     {
+        FileChanges changes = files.only(this::isModule);
         edits.changedOnDisk(changes);
         Set<String> paths = changes.paths();
         for (String path : paths)
@@ -513,6 +532,7 @@ final class ChangedModules
     {
         return Comparator.comparing((String path) -> !path.equals(active))
             .thenComparing(path -> !open.containsKey(path))
+            .thenComparing(path -> !edits.isSavedInEditor(path))
             .thenComparing(path -> -recent.getOrDefault(path, 0L))
             .thenComparing(Comparator.naturalOrder());
     }
@@ -564,9 +584,12 @@ final class ChangedModules
             : found != null ? found : new LocalChanges(null, null, Map.of());
         Set<String> edited = known || found == null ? Set.of()
             : changes.keySet().stream().filter(this::isModule).collect(Collectors.toSet());
+        Map<Boolean, Set<String>> chosen = candidates.stream().filter(changes::containsKey)
+            .collect(Collectors.partitioningBy(path -> analysed.contains(path) && !modules.get(path).unreadable,
+                Collectors.toSet()));
         state = new ChangesState(found != null, found != null ? found.problem() : null,
             known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), edited, candidates.size(),
-            analysedCandidates);
+            analysedCandidates, chosen.get(true), chosen.get(false));
         startReads();
         context.stateChanged().run();
         workChanged.run();
@@ -586,8 +609,7 @@ final class ChangedModules
         }
         else
         {
-            presumed.stream().map(edits::undecided).filter(Objects::nonNull)
-                .forEach(change -> changes.putIfAbsent(change.path(), change));
+            presumed.forEach(path -> addPresumed(changes, path));
         }
         open.forEach((path, editor) ->
         {
@@ -597,6 +619,22 @@ final class ChangedModules
             }
         });
         return changes;
+    }
+
+    /** Adds a file saved since git was asked. What git told of it stays, unless the file is gone or back since. */
+    private void addPresumed(Map<String, LocalChange> changes, String path)
+    {
+        LocalChange told = changes.get(path);
+        LocalChange change = edits.undecided(path);
+        if (change == null)
+        {
+            // Moved away.
+            changes.remove(path);
+        }
+        else if (told == null || (told.kind() == Kind.DELETED) != (change.kind() == Kind.DELETED))
+        {
+            changes.put(path, change);
+        }
     }
 
     private void track(TrackedModule module, LocalChange change, boolean newLive)
@@ -613,7 +651,7 @@ final class ChangedModules
             {
                 module.deleted = true;
                 module.live = false;
-                module.text = null;
+                module.setText(null);
                 module.result = null;
                 module.forgetOld();
                 issues.fileDeleted(module.path);
@@ -634,7 +672,8 @@ final class ChangedModules
             module.failed = false;
         }
         OpenText editor = open.get(module.path);
-        module.textWanted = editor == null && (module.textWanted || module.text == null && !module.reading);
+        module.textWanted = editor == null
+            && (module.textWanted || module.text == null && !module.reading && !module.unreadable);
         boolean edited = editor != null && (module.text == null || !module.text.sameLines(editor.text()));
         if (edited)
         {
@@ -813,12 +852,26 @@ final class ChangedModules
             // Saved again meanwhile; the new text is wanted already.
             return;
         }
-        // The editor knows better; a file that cannot be read waits for the next change.
-        if (text != null && !open.containsKey(module.path)
-            && (module.text == null || !module.text.sameLines(text)))
+        if (open.containsKey(module.path))
+        {
+            // The editor knows better.
+            return;
+        }
+        boolean wasUnreadable = module.unreadable;
+        if (text == null)
+        {
+            // It waits for the next change or answer of git. What is known belongs to another text.
+            module.loseText();
+            context.issues().closeFile(module.path);
+        }
+        else if (module.text == null || !module.text.sameLines(text))
         {
             module.setText(text);
             publishText(module, false);
+        }
+        if (module.unreadable != wasUnreadable)
+        {
+            update();
         }
     }
 
