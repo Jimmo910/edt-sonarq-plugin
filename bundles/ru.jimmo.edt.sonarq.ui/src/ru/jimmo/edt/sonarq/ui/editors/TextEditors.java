@@ -58,9 +58,9 @@ public final class TextEditors
     private static Class<?> xtextEditorClass()
     {
         Bundle bundle = Platform.getBundle(XTEXT_BUNDLE);
-        if (bundle == null || bundle.getState() != Bundle.ACTIVE && bundle.getState() != Bundle.STARTING)
+        if (bundle == null || bundle.getState() != Bundle.ACTIVE)
         {
-            // No editor of this kind can be open.
+            // No editor of this kind can be open. Loading the class would start the bundle.
             return null;
         }
         try

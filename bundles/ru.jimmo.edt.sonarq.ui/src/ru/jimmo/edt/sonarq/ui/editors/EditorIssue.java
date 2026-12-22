@@ -84,7 +84,8 @@ public record EditorIssue(IFile file, String key, String ruleKey, SonarSeverity 
     }
 
     /**
-     * Collects the issues for the quick fixes at a caret position.
+     * Collects the issues for the quick fixes at a caret position. The caret stands between two characters, so both
+     * ends of an underlined text belong to it.
      *
      * @param model the annotation model, not {@code null}
      * @param document the document, not {@code null}

@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.editors;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.jface.text.IDocument;
@@ -26,7 +27,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
 /**
  * Offers the actions for SonarQube issues after the quick fixes of the editor.
  *
- * <p>The quick fixes of EDT only know annotations and markers of Xtext, so those of other plug-ins need this.
+ * <p>The quick fixes of EDT only know annotations and markers of Xtext, so those of other plug-ins need this. When
+ * the additions fail, the editor offers exactly what it offers without them.
  */
 final class SonarQuickAssistProcessor implements IQuickAssistProcessor
 {
@@ -57,8 +59,7 @@ final class SonarQuickAssistProcessor implements IQuickAssistProcessor
     @Override
     public boolean canFix(Annotation annotation)
     {
-        return !annotation.isMarkedDeleted() && EditorIssue.of(annotation) != null
-            || original != null && original.canFix(annotation);
+        return isIssue(annotation) || original != null && original.canFix(annotation);
     }
 
     @Override
@@ -70,23 +71,53 @@ final class SonarQuickAssistProcessor implements IQuickAssistProcessor
     @Override
     public ICompletionProposal[] computeQuickAssistProposals(IQuickAssistInvocationContext context)
     {
-        List<ICompletionProposal> proposals = new ArrayList<>();
-        ISourceViewer viewer = context.getSourceViewer();
-        if (viewer != null && viewer.getAnnotationModel() != null)
-        {
-            // Collected first, because the original processor may move the selection to its own problem.
-            for (EditorIssue issue : EditorIssue.near(viewer.getAnnotationModel(), viewer.getDocument(),
-                context.getOffset()))
-            {
-                proposals.addAll(proposalsFor(issue));
-            }
-        }
+        // Collected first, because the original processor may move the selection to its own problem.
+        List<ICompletionProposal> added = proposalsAt(context);
         ICompletionProposal[] own = original != null ? original.computeQuickAssistProposals(context) : null;
+        if (added.isEmpty())
+        {
+            return own;
+        }
+        List<ICompletionProposal> proposals = new ArrayList<>();
         if (own != null)
         {
-            proposals.addAll(0, List.of(own));
+            proposals.addAll(Arrays.asList(own));
         }
-        return proposals.isEmpty() ? null : proposals.toArray(ICompletionProposal[]::new);
+        proposals.addAll(added);
+        return proposals.toArray(ICompletionProposal[]::new);
+    }
+
+    private static boolean isIssue(Annotation annotation)
+    {
+        try
+        {
+            return !annotation.isMarkedDeleted() && EditorIssue.of(annotation) != null;
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            FailureLog.log(SonarQuickAssistProcessor.class, e);
+            return false;
+        }
+    }
+
+    /** Never fails, so that the quick fixes of the editor stay available. */
+    private static List<ICompletionProposal> proposalsAt(IQuickAssistInvocationContext context)
+    {
+        try
+        {
+            ISourceViewer viewer = context.getSourceViewer();
+            if (viewer == null || viewer.getAnnotationModel() == null)
+            {
+                return List.of();
+            }
+            return EditorIssue.near(viewer.getAnnotationModel(), viewer.getDocument(), context.getOffset()).stream()
+                .flatMap(issue -> proposalsFor(issue).stream()).toList();
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            FailureLog.log(SonarQuickAssistProcessor.class, e);
+            return List.of();
+        }
     }
 
     private static List<ICompletionProposal> proposalsFor(EditorIssue issue)

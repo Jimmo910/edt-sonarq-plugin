@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
 
+import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
@@ -27,8 +29,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * What the hover over a SonarQube issue shows.
  *
  * @param issues the issues at the place, the most severe first, not {@code null}
- * @param others the texts of the problems other sources report at the same place, not {@code null}. The editor shows
- *     one hover only, so they would be hidden otherwise
+ * @param others the texts of the problems of other sources at the same place that start in an earlier line, not
+ *     {@code null}. The hover of EDT does not show them there
  * @param region the underlined text, not {@code null}
  */
 record HoverContent(List<EditorIssue> issues, List<String> others, IRegion region)
@@ -36,13 +38,19 @@ record HoverContent(List<EditorIssue> issues, List<String> others, IRegion regio
     /**
      * Collects the content for a place.
      *
+     * <p>There is none where the hover of EDT has a problem to show: it offers quick fixes, which would be lost. EDT
+     * shows the problems that start in the line of the place.
+     *
      * @param model the annotation model, not {@code null}
+     * @param document the document, not {@code null}
      * @param offset the offset the mouse is at
      * @param isProblem tells whether an annotation of another source is a problem, not {@code null}
-     * @return the content, or {@code null} when there is no SonarQube issue at the place
+     * @return the content, or {@code null} when there is no SonarQube issue at the place or it is left to EDT
      */
-    static HoverContent at(IAnnotationModel model, int offset, Predicate<Annotation> isProblem)
+    static HoverContent at(IAnnotationModel model, IDocument document, int offset, Predicate<Annotation> isProblem)
     {
+        int line = lineOf(document, offset);
+        boolean[] leftToEdt = new boolean[1];
         List<EditorIssue> issues = new ArrayList<>();
         // Several markers of other sources may repeat one text.
         Set<String> others = new LinkedHashSet<>();
@@ -50,8 +58,7 @@ record HoverContent(List<EditorIssue> issues, List<String> others, IRegion regio
         model.getAnnotationIterator().forEachRemaining(annotation ->
         {
             Position position = annotation.isMarkedDeleted() ? null : model.getPosition(annotation);
-            if (position == null || offset < position.getOffset()
-                || offset > position.getOffset() + position.getLength())
+            if (position == null || !covers(position, offset))
             {
                 return;
             }
@@ -68,14 +75,33 @@ record HoverContent(List<EditorIssue> issues, List<String> others, IRegion regio
             else if (annotation.getText() != null && isProblem.test(annotation))
             {
                 others.add(annotation.getText());
+                leftToEdt[0] |= lineOf(document, position.getOffset()) == line;
             }
         });
-        if (issues.isEmpty())
+        if (issues.isEmpty() || leftToEdt[0])
         {
             return null;
         }
         issues.sort((left, right) -> left.severity().compareTo(right.severity()));
         return new HoverContent(List.copyOf(issues), List.copyOf(others), new Region(shortest[0], shortest[1]));
+    }
+
+    /** Tells whether the character at the offset is underlined; an empty position only has its own offset. */
+    private static boolean covers(Position position, int offset)
+    {
+        return position.includes(offset) || position.getLength() == 0 && position.getOffset() == offset;
+    }
+
+    private static int lineOf(IDocument document, int offset)
+    {
+        try
+        {
+            return document.getLineOfOffset(offset);
+        }
+        catch (BadLocationException e)
+        {
+            return -1;
+        }
     }
 
     /**

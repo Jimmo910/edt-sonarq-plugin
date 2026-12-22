@@ -61,13 +61,21 @@ final class SonarHoverControl extends AbstractInformationControl implements IInf
         {
             child.dispose();
         }
-        filled = input instanceof HoverContent;
+        filled = false;
         if (input instanceof HoverContent content)
         {
-            fill(content);
+            try
+            {
+                fill(content);
+                applyColors(body, body.getParent());
+                body.layout(true, true);
+                filled = true;
+            }
+            catch (RuntimeException | LinkageError e)
+            {
+                FailureLog.log(SonarHoverControl.class, e);
+            }
         }
-        applyColors(body, body.getParent());
-        body.layout(true, true);
     }
 
     @Override
