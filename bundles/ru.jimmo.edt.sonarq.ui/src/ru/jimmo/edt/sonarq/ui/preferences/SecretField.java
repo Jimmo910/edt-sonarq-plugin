@@ -13,18 +13,19 @@ import org.eclipse.swt.widgets.Text;
 /**
  * A field for a secret that is stored for an address. When the address changes, the secret of the new one is shown, so
  * that a secret never goes to another server; but what the user typed is never replaced.
+ *
+ * <p>The stored secret may be missing here because the secure storage could not be read. So an untouched field says
+ * nothing about it, and only an edited one is stored.
  */
 final class SecretField
 {
     private final Text text;
 
-    /** The address the shown secret was loaded for. */
+    /** The secret that was loaded last. */
+    private String loaded = ""; //$NON-NLS-1$
+
+    /** The address it was loaded for. */
     private String loadedFor = ""; //$NON-NLS-1$
-
-    /** Whether the user has typed since the secret was loaded. */
-    private boolean edited;
-
-    private boolean loading;
 
     /**
      * @param parent a composite with a grid, not {@code null}
@@ -32,7 +33,6 @@ final class SecretField
     SecretField(Composite parent)
     {
         text = new Text(parent, SWT.BORDER | SWT.PASSWORD);
-        text.addListener(SWT.Modify, _ -> edited |= !loading);
     }
 
     Text control()
@@ -45,9 +45,12 @@ final class SecretField
         return text.getText().trim();
     }
 
+    /**
+     * @return whether the user has changed the loaded secret
+     */
     boolean isEdited()
     {
-        return edited;
+        return !value().equals(loaded);
     }
 
     /**
@@ -56,31 +59,38 @@ final class SecretField
      */
     void load(String secret, String address)
     {
-        loading = true;
         text.setText(secret);
-        loading = false;
+        loaded = value();
         loadedFor = address;
-        edited = false;
+    }
+
+    /**
+     * Records that the text was stored. The page may stay open, because something else could not be saved.
+     *
+     * @param address the address it was stored for, not {@code null}
+     */
+    void stored(String address)
+    {
+        loaded = value();
+        loadedFor = address;
     }
 
     /**
      * @param address the address typed now, not {@code null}
-     * @return whether the secret stored for it has to be shown
+     * @return whether the field says nothing about this address: it shows the secret of another one, or that one was
+     *     deleted from the field
      */
     boolean isOutdated(String address)
     {
-        return mayReload(loadedFor, address, edited);
+        return !loadedFor.equals(address) && (value().isEmpty() || !isEdited());
     }
 
     /**
-     * @param loadedFor the address the shown secret was loaded for, not {@code null}
      * @param address the address typed now, not {@code null}
-     * @param edited whether the user typed in the field since
-     * @return whether the stored secret may replace the shown one. The address field loses the focus before OK is
-     *     pressed, so a typed secret would be lost otherwise
+     * @return whether the text has to be stored for it; an empty one removes the stored secret
      */
-    static boolean mayReload(String loadedFor, String address, boolean edited)
+    boolean isToBeStored(String address)
     {
-        return !edited && !loadedFor.equals(address);
+        return isEdited() && !isOutdated(address);
     }
 }

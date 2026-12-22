@@ -240,6 +240,18 @@ public class SessionManagerTest
     }
 
     @Test
+    public void theEnginesOfAllSessionsAreStoppedForTheDeletion()
+    {
+        open();
+        manager.changed(module, MORE, true);
+        kit.scheduler.run();
+        assertEquals(1, kit.engines.running());
+        manager.stopDownloadedEngines();
+        kit.scheduler.run();
+        assertEquals(0, kit.engines.running());
+    }
+
+    @Test
     public void onlyProjectsThatMayHaveASessionAreOffered() throws Exception
     {
         assertTrue(manager.projects().contains(project));

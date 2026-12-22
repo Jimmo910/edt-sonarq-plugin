@@ -12,8 +12,9 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param kind the state, not {@code null}
  * @param note a text for the user, or {@code null}: why it failed or does not run, what is being prepared, or why a
  *     working analysis says less than usual, for example because there are too many changed modules
+ * @param causedBySettings whether it failed because of something the user has to change in the settings
  */
-public record LiveStatus(Kind kind, String note)
+public record LiveStatus(Kind kind, String note, boolean causedBySettings)
 {
     /** The states of the live analysis. */
     public enum Kind
@@ -28,6 +29,17 @@ public record LiveStatus(Kind kind, String note)
         READY,
         /** The engine did not start or stopped working. */
         FAILED
+    }
+
+    /**
+     * A state the settings are not to blame for.
+     *
+     * @param kind the state, not {@code null}
+     * @param note a text for the user, or {@code null}
+     */
+    public LiveStatus(Kind kind, String note)
+    {
+        this(kind, note, false);
     }
 
     /** The live analysis is switched off in the settings. */

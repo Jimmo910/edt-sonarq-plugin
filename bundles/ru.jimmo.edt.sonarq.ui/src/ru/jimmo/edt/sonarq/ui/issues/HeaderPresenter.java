@@ -77,7 +77,8 @@ final class HeaderPresenter
                 return new State(Dot.BUSY, IssuesMessages.State_Stopping, IssuesMessages.State_Stopping);
             }
             return input.withoutServer()
-                ? new State(Dot.BUSY, IssuesMessages.State_Checking, IssuesMessages.State_Checking)
+                ? new State(Dot.BUSY, input.progress().note() != null ? input.progress().note()
+                    : IssuesMessages.State_Checking, IssuesMessages.State_Checking)
                 : loading(input.progress());
         }
         if (input.withoutServer())
@@ -173,7 +174,7 @@ final class HeaderPresenter
             String problem = PagePresenter.sentence(input.live().note());
             String shown = input.listSource() == ListSource.SERVER ? IssuesMessages.Banner_ServerOnly : EMPTY;
             return new BannerModel(IssuesMessages.Banner_LiveFailed, (problem + SPACE + shown).strip(),
-                PagePresenter.liveFailure());
+                PagePresenter.liveFailure(input.live()));
         }
         return null;
     }

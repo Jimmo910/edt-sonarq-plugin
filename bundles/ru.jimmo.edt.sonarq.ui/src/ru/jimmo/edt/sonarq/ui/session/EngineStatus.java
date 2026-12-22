@@ -68,6 +68,9 @@ public record EngineStatus(Kind kind, OffReason offReason, Problem problem, Live
         /** The engine could not be downloaded or unpacked. It is tried again after a while. */
         INSTALLATION,
 
+        /** The engine file of the settings does not exist. */
+        ENGINE_FILE,
+
         /** The copy of the metadata could not be written. */
         MIRROR,
 

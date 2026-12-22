@@ -19,12 +19,25 @@ import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 final class PagePresenter
 {
     /**
-     * @return what the user can do when the live analysis failed, never {@code null}
+     * @param live the failed live analysis, not {@code null}
+     * @return what the user can do about it, never {@code null}
      */
-    static List<ViewAction> liveFailure()
+    static List<ViewAction> liveFailure(LiveStatus live)
     {
-        return List.of(ViewAction.link(IssuesMessages.Action_Retry, UserCommand.RETRY_LIVE),
-            ViewAction.link(IssuesMessages.Action_Details, UserCommand.LIVE_DETAILS));
+        ViewAction retry = ViewAction.link(IssuesMessages.Action_Retry, UserCommand.RETRY_LIVE);
+        ViewAction details = ViewAction.link(IssuesMessages.Action_Details, UserCommand.LIVE_DETAILS);
+        return live.causedBySettings()
+            ? List.of(ViewAction.link(IssuesMessages.Action_Settings, UserCommand.SETTINGS), retry, details)
+            : List.of(retry, details);
+    }
+
+    private static PageModel liveFailurePage(LiveStatus live)
+    {
+        List<ViewAction> actions = new ArrayList<>(liveFailure(live));
+        ViewAction first = actions.getFirst();
+        actions.set(0, ViewAction.primary(first.label(), first.command()));
+        return PageModel.belowHeader(IssuesMessages.Page_LiveFailed, lines(sentence(live.note())),
+            actions.toArray(ViewAction[]::new));
     }
 
     /**
@@ -152,7 +165,8 @@ final class PagePresenter
         if (input.progress() != null)
         {
             return PageModel.belowHeader(IssuesMessages.Page_CheckingProject,
-                List.of(IssuesMessages.Page_CheckingProject_Text),
+                List.of(input.progress().note() != null ? sentence(input.progress().note())
+                    : IssuesMessages.Page_CheckingProject_Text),
                 ViewAction.button(IssuesMessages.Action_Cancel, UserCommand.CANCEL)).withProgress(input.progress());
         }
         boolean changed = input.snapshot() != null && !input.snapshot().files().isEmpty();
@@ -168,10 +182,7 @@ final class PagePresenter
             case PREPARING -> PageModel.belowHeader(IssuesMessages.Page_Preparing,
                 List.of(input.live().note() != null ? sentence(input.live().note())
                     : IssuesMessages.Page_Preparing_Text)).withProgress(new RefreshProgress(0, 0));
-            case FAILED -> PageModel.belowHeader(IssuesMessages.Page_LiveFailed,
-                lines(sentence(input.live().note())),
-                ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_LIVE),
-                ViewAction.link(IssuesMessages.Action_Details, UserCommand.LIVE_DETAILS));
+            case FAILED -> liveFailurePage(input.live());
             case DISABLED -> PageModel.belowHeader(IssuesMessages.Page_LiveOff,
                 lines(sentence(input.connection().problem()), IssuesMessages.Page_LiveOff_Text),
                 ViewAction.primary(IssuesMessages.Action_EnableLive, UserCommand.ENABLE_LIVE), check, connect);
@@ -409,7 +420,7 @@ final class PagePresenter
         }
         else if (live.kind() == LiveStatus.Kind.FAILED)
         {
-            actions.addAll(liveFailure());
+            actions.addAll(liveFailure(live));
         }
         actions.addAll(List.of(showWhole(input)));
         return PageModel.insteadOfRows(IssuesMessages.Page_ModuleUnchecked,

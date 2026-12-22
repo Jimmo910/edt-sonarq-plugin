@@ -118,6 +118,7 @@ public final class Messages extends NLS
     public static String IssuesView_Status_Error;
     public static String LocalAnalysis_ExitCode;
     public static String LocalAnalysis_FullLog;
+    public static String LocalAnalysis_NoEngineFile;
     public static String LocalAnalysis_OutOfMemory;
     public static String LocalProgress_Analyzing;
     public static String LocalProgress_PrepareEngine;
@@ -140,7 +141,9 @@ public final class Messages extends NLS
     public static String PreferencePage_CiUrl;
     public static String PreferencePage_DeleteEngine;
     public static String PreferencePage_DeleteEngineConfirm;
+    public static String PreferencePage_DeleteEngineFailed;
     public static String PreferencePage_DeleteEngineTitle;
+    public static String PreferencePage_DeletingEngine;
     public static String PreferencePage_EngineNotInstalled;
     public static String PreferencePage_ExtraArgs;
     public static String PreferencePage_LaunchGroup;

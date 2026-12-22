@@ -163,7 +163,7 @@ public final class ProjectSession
         SessionContext context =
             new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
         this.lists = new ServerLists(context, new ServerResults());
-        this.check = new WholeCheck(context, this::setLayers);
+        this.check = new WholeCheck(context, engines, this::setLayers);
         this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
         this.modules = new ChangedModules(context, liveLimit, this::workChanged);
         this.engine = new EngineControl(context, engines, slot, modules);
@@ -372,6 +372,22 @@ public final class ProjectSession
     public void retryLive()
     {
         post(engine::retry);
+    }
+
+    /**
+     * Stops the live engine and the check of the whole project, because the downloaded engine is to be deleted. The
+     * live engine is installed and started again when it is needed. An engine file of the user is left alone.
+     */
+    void stopDownloadedEngine()
+    {
+        post(() ->
+        {
+            if (surroundings != null && surroundings.settings().executable() == null)
+            {
+                check.cancel();
+                engine.interrupt();
+            }
+        });
     }
 
     // What the workspace tells.

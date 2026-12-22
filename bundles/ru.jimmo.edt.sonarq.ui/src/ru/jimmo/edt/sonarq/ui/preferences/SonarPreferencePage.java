@@ -63,7 +63,23 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
     private final ConnectionTests tests =
         new ConnectionTests(test -> inBackground(Messages.PreferencePage_TestConnection, test), this::inForm);
 
+    private final SecureTokenStore secrets;
+
     private SettingsForm form;
+
+    /** Creates the page over the secure storage of the platform. */
+    public SonarPreferencePage()
+    {
+        this(new SecureTokenStore());
+    }
+
+    /**
+     * @param secrets keeps the token and the CI secret, not {@code null}
+     */
+    SonarPreferencePage(SecureTokenStore secrets)
+    {
+        this.secrets = secrets;
+    }
 
     @Override
     public void init(IWorkbench workbench)
@@ -77,7 +93,6 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         form = new SettingsForm(parent, new FormHandler());
         SettingsValues values = load();
         form.show(values);
-        SecureTokenStore secrets = new SecureTokenStore();
         form.token().load(secrets.loadToken(values.address()), values.address());
         form.ciSecret().load(secrets.loadCiSecret(values.ciUrl()), values.ciUrl());
         if (!values.engine().isEmpty())
@@ -145,9 +160,16 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         try
         {
             store(InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID), values);
-            SecureTokenStore secrets = new SecureTokenStore();
-            secrets.saveToken(values.address(), form.token().value());
-            secrets.saveCiSecret(values.ciUrl(), form.ciSecret().value());
+            if (form.token().isToBeStored(values.address()))
+            {
+                secrets.saveToken(values.address(), form.token().value());
+                form.token().stored(values.address());
+            }
+            if (form.ciSecret().isToBeStored(values.ciUrl()))
+            {
+                secrets.saveCiSecret(values.ciUrl(), form.ciSecret().value());
+                form.ciSecret().stored(values.ciUrl());
+            }
         }
         catch (BackingStoreException | StorageException | IOException e)
         {
@@ -267,6 +289,22 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         }
     }
 
+    /** The folder may change while it is being deleted, which makes the walk fail with an unchecked exception. */
+    private static boolean tryToDeleteEngine()
+    {
+        try
+        {
+            BslServerInstaller.deleteServer(stateFolder(),
+                () -> SessionManager.getInstance().ifPresent(SessionManager::stopDownloadedEngines));
+            return true;
+        }
+        catch (IOException | UncheckedIOException e)
+        {
+            SonarqPlugin.getInstance().getLog().error(e.getMessage(), e);
+            return false;
+        }
+    }
+
     private void inBackground(String name, Consumer<IProgressMonitor> work)
     {
         Job job = Job.create(LegacyActionTools.removeMnemonics(name), monitor ->
@@ -298,7 +336,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             String address = form.address();
             if (form.token().isOutdated(address))
             {
-                form.token().load(new SecureTokenStore().loadToken(address), address);
+                form.token().load(secrets.loadToken(address), address);
             }
         }
 
@@ -308,7 +346,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             String address = form.ciAddress();
             if (form.ciSecret().isOutdated(address))
             {
-                form.ciSecret().load(new SecureTokenStore().loadCiSecret(address), address);
+                form.ciSecret().load(secrets.loadCiSecret(address), address);
             }
         }
 
@@ -336,6 +374,8 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         @Override
         public void testConnection()
         {
+            // A click on a button does not always take the focus out of the address field.
+            addressChanged();
             SonarConnection connection = form.connection();
             String certificateFile = form.certificateFile();
             Network network = Network.current().withCertificateFile(certificateFile);
@@ -352,20 +392,19 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         @Override
         public void showSecrets()
         {
-            SecureTokenStore store = new SecureTokenStore();
             StoredSecretsDialog dialog =
-                new StoredSecretsDialog(getShell(), store, List.of(form.address(), form.ciAddress()));
+                new StoredSecretsDialog(getShell(), secrets, List.of(form.address(), form.ciAddress()));
             if (dialog.open() != Window.OK || !dialog.removedAny())
             {
                 return;
             }
             if (!form.token().isEdited())
             {
-                form.token().load(store.loadToken(form.address()), form.address());
+                form.token().load(secrets.loadToken(form.address()), form.address());
             }
             if (!form.ciSecret().isEdited())
             {
-                form.ciSecret().load(store.loadCiSecret(form.ciAddress()), form.ciAddress());
+                form.ciSecret().load(secrets.loadCiSecret(form.ciAddress()), form.ciAddress());
             }
         }
 
@@ -395,23 +434,28 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             });
         }
 
-        /** The folder may change while it is being deleted, which makes the walk fail with an unchecked exception. */
         @Override
         public void deleteEngine()
         {
             if (MessageDialog.openConfirm(getShell(), Messages.PreferencePage_DeleteEngineTitle,
                 Messages.PreferencePage_DeleteEngineConfirm))
             {
-                try
-                {
-                    BslServerInstaller.deleteServer(stateFolder());
-                }
-                catch (IOException | UncheckedIOException e)
-                {
-                    MessageDialog.openError(getShell(), Messages.PreferencePage_DeleteEngineTitle, e.getMessage());
-                }
+                form.showEngine(Messages.PreferencePage_DeletingEngine, false);
+                inBackground(Messages.PreferencePage_DeleteEngineTitle, _ -> finishDeletion(tryToDeleteEngine()));
             }
-            showEngine();
+        }
+
+        private void finishDeletion(boolean deleted)
+        {
+            inForm(() ->
+            {
+                showEngine();
+                if (!deleted)
+                {
+                    MessageDialog.openError(getShell(), Messages.PreferencePage_DeleteEngineTitle,
+                        Messages.PreferencePage_DeleteEngineFailed);
+                }
+            });
         }
 
         @Override

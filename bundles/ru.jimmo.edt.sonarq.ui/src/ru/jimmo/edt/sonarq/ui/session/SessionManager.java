@@ -291,6 +291,15 @@ public final class SessionManager implements EditorFeed.Target
         }, SETTINGS_PAUSE);
     }
 
+    /**
+     * Asks the sessions to stop the downloaded engine and its download, without waiting for the end. A session prepares
+     * the engine again when it needs one.
+     */
+    public void stopDownloadedEngines()
+    {
+        all().forEach(ProjectSession::stopDownloadedEngine);
+    }
+
     void headMayHaveChanged()
     {
         all().forEach(ProjectSession::headMayHaveChanged);

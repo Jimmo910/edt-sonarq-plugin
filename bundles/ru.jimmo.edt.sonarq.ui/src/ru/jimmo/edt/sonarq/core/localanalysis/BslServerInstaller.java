@@ -84,6 +84,7 @@ public final class BslServerInstaller
     private static final String BIN_DIR = "bin"; //$NON-NLS-1$
     private static final String EXE_WINDOWS = "bsl-language-server.exe"; //$NON-NLS-1$
     private static final String EXE_OTHER = "bsl-language-server"; //$NON-NLS-1$
+    private static final String DELETED_DIR = "bsl-ls.deleted"; //$NON-NLS-1$
     private static final String STAGING_PREFIX = ".staging-"; //$NON-NLS-1$
     private static final String HIDDEN_PREFIX = "."; //$NON-NLS-1$
     private static final String CFG_FILE_NAME = "bsl-language-server.cfg"; //$NON-NLS-1$
@@ -93,7 +94,10 @@ public final class BslServerInstaller
 
     private static final long LOCK_POLL_MILLIS = 200L;
 
-    /** How many times the staging-to-version rename is retried when the platform refuses it. */
+    /** How long {@link #deleteServer} waits for the running engines to end after they were asked to. */
+    private static final Duration STOP_BUDGET = Duration.ofSeconds(15);
+
+    /** How many times the rename of a folder is retried when the platform refuses it. */
     private static final int MOVE_ATTEMPTS = 5;
 
     /** Pause between rename attempts, long enough for a scanner to release a freshly written file. */
@@ -209,13 +213,46 @@ public final class BslServerInstaller
      * downloaded engine" button - can invoke this unconditionally without first checking
      * {@link #isInstalled}.
      *
+     * <p>Waits for {@link #INSTALL_LOCK} and for the end of the running engines, so it must not be called in the UI
+     * thread. The engines are stopped twice: before the lock is taken, because a download holds it, and with the lock,
+     * when nobody can get the path of the engine any more. The folder is renamed before it is deleted: Windows refuses
+     * that when a file is in use, and then the engine is still complete.
+     *
      * @param stateDir the plugin state directory the server was (or would be) unpacked under, not
      *     {@code null}
-     * @throws IOException if a file or directory under {@code stateDir/bsl-ls} cannot be deleted
+     * @param stopping cancels the downloads and asks the engines to end, without waiting for them; not {@code null}
+     * @throws IOException if an engine does not end, a file or directory under {@code stateDir/bsl-ls} cannot be
+     *     deleted, or the calling thread is interrupted
      */
-    public static void deleteServer(Path stateDir) throws IOException
+    public static void deleteServer(Path stateDir, Runnable stopping) throws IOException
     {
-        deleteRecursively(stateDir.resolve(SERVER_DIR));
+        stopping.run();
+        acquireInstallLock(null);
+        try
+        {
+            stopping.run();
+            Path installDir = stateDir.resolve(SERVER_DIR);
+            if (!RunningEngines.awaitEnd(installDir, STOP_BUDGET))
+            {
+                throw new IOException("The engine is still running: " + installDir); //$NON-NLS-1$
+            }
+            Path deleted = stateDir.resolve(DELETED_DIR);
+            deleteRecursively(deleted);
+            if (Files.isDirectory(installDir))
+            {
+                rename(installDir, deleted);
+                deleteRecursively(deleted);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new IOException(e.getMessage(), e);
+        }
+        finally
+        {
+            INSTALL_LOCK.unlock();
+        }
     }
 
     /**
@@ -226,7 +263,8 @@ public final class BslServerInstaller
      * disk it is returned as is, otherwise the pinned asset is streamed from its release-download URL through
      * {@code download} and unpacked. {@code STABLE} and {@code PRERELEASE} delegate to the upstream
      * {@link BslLanguageServerDownloader}, which resolves the release, throttles its own update checks
-     * ({@code SERVER-INFO}, 8 minutes), downloads only on a version change and removes superseded versions.
+     * ({@code SERVER-INFO}, 8 minutes), downloads only on a version change and removes superseded versions. That is
+     * why they are not asked while a downloaded engine runs: its launcher is returned, and the update waits.
      *
      * <p>An update check must never harden into a hard failure. If the upstream call fails - an
      * {@link IOException} (offline, HTTP error) or an unchecked exception from an unexpected response body -
@@ -269,6 +307,11 @@ public final class BslServerInstaller
             if (channel == BslUpdateChannel.FIXED)
             {
                 return ensureFixedInstall(installDir, download, monitor);
+            }
+            Optional<Path> running = RunningEngines.findIn(installDir);
+            if (running.isPresent() && Files.exists(running.get()))
+            {
+                return running.get();
             }
             return ensureManagedInstall(installDir, download, channel, monitor);
         }
@@ -539,7 +582,7 @@ public final class BslServerInstaller
      * <p>Reached both directly (the {@code FIXED} channel, whose caller already checked the monitor) and as
      * the offline floor of {@link #installWithFallback}, where the monitor may have been cancelled during the
      * failed managed attempt - hence the cancellation check of its own, before the ~170 MB connection is
-     * opened. A successful install also removes the other version directories, the way the upstream
+     * opened. It also removes the other version directories, except that of a running engine, the way the upstream
      * downloader does for its own channels: leaving a newer directory next to the pinned one would make
      * {@link #installedVersion} report a version the analysis does not actually run, on top of wasting the
      * ~350 MB it occupies.
@@ -562,6 +605,8 @@ public final class BslServerInstaller
         Path binary = binaryPath(installDir, VERSION, osClassifier());
         if (Files.exists(binary))
         {
+            // One of them may have been running when this version was installed.
+            removeOtherVersions(installDir, VERSION);
             return binary;
         }
         extractDistribution(installDir, download, monitor);
@@ -580,8 +625,8 @@ public final class BslServerInstaller
     }
 
     /**
-     * Deletes every version directory under {@code installDir} except {@code keptVersion}, mirroring the
-     * cleanup the upstream downloader performs after it installs a new version.
+     * Deletes every version directory under {@code installDir} except {@code keptVersion} and that of a running
+     * engine, mirroring the cleanup the upstream downloader performs after it installs a new version.
      *
      * <p>Purely housekeeping, and therefore best-effort in full: the pinned launcher is already in place and
      * usable by the time this runs, so a directory that cannot be enumerated or deleted (a file locked by a
@@ -599,6 +644,7 @@ public final class BslServerInstaller
             children.filter(Files::isDirectory)
                 .filter(child -> !String.valueOf(child.getFileName()).startsWith(HIDDEN_PREFIX))
                 .filter(child -> !keptVersion.equals(String.valueOf(child.getFileName())))
+                .filter(child -> RunningEngines.findIn(child).isEmpty())
                 .forEach(BslServerInstaller::deleteQuietly);
         }
         catch (IOException | RuntimeException e)
@@ -694,12 +740,12 @@ public final class BslServerInstaller
         }
         Path versionDir = installDir.resolve(VERSION);
         deleteRecursively(versionDir);
-        moveIntoPlace(staging, versionDir);
+        rename(staging, versionDir);
     }
 
     /**
-     * Renames the fully extracted staging tree onto its final version directory, retrying briefly when the
-     * platform refuses the rename.
+     * Renames a directory tree - the extracted staging tree onto its final version directory, or an engine to be
+     * deleted - retrying briefly when the platform refuses the rename.
      *
      * <p>On Windows a file inside a freshly written tree can still be held for a moment by an antivirus or
      * indexer scanning it, which surfaces as an {@code AccessDeniedException} (a
@@ -707,24 +753,24 @@ public final class BslServerInstaller
      * a few spaced retries turn a spurious install failure (and a flaky test) into a successful one; a
      * rename that keeps failing still propagates, naming the paths involved.
      *
-     * @param staging the completed staging tree, not {@code null}
-     * @param versionDir the final version directory, which must not exist, not {@code null}
+     * @param source the tree, not {@code null}
+     * @param target its new path, which must not exist, not {@code null}
      * @throws IOException if the rename keeps failing after the retries, or the thread is interrupted
      */
-    private static void moveIntoPlace(Path staging, Path versionDir) throws IOException
+    private static void rename(Path source, Path target) throws IOException
     {
         for (int attempt = 1; attempt <= MOVE_ATTEMPTS; attempt++)
         {
             try
             {
-                Files.move(staging, versionDir);
+                Files.move(source, target);
                 return;
             }
             catch (FileSystemException e)
             {
                 if (attempt == MOVE_ATTEMPTS)
                 {
-                    throw new IOException("Cannot move " + staging + " to " + versionDir //$NON-NLS-1$ //$NON-NLS-2$
+                    throw new IOException("Cannot move " + source + " to " + target //$NON-NLS-1$ //$NON-NLS-2$
                         + " (still locked after " + MOVE_ATTEMPTS + " attempts)", e); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 sleepBeforeRetry();

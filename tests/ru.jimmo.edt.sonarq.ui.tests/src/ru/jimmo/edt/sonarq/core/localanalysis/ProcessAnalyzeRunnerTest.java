@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.osgi.util.NLS;
 import org.junit.After;
 import org.junit.Test;
 
@@ -249,6 +250,23 @@ public class ProcessAnalyzeRunnerTest
 
         waitUntil(() -> !isAlive(childPid), DEATH_TIMEOUT_MILLIS,
             "analysis process (pid " + childPid + ") was not destroyed after the calling thread was interrupted");
+    }
+
+    /** No process is started here. */
+    @Test
+    public void aMissingEngineFileIsNamed() throws Exception
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-test");
+        Path missing = scratchDir.resolve("absent");
+        try
+        {
+            new ProcessAnalyzeRunner().analyze(missing, scratchDir, scratchDir.resolve("report"), null, null);
+            fail("expected an IOException");
+        }
+        catch (IOException e)
+        {
+            assertEquals(NLS.bind(Messages.LocalAnalysis_NoEngineFile, missing), e.getMessage());
+        }
     }
 
     /**

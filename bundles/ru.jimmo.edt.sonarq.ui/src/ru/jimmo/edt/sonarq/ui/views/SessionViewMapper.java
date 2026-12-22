@@ -73,7 +73,7 @@ public final class SessionViewMapper
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
-            .withProgress(progress(list)).withUncovered(list.uncovered())
+            .withProgress(progress(list, state.engine())).withUncovered(list.uncovered())
             .withModules(state.changes().chosen(), state.changes().skipped());
         // Without access to the project its merge requests, known from before, are nothing to choose from.
         if (!state.scope().candidates().isEmpty() && !isWithoutProject(connection.kind()))
@@ -91,11 +91,16 @@ public final class SessionViewMapper
             || kind == ConnectionStatus.Kind.NOT_ANALYSED;
     }
 
-    private static RefreshProgress progress(ListState list)
+    private static RefreshProgress progress(ListState list, EngineStatus engine)
     {
         if (!list.isLoading())
         {
             return null;
+        }
+        if (list.progress().installing())
+        {
+            // The live analysis may be downloading it already; then it knows how far it is.
+            return RefreshProgress.preparing(installing(engine));
         }
         return list.stopping() ? RefreshProgress.STOPPING
             : new RefreshProgress(list.progress().loaded(), list.progress().total());
@@ -319,7 +324,8 @@ public final class SessionViewMapper
                 : new LiveStatus(LiveStatus.Kind.PREPARING,
                     IssuesMessages.format(IssuesMessages.Live_Restarting, reason(engine.failure().reason())));
             case READY -> ready(engine, changes);
-            case FAILED -> LiveStatus.failed(problem(engine));
+            case FAILED -> engine.problem() == EngineStatus.Problem.ENGINE_FILE
+                ? new LiveStatus(LiveStatus.Kind.FAILED, problem(engine), true) : LiveStatus.failed(problem(engine));
         };
     }
 
@@ -354,6 +360,7 @@ public final class SessionViewMapper
         return switch (engine.problem())
         {
             case INSTALLATION -> IssuesMessages.Live_Failed_Installation;
+            case ENGINE_FILE -> IssuesMessages.Live_Failed_EngineFile;
             case MIRROR -> IssuesMessages.Live_Failed_Mirror;
             case CONFIGURATION -> IssuesMessages.Live_Failed_Rules;
             case ENGINE -> engine.failure() != null ? reason(engine.failure().reason())

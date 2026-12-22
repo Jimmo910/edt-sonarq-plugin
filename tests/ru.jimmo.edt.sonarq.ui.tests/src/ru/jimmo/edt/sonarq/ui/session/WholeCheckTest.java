@@ -12,6 +12,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -289,6 +290,45 @@ public class WholeCheckTest
         assertNull(kit.session.state().list().progress());
         assertNull(kit.session.state().list().failure());
         assertEquals(List.of(), kit.shown(SessionKit.A));
+        check();
+        assertEquals("and started again", List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    private ListState.Progress progress()
+    {
+        kit.scheduler.run();
+        return kit.session.state().list().progress();
+    }
+
+    @Test
+    public void theDownloadOfTheEngineIsToldUntilItIsThere()
+    {
+        List<Boolean> installing = new ArrayList<>();
+        kit.engines.installed = false;
+        kit.host.duringInstallation.set(() -> installing.add(progress().installing()));
+        kit.host.duringCheck.set(() -> installing.add(progress().installing()));
+        check();
+        assertEquals(List.of(true, false), installing);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+
+        installing.clear();
+        kit.engines.installed = true;
+        kit.host.duringInstallation.set(() -> installing.add(progress().installing()));
+        check();
+        assertEquals(List.of(false), installing);
+    }
+
+    @Test
+    public void theDeletionOfTheEngineStopsTheCheck()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            kit.session.stopDownloadedEngine();
+            kit.scheduler.run();
+            assertTrue(kit.session.state().list().stopping());
+        });
+        check();
+        assertEquals("the result is not used", List.of(), kit.shown(SessionKit.A));
         check();
         assertEquals("and started again", List.of("a@2"), kit.shown(SessionKit.A));
     }

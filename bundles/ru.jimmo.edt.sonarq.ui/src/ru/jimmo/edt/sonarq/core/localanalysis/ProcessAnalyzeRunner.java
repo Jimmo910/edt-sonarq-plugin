@@ -134,7 +134,8 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
         env.put(JAVA_OPTIONS_ENV_VAR, mergeJavaOptions(env.get(JAVA_OPTIONS_ENV_VAR), maxHeapGb));
         Path logFile = outputDir.resolve(LOG_FILE_NAME);
 
-        Process process = builder.start();
+        Process process = start(builder, serverExecutable);
+        RunningEngines.add(serverExecutable, process);
         Thread pump = new Thread(() -> pumpToFile(process, logFile), PUMP_THREAD_NAME);
         pump.setDaemon(true);
         pump.start();
@@ -166,6 +167,19 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
             throw new IOException(failureMessage(exit, logFile, logContainsOutOfMemory(logFile)));
         }
         return outputDir.resolve(SARIF_FILE_NAME);
+    }
+
+    private static Process start(ProcessBuilder builder, Path executable) throws IOException
+    {
+        try
+        {
+            return builder.start();
+        }
+        catch (IOException e)
+        {
+            throw Files.exists(executable) ? e
+                : new IOException(NLS.bind(Messages.LocalAnalysis_NoEngineFile, executable), e);
+        }
     }
 
     /**

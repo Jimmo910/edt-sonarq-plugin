@@ -25,6 +25,7 @@ import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Text;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
@@ -153,6 +154,33 @@ public class SettingsPicturesTest
         shoot("63-settings-without-server", 620, 760);
         form.focus(SettingsField.ADDRESS);
         assertFalse("who comes for the address wants a server", form.values().withoutServer());
+    }
+
+    @Test
+    public void whoComesForTheEngineFileSeesIt()
+    {
+        SettingsForm form = new SettingsForm(shell, new NoHandler());
+        form.show(new SettingsValues("", true, 30, "", true, BslUpdateChannel.FIXED, "/opt/bsl", 8, false, false,
+            false, 5, AnalysisLaunchMode.LOCAL_AUTO, "", "", ""));
+        shell.setBounds(0, 0, 900, 640);
+        shell.open();
+        form.focus(SettingsField.ENGINE);
+        Pictures.settle(shell.getDisplay(), 500);
+        assertTrue("the choice of the server is left alone", form.values().withoutServer());
+        assertTrue(showsField((Composite)form.control(), "/opt/bsl"));
+    }
+
+    private static boolean showsField(Composite parent, String text)
+    {
+        for (Control child : parent.getChildren())
+        {
+            if (child instanceof Text field && field.getText().equals(text) && field.isVisible()
+                || child instanceof Composite composite && showsField(composite, text))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test

@@ -482,15 +482,28 @@ final class SettingsForm
     }
 
     /**
-     * Puts the cursor into a field when the dialog is open. Somebody who comes to enter a server wants to use one.
+     * Puts the cursor into a field when the dialog is open. Somebody who comes to enter a server wants to use one, and
+     * the engine file has to be shown first.
      *
      * @param field the field, not {@code null}
      */
     void focus(SettingsField field)
     {
-        withoutServer.setSelection(false);
-        enable();
-        Text wanted = field == SettingsField.TOKEN ? token.control() : address;
+        if (field == SettingsField.ENGINE)
+        {
+            showEngineDetails();
+        }
+        else
+        {
+            withoutServer.setSelection(false);
+            enable();
+        }
+        Text wanted = switch (field)
+        {
+            case ADDRESS -> address;
+            case TOKEN -> token.control();
+            case ENGINE -> enginePath;
+        };
         wanted.getDisplay().asyncExec(() ->
         {
             if (!wanted.isDisposed())

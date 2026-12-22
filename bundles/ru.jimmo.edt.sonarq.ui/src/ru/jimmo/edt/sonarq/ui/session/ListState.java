@@ -49,9 +49,20 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
      *
      * @param loaded the number of issues loaded so far
      * @param total the number of issues the server has, {@code 0} as long as it is not known
+     * @param installing whether the check of the whole project still waits for the download of the engine
      */
-    public record Progress(int loaded, int total)
+    public record Progress(int loaded, int total, boolean installing)
     {
+        /**
+         * The progress of a load, or of a check that has its engine.
+         *
+         * @param loaded the number of issues loaded so far
+         * @param total the number of issues the server has, {@code 0} as long as it is not known
+         */
+        public Progress(int loaded, int total)
+        {
+            this(loaded, total, false);
+        }
     }
 
     static final ListState EMPTY = new ListState(Kind.EMPTY, null, null, ""); //$NON-NLS-1$
@@ -89,6 +100,11 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
     ListState loading(int loaded, int total)
     {
         return new ListState(kind, new Progress(loaded, total), failure, subject, detail, false, uncovered);
+    }
+
+    ListState installing()
+    {
+        return new ListState(kind, new Progress(0, 0, true), failure, subject, detail, false, uncovered);
     }
 
     ListState idle()
