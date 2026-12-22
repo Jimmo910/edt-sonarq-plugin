@@ -204,7 +204,7 @@ public class ProjectIssuesTest
         assertEquals(Acceptance.KEPT_CURRENT, load(Layer.BASELINE, result("main", "r2", Completeness.PARTIAL)));
         assertEquals(Acceptance.ACCEPTED,
             load(Layer.BASELINE, result("main", "r2", Completeness.TRUNCATED, issue("k2", A, 2))));
-        assertEquals("k2@2*", shown(A));
+        assertEquals("the missing issue is not proven to be resolved", "k2@2* k1@2*~", shown(A));
         assertEquals(Completeness.TRUNCATED, issues.merged().baseline().completeness());
     }
 
