@@ -22,6 +22,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Shell;
 import org.junit.After;
@@ -30,6 +31,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchMode;
+import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.ui.Pictures;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
@@ -109,6 +111,31 @@ public class SettingsPicturesTest
         links((Composite)form.control()).forEach(link -> link.notifyListeners(SWT.Selection, new Event()));
         shoot("62-settings-everything", 900, 1100);
         assertEquals("nothing was changed by showing it", VALUES, form.values());
+    }
+
+    private static boolean shows(Composite parent, String text)
+    {
+        for (Control child : parent.getChildren())
+        {
+            if (child instanceof Label label && label.getText().equals(text)
+                || child instanceof Composite composite && shows(composite, text))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void theAnswerOfAServerIsNotShownForAnotherAddress()
+    {
+        SettingsForm form = form();
+        SonarConnection tested = form.connection();
+        form.showTestResult(tested, "Соединение есть", null);
+        assertTrue(shows((Composite)form.control(), "Соединение есть"));
+        form.token().load("another", VALUES.address());
+        form.showTestResult(tested, "Соединение есть", null);
+        assertFalse(shows((Composite)form.control(), "Соединение есть"));
     }
 
     @Test

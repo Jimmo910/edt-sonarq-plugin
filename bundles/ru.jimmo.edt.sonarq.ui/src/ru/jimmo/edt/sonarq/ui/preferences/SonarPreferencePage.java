@@ -291,13 +291,12 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         @Override
         public void testConnection()
         {
-            SonarConnection connection =
-                SonarConnection.of(form.address(), form.token().value(), form.timeoutSeconds());
+            SonarConnection connection = form.connection();
             form.showTestResult(Messages.RulePanel_Loading, null);
             inBackground(Messages.PreferencePage_TestConnection, monitor ->
             {
                 ConnectionCheck.Outcome outcome = ConnectionCheck.run(connection, monitor);
-                inForm(() -> form.showTestResult(outcome.text(), outcome.details()));
+                inForm(() -> form.showTestResult(connection, outcome.text(), outcome.details()));
             });
         }
 

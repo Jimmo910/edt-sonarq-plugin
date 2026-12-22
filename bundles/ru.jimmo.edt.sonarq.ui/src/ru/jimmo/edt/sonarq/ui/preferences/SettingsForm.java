@@ -21,6 +21,7 @@ import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchMode;
+import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.ui.Messages;
 
@@ -368,6 +369,27 @@ final class SettingsForm
     void showTestResult(String text, String details)
     {
         show(testResult, text, details);
+    }
+
+    /**
+     * Shows what a server answered, unless the user has entered another one meanwhile: then nothing is known about it.
+     *
+     * @param tested the connection that was tested, not {@code null}
+     * @param text the result, not {@code null}
+     * @param details the tooltip, or {@code null}
+     */
+    void showTestResult(SonarConnection tested, String text, String details)
+    {
+        boolean current = tested.equals(connection());
+        show(testResult, current ? text : "", current ? details : null); //$NON-NLS-1$
+    }
+
+    /**
+     * @return the connection as it is entered now, never {@code null}
+     */
+    SonarConnection connection()
+    {
+        return SonarConnection.of(address(), token().value(), timeoutSeconds());
     }
 
     void showVerifyResult(String text)
