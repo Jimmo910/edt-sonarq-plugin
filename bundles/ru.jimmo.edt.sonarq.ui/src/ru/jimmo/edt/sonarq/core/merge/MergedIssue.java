@@ -23,7 +23,7 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssue;
  * @param mergeRequestKey the key of the issue in the merge request, or {@code null} when it is not part of it
  * @param novelty whether the issue is new, not {@code null}
  * @param stale whether a live issue comes from a result of an older text, or an issue of the server from an earlier
- *     list, while the last one was incomplete and lacks it
+ *     list, while the last one was incomplete and lacks it, or whether its place comes from a result of an older text
  */
 public record MergedIssue(IssueId id, String path, SonarIssue issue, IssueOrigin origin, IssuePlace place,
     int analysedLine, String mergeRequestKey, Novelty novelty, boolean stale)

@@ -93,7 +93,7 @@ public final class FileMerger
     {
         return listed.all().stream().map(issue -> new ShownIssue(issue, null,
             new Placement(placeOf.apply(issue), issue), IssuePairing.NONE, inMergeRequest ? issue.key() : null,
-            listed.isUnconfirmed(issue))).toList();
+            listed.isUnconfirmed(issue), false)).toList();
     }
 
     /** All code of a deleted file is gone, which needs no confirmation by the engine. */
@@ -220,7 +220,7 @@ public final class FileMerger
         {
             if (issues.size() == 1)
             {
-                issues.get(0).claimPlace(index, livePlaces.at(index));
+                issues.get(0).claimPlace(index, livePlaces.at(index), livePlaces.outdated());
                 claimed[index] = true;
             }
         });

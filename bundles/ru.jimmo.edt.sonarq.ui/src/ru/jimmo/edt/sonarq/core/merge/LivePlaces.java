@@ -15,6 +15,8 @@ final class LivePlaces
 {
     private final List<Placement> places;
 
+    private final boolean outdated;
+
     /**
      * @param live the live result, or {@code null} when there is none
      * @param text the current text, or {@code null} when it is not known
@@ -24,10 +26,20 @@ final class LivePlaces
         if (live == null || text == null)
         {
             this.places = List.of();
+            this.outdated = false;
             return;
         }
         Relocator relocator = new Relocator(live.text(), text);
+        this.outdated = !live.text().sameLines(text);
         this.places = live.issues().stream().map(relocator::place).toList();
+    }
+
+    /**
+     * @return whether the diagnostics are about an older text, so that their places prove little
+     */
+    boolean outdated()
+    {
+        return outdated;
     }
 
     Placement at(int index)

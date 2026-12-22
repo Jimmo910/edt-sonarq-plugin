@@ -80,7 +80,7 @@ final class LayerJoin
 
     private static ShownIssue hidden(SonarIssue issue, String mergeRequestKey, Placement placement)
     {
-        return new ShownIssue(issue, null, placement, IssuePairing.NONE, mergeRequestKey, false);
+        return new ShownIssue(issue, null, placement, IssuePairing.NONE, mergeRequestKey, false, false);
     }
 
     /**
