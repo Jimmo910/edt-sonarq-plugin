@@ -231,4 +231,49 @@ public class IssuesViewModelTest
 
         assertTrue(model.text(), model.text().startsWith("model-a: " + Messages.Analysis_ScannerRunning));
     }
+
+    private String failRefresh()
+    {
+        model.refreshStarted();
+        model.refreshFailed("boom");
+        return outdated(NLS.bind(Messages.IssuesView_Status_Error, "boom"));
+    }
+
+    @Test
+    public void cancellingARetryLeavesTheListOutdated()
+    {
+        load();
+        String outdated = failRefresh();
+        model.refreshStarted();
+        assertEquals(Messages.IssuesView_Status_Running, model.text());
+        assertNull("the details belong to the outcome, not to a running refresh", model.errorDetails());
+        model.refreshCancelled();
+
+        assertEquals(outdated, model.text());
+        assertEquals("boom", model.errorDetails());
+    }
+
+    @Test
+    public void aSuppressionDuringARetryLeavesTheListOutdated()
+    {
+        load();
+        String outdated = failRefresh();
+        model.refreshStarted();
+        model.snapshotEdited(model.loaded().snapshot());
+
+        assertFalse(model.refreshing());
+        assertEquals(outdated, model.text());
+    }
+
+    @Test
+    public void onlyASuccessfulLoadMakesTheListCurrentAgain()
+    {
+        load();
+        String current = model.text();
+        failRefresh();
+        load();
+
+        assertEquals(current, model.text());
+        assertNull(model.errorDetails());
+    }
 }

@@ -33,11 +33,10 @@ final class IssuesViewModel
 
     private static final String PART_SEPARATOR = " | "; //$NON-NLS-1$
 
-    /** The state of the issue list. */
+    /** How the last refresh ended; a running or a cancelled one does not make the loaded issues any newer. */
     private enum ListState
     {
         NOT_CONFIGURED,
-        REFRESHING,
         LOADED,
         FAILED,
         CANCELLED
@@ -46,6 +45,7 @@ final class IssuesViewModel
     private IProject project;
     private LoadedIssues loaded;
     private ListState listState = ListState.NOT_CONFIGURED;
+    private boolean refreshing;
     private String refreshPhase;
     private String refreshError;
     private int missingFiles;
@@ -90,6 +90,7 @@ final class IssuesViewModel
         missingFiles = 0;
         refreshError = null;
         refreshPhase = null;
+        refreshing = false;
         listState = ListState.NOT_CONFIGURED;
         return true;
     }
@@ -98,15 +99,15 @@ final class IssuesViewModel
     void notConfigured()
     {
         refreshError = null;
+        refreshing = false;
         listState = ListState.NOT_CONFIGURED;
     }
 
     /** Records the start of a refresh; the outcome of a finished analysis has been seen by now. */
     void refreshStarted()
     {
-        refreshError = null;
         refreshPhase = null;
-        listState = ListState.REFRESHING;
+        refreshing = true;
         if (!analysisRunning)
         {
             analysisText = null;
@@ -130,7 +131,7 @@ final class IssuesViewModel
      */
     boolean refreshing()
     {
-        return listState == ListState.REFRESHING;
+        return refreshing;
     }
 
     /**
@@ -143,6 +144,7 @@ final class IssuesViewModel
         loaded = issues;
         missingFiles = 0;
         refreshError = null;
+        refreshing = false;
         listState = ListState.LOADED;
     }
 
@@ -154,13 +156,18 @@ final class IssuesViewModel
     void refreshFailed(String message)
     {
         refreshError = message;
+        refreshing = false;
         listState = ListState.FAILED;
     }
 
-    /** Records a cancelled refresh: back to the loaded issues, if there are any. */
+    /** Records a cancelled refresh: back to the loaded issues, if there are any, outdated or not. */
     void refreshCancelled()
     {
-        listState = loaded != null ? ListState.LOADED : ListState.CANCELLED;
+        refreshing = false;
+        if (loaded == null)
+        {
+            listState = ListState.CANCELLED;
+        }
     }
 
     /**
@@ -172,10 +179,7 @@ final class IssuesViewModel
     void snapshotEdited(IssueSnapshot snapshot)
     {
         loaded = loaded.withSnapshot(snapshot);
-        if (refreshing())
-        {
-            listState = ListState.LOADED;
-        }
+        refreshing = false;
     }
 
     /**
@@ -250,20 +254,23 @@ final class IssuesViewModel
     /**
      * The full message of the refresh error on screen.
      *
-     * @return the message, or {@code null} when the last refresh did not fail
+     * @return the message, or {@code null} when a refresh is running or the last one did not fail
      */
     String errorDetails()
     {
-        return listState == ListState.FAILED ? refreshError : null;
+        return !refreshing && listState == ListState.FAILED ? refreshError : null;
     }
 
     private String listText()
     {
+        if (refreshing)
+        {
+            return refreshPhase == null ? Messages.IssuesView_Status_Running
+                : Messages.LocalProgress_Task + ": " + refreshPhase; //$NON-NLS-1$
+        }
         return switch (listState)
         {
             case NOT_CONFIGURED -> outdated(Messages.IssuesView_Status_NotConfigured);
-            case REFRESHING -> refreshPhase == null ? Messages.IssuesView_Status_Running
-                : Messages.LocalProgress_Task + ": " + refreshPhase; //$NON-NLS-1$
             case LOADED -> loadedText();
             case FAILED -> outdated(
                 NLS.bind(Messages.IssuesView_Status_Error, SonarIssuesView.headlineOf(refreshError)));
