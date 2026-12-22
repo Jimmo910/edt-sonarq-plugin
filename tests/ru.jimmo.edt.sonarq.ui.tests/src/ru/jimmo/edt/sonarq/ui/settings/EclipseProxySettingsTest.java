@@ -78,8 +78,12 @@ public class EclipseProxySettingsTest
     {
         AtomicInteger calls = new AtomicInteger();
         IProxyService service = withoutAProxy(calls);
-        EclipseProxySettings settings = new EclipseProxySettings(() -> service);
-        Thread.currentThread().interrupt();
+        EclipseProxySettings settings = new EclipseProxySettings(() ->
+        {
+            // Asked for once, before the first question.
+            Thread.currentThread().interrupt();
+            return service;
+        });
         try
         {
             settings.routeFor(SERVER);

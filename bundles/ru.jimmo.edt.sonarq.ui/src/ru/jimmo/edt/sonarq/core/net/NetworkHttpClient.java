@@ -496,8 +496,11 @@ final class NetworkHttpClient extends HttpClient
 
         private HttpClient create(ProxyRoute route, ProxySelector proxies)
         {
+            // Java adds the check of the host name itself, unless an option of the process forbids it.
+            SSLParameters checked = trust.context().getDefaultSSLParameters();
+            checked.setEndpointIdentificationAlgorithm(HostCheckingSocketFactory.HTTPS);
             return HttpClient.newBuilder().connectTimeout(connectTimeout(route)).followRedirects(Redirect.NEVER)
-                .proxy(proxies).sslContext(trust.context()).build();
+                .proxy(proxies).sslContext(trust.context()).sslParameters(checked).build();
         }
 
         List<HttpClient> started()

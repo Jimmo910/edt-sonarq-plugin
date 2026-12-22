@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.function.Supplier;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -222,6 +223,11 @@ public final class Network
         try
         {
             route = proxies.routeFor(uri);
+        }
+        catch (CancellationException e)
+        {
+            throw new ConnectionException(FailureKind.INTERRUPTED, "", //$NON-NLS-1$
+                "The request was interrupted", e); //$NON-NLS-1$
         }
         catch (RuntimeException | LinkageError e)
         {
