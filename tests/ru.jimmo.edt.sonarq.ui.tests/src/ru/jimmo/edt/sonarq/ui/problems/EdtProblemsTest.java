@@ -232,7 +232,6 @@ public class EdtProblemsTest
         try
         {
             publish(projector, issues("a.bsl", "x", "y"));
-            store.checkedByEdt("a.bsl", "edt");
             scheduler.advance(LONG);
             assertEquals(calls, store.calls);
         }
@@ -240,6 +239,31 @@ public class EdtProblemsTest
         {
             unsaved.update(file, false);
         }
+    }
+
+    @Test
+    public void anEditedModuleDoesNotHoldUpTheOthers() throws Exception
+    {
+        IFile file = create("a.bsl");
+        create("b.bsl");
+        show(issues("a.bsl", "x"), issues("b.bsl", "z"));
+        unsaved.update(file, true);
+        try
+        {
+            store.checkedByEdt("a.bsl", "edt 1");
+            store.checkedByEdt("b.bsl", "edt 2");
+            int reads = store.reads;
+            scheduler.advance(LONG);
+            assertEquals("b.bsl only", Set.of("b.bsl"), store.read(project).keySet());
+            assertEquals("one look for both events, one after the write, one of the test", reads + 3, store.reads);
+        }
+        finally
+        {
+            unsaved.update(file, false);
+        }
+        scheduler.advance(LONG);
+        assertEquals(2, own());
+        assertEquals(List.of("edt 1", "edt 2"), store.messages("SU1"));
     }
 
     @Test

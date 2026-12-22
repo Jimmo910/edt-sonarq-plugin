@@ -154,11 +154,11 @@ public final class ProblemProjector implements ProjectIssuesListener
 
     /**
      * EDT checks an edited module at every pause of the user, which takes our problems away each time. They come back
-     * after the save.
+     * after the save; those of other modules do not wait for it.
      */
     private void changedByEdt(IProject where)
     {
-        if (project.equals(where) && unsaved.of(project).isEmpty())
+        if (project.equals(where))
         {
             schedule(EDT_PAUSE);
         }
