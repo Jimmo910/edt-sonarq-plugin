@@ -33,6 +33,12 @@ jobs:
           path: ~/.m2/repository
           key: m2-${{ runner.os }}-edt-${{ matrix.edt }}-${{ hashFiles('**/pom.xml', 'targets/**/*.target') }}
 
+      # SWT loads GTK 3 at run time; the icons and fonts make the pictures of the view look as on a desktop.
+      - name: Install a virtual display for the user interface tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb libgtk-3-0t64 adwaita-icon-theme fonts-noto-core
+
       # RealLanguageServerTest runs the live engine against this server; without it the test is skipped.
       - name: Cache the BSL Language Server
         id: bsl
@@ -48,10 +54,23 @@ jobs:
       - name: Check the BSL Language Server
         run: echo "9f62765edd344d66456da24c906eaf623a03c56e90e5aafee466200100909f64  $HOME/bsl-language-server.jar" | sha256sum -c -
 
+      # One of the two builds draws the view in the dark theme.
       - name: Build and test
         env:
+          GTK_THEME: ${{ matrix.edt == '2027.1' && 'Adwaita:dark' || 'Adwaita' }}
           SONARQ_BSL_LANGUAGE_SERVER: /home/runner/bsl-language-server.jar
-        run: mvn --batch-mode --no-transfer-progress clean verify -Dedt.target=${{ matrix.edt }}
+        run: >-
+          xvfb-run --auto-servernum --server-args="-screen 0 1920x1200x24"
+          mvn --batch-mode --no-transfer-progress clean verify -Dedt.target=${{ matrix.edt }}
+
+      - name: Upload the pictures of the issues view
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: view-shots-edt-${{ matrix.edt }}
+          path: tests/**/view-shots/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
       # For installing a pull request into EDT by hand.
       - name: Upload the p2 update site
