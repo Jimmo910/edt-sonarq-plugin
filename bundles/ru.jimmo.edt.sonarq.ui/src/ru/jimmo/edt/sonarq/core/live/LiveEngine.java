@@ -590,7 +590,7 @@ public final class LiveEngine implements AutoCloseable
             }
             catch (StoppedException e)
             {
-                killServer();
+                // The process is left to stop(), which may be waiting for it to end by itself.
                 return null;
             }
             catch (EngineFailureException e)
@@ -763,9 +763,13 @@ public final class LiveEngine implements AutoCloseable
             }
             synchronized (lock)
             {
-                // If the stop came during the creation of the process, runServer() kills it.
                 server = process;
-                checkStopped();
+            }
+            if (isStopped())
+            {
+                // The stop may have come before there was a process to end.
+                process.kill();
+                throw new StoppedException();
             }
             process.connection().start();
         }
