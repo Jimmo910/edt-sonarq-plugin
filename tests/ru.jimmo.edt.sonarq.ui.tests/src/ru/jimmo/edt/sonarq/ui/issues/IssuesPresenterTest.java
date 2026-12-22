@@ -446,6 +446,17 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void onlyMyChangesSayThatTheyAreOfThisSession()
+    {
+        ViewInput input = Samples.input().withEditedOnly(Set.of(Samples.ORDERS), ChangesProblem.NO_GIT);
+        for (IssuesTab tab : IssuesTab.values())
+        {
+            String status = presenter.present(input, ViewChoices.DEFAULT.withTab(tab)).status();
+            assertEquals(status, tab == IssuesTab.MY_CHANGES, status.contains("в этом сеансе"));
+        }
+    }
+
+    @Test
     public void aModuleOfThisSessionWithoutAResultIsNotCalledClean()
     {
         ViewInput input = unchecked().withEditedOnly(Set.of(Samples.ORDER, Samples.ORDERS), ChangesProblem.NO_GIT);

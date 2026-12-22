@@ -221,7 +221,9 @@ public final class IssuesPresenter
         {
             parts.add(input.live().kind() == LiveStatus.Kind.READY ? PagePresenter.sentence(input.live().note())
                 : ""); //$NON-NLS-1$
-            parts.add(input.editedOnly() ? PagePresenter.editedOnly(input) : ""); //$NON-NLS-1$
+            // The other tabs show modules nobody changed too.
+            parts.add(choices.tab() == IssuesTab.MY_CHANGES && input.editedOnly() ? PagePresenter.editedOnly(input)
+                : ""); //$NON-NLS-1$
             parts.add(PagePresenter.sentence(input.scopeNote()));
         }
         parts.removeIf(String::isEmpty);
