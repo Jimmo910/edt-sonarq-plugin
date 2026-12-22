@@ -114,7 +114,7 @@ public class ScannerNetworkTest
     private ScannerLaunch launch(Path workDir) throws IOException
     {
         return ScannerCommandBuilder.build(Path.of("sonar-scanner"),
-            SonarConnection.of("https://sonar.example.com", "token", 30), "key", "main", folder, "src", workDir, null);
+            SonarConnection.of("https://sonar.example.com", "squ_t0ken", 30), "key", "main", folder, "src", workDir, null);
     }
 
     /** Otherwise the password could go to another proxy than the one it belongs to. */
@@ -159,5 +159,20 @@ public class ScannerNetworkTest
         ScannerLaunch launch = launch(folder.resolve("work"));
         assertEquals("pr0xy-s3cret", launch.environment().get("SONAR_SCANNER_PROXY_PASSWORD"));
         assertTrue(launch.command().stream().noneMatch(argument -> argument.contains("pr0xy-s3cret")));
+    }
+
+    @Test
+    public void theTextHasOnlyTheNamesOfTheVariables() throws IOException
+    {
+        Network.use(new Network(_ -> PROXY, () -> "", Set::of));
+        String launch = launch(folder.resolve("work")).toString();
+        String environment = new ScannerNetwork(Map.of(), "").environment(PROXY, "").toString();
+        assertTrue(launch, launch.contains("SONAR_TOKEN"));
+        for (String text : new String[] { launch, environment })
+        {
+            assertTrue(text, text.contains("SONAR_SCANNER_PROXY_PASSWORD"));
+            assertFalse(text, text.contains("pr0xy-s3cret"));
+            assertFalse(text, text.contains("squ_t0ken"));
+        }
     }
 }

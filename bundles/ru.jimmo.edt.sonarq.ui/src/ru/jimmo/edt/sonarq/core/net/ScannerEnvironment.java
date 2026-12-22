@@ -18,4 +18,10 @@ import java.util.Map;
  */
 public record ScannerEnvironment(Map<String, String> variables, Path trustStore)
 {
+    /** Gives only the names of the variables, because their values include the password of the proxy. */
+    @Override
+    public String toString()
+    {
+        return "ScannerEnvironment " + variables.keySet(); //$NON-NLS-1$
+    }
 }

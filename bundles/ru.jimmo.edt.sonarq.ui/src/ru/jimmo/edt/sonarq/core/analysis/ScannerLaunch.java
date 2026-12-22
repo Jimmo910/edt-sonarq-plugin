@@ -25,6 +25,13 @@ import org.eclipse.core.runtime.Platform;
 public record ScannerLaunch(List<String> command, Map<String, String> environment, Path directory, Path trustStore)
     implements AutoCloseable
 {
+    /** Gives only the names of the variables, because their values include the token and the password of the proxy. */
+    @Override
+    public String toString()
+    {
+        return "ScannerLaunch " + environment.keySet(); //$NON-NLS-1$
+    }
+
     /** Deletes the file with the certificates. */
     @Override
     public void close()
