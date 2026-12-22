@@ -65,7 +65,7 @@ public final class LiveEngine implements AutoCloseable
     private final Object lock = new Object();
 
     // Everything below is guarded by the lock.
-    private final Map<String, Task> waiting = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Task> waiting = new LinkedHashMap<>();
     private final Map<CacheKey, LiveResult> cache = new LinkedHashMap<>(16, 0.75f, true);
     private final List<Runnable> events = new ArrayList<>();
     private boolean delivering;
