@@ -12,9 +12,19 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
-/** One process of the language server together with the connection to it. */
+/**
+ * One process of the language server together with the connection to it.
+ *
+ * <p>The process may be a launcher that runs the server as its child. The system forgets whose child a process is
+ * when the parent ends, so the descendants are remembered while the launcher is alive, see
+ * {@link #rememberDescendants()}.
+ */
 final class ServerProcess
 {
     private static final String JAVA_OPTIONS = "_JAVA_OPTIONS"; //$NON-NLS-1$
@@ -32,10 +42,16 @@ final class ServerProcess
     private final Process process;
     private final LspConnection connection;
     private final StderrTail stderr;
+    private final Function<Process, Stream<ProcessHandle>> enumeration;
 
-    private ServerProcess(Process process, LspListener listener)
+    /** Everything the process is known to have started. A handle never means a later process with the same id. */
+    private final Set<ProcessHandle> descendants = ConcurrentHashMap.newKeySet();
+
+    private ServerProcess(Process process, LspListener listener,
+        Function<Process, Stream<ProcessHandle>> enumeration)
     {
         this.process = process;
+        this.enumeration = enumeration;
         String name = Long.toString(process.pid());
         this.stderr = new StderrTail(process.getErrorStream(), name);
         this.connection = new LspConnection(process.getInputStream(), process.getOutputStream(), listener,
@@ -43,7 +59,7 @@ final class ServerProcess
     }
 
     /**
-     * Creates the process. The connection is not started yet.
+     * Creates the process. The conversation begins with {@link #start()}.
      *
      * @param settings what to run, not {@code null}
      * @param listener receives the notifications of the server, not {@code null}
@@ -51,6 +67,21 @@ final class ServerProcess
      * @throws IOException if the process cannot be created
      */
     static ServerProcess launch(LiveEngineSettings settings, LspListener listener) throws IOException
+    {
+        return launch(settings, listener, Process::descendants);
+    }
+
+    /**
+     * As {@link #launch(LiveEngineSettings, LspListener)}, with another way to find the descendants.
+     *
+     * @param settings what to run, not {@code null}
+     * @param listener receives the notifications of the server, not {@code null}
+     * @param enumeration finds the running descendants of a process; may fail, not {@code null}
+     * @return the running process, never {@code null}
+     * @throws IOException if the process cannot be created
+     */
+    static ServerProcess launch(LiveEngineSettings settings, LspListener listener,
+        Function<Process, Stream<ProcessHandle>> enumeration) throws IOException
     {
         Path configuration = settings.configurationFile().toAbsolutePath();
         List<String> command = new ArrayList<>(settings.command());
@@ -67,7 +98,51 @@ final class ServerProcess
         environment.put(JAVA_OPTIONS,
             (inherited + " -Xmx" + settings.maxHeapMb() + "m -XX:+ExitOnOutOfMemoryError") //$NON-NLS-1$ //$NON-NLS-2$
                 .strip());
-        return new ServerProcess(builder.start(), listener);
+        return new ServerProcess(builder.start(), listener, enumeration);
+    }
+
+    /** Starts the connection and the watch over the process. */
+    void start()
+    {
+        connection.start();
+        rememberDescendants();
+        process.onExit().thenRun(
+            () -> Thread.ofVirtual().name("sonarq-lsp-exit").start(this::endAfterExit)); //$NON-NLS-1$
+    }
+
+    /**
+     * Ends what the process has left behind. A child that has inherited its streams would keep the connection open
+     * although nobody can be relied on to answer.
+     */
+    private void endAfterExit()
+    {
+        killDescendants();
+        try
+        {
+            // The last output is read first: it may explain the exit.
+            connection.awaitThreads(EXIT_WAIT_MILLIS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        connection.close();
+    }
+
+    /**
+     * Remembers the processes started so far, to end them even if this one is gone by then. The system may refuse
+     * to list processes; those are then not remembered.
+     */
+    void rememberDescendants()
+    {
+        try (Stream<ProcessHandle> found = enumeration.apply(process))
+        {
+            found.forEach(descendants::add);
+        }
+        catch (RuntimeException e)
+        {
+            // Ending the process itself must not depend on this.
+        }
     }
 
     LspConnection connection()
@@ -123,8 +198,7 @@ final class ServerProcess
     void stop(Duration budget, boolean polite)
     {
         long deadline = System.nanoTime() + budget.toNanos();
-        // Taken while the parent is alive: the children of an ended process are not known any more.
-        List<ProcessHandle> children = process.descendants().toList();
+        rememberDescendants();
         try
         {
             if (polite && budget.toMillis() >= MIN_POLITE_BUDGET_MILLIS
@@ -139,7 +213,10 @@ final class ServerProcess
         {
             Thread.currentThread().interrupt();
         }
-        kill(children);
+        finally
+        {
+            kill();
+        }
         try
         {
             process.waitFor(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
@@ -150,17 +227,33 @@ final class ServerProcess
         }
     }
 
-    /** Kills the process and everything it has started, without waiting. */
+    /** Kills the process and everything it is known to have started, without waiting, and ends the connection. */
     void kill()
     {
-        kill(process.descendants().toList());
+        rememberDescendants();
+        try
+        {
+            process.destroyForcibly();
+        }
+        finally
+        {
+            killDescendants();
+            connection.close();
+        }
     }
 
-    private void kill(List<ProcessHandle> children)
+    private void killDescendants()
     {
-        process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
-        children.forEach(ProcessHandle::destroyForcibly);
-        connection.close();
+        for (ProcessHandle descendant : descendants)
+        {
+            try
+            {
+                descendant.destroyForcibly();
+            }
+            catch (RuntimeException e)
+            {
+                // The others still have to be ended.
+            }
+        }
     }
 }
