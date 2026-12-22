@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 import org.eclipse.swt.SWT;
@@ -25,6 +26,7 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
@@ -450,14 +452,15 @@ public class IssuesPanelTest
             window.shell.setSize(590, height);
             window.settle();
             int visible = text.getSize().y;
+            TreeSet<Integer> ends = new TreeSet<>();
             for (int offset = 0; offset < text.getCharCount(); offset++)
             {
-                int top = text.getLocationAtOffset(offset).y + text.getTopPixel();
-                int bottom = top + text.getLineHeight(offset);
-                assertTrue(height + ": a line from " + top + " to " + bottom + " in " + visible,
-                    top >= visible || bottom <= visible);
-                cut += offset == text.getCharCount() - 1 && top >= visible ? 1 : 0;
+                Rectangle bounds = text.getTextBounds(offset, offset);
+                ends.add(bounds.y + bounds.height + text.getTopPixel());
             }
+            assertTrue(height + ": " + visible + " is not the end of a line, " + ends,
+                visible == 0 || ends.contains(visible) || visible > ends.last());
+            cut += visible < ends.last() ? 1 : 0;
         }
         assertTrue("some heights are too small for the whole text", cut > 0);
     }

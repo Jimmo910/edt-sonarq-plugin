@@ -215,7 +215,7 @@ final class DetailsPane extends Composite
             while (fits < cut)
             {
                 int middle = (fits + cut) / 2;
-                if (top(middle) + description.getLineHeight(middle) <= room)
+                if (bottom(middle) <= room)
                 {
                     fits = middle + 1;
                 }
@@ -224,12 +224,14 @@ final class DetailsPane extends Composite
                     cut = middle;
                 }
             }
-            return fits == description.getCharCount() ? room : Math.min(room, Math.max(0, top(fits)));
+            return fits == 0 ? 0 : bottom(fits - 1);
         }
 
-        private int top(int offset)
+        /** The end of the line a character is in, from the beginning of the text. */
+        private int bottom(int offset)
         {
-            return description.getLocationAtOffset(offset).y + description.getTopPixel();
+            Rectangle bounds = description.getTextBounds(offset, offset);
+            return bounds.y + bounds.height + description.getTopPixel();
         }
 
         private int place(Label label, int y, int width, int gap)
