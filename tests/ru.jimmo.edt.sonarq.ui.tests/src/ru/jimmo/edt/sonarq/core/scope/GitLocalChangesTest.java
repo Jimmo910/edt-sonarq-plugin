@@ -232,6 +232,8 @@ public class GitLocalChangesTest
     public void unrelatedBranchesHaveNoMergeBase() throws Exception
     {
         repository.git().checkout().setOrphan(true).setName("orphan").call();
+        // The same content could give the same commit as the first one.
+        repository.write("conf/a.bsl", "x\n");
         repository.commit();
         assertEquals(Problem.NO_MERGE_BASE, find().problem());
     }

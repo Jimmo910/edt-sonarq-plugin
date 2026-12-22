@@ -16,8 +16,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
+import org.eclipse.jgit.api.errors.CanceledException;
+import org.eclipse.jgit.diff.ContentSource;
 import org.eclipse.jgit.diff.DiffEntry;
 import org.eclipse.jgit.diff.DiffFormatter;
+import org.eclipse.jgit.diff.RenameDetector;
+import org.eclipse.jgit.lib.NullProgressMonitor;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectReader;
 import org.eclipse.jgit.lib.Ref;
@@ -136,16 +140,25 @@ public final class GitLocalChanges
             DiffFormatter formatter = new DiffFormatter(NullOutputStream.INSTANCE))
         {
             formatter.setRepository(repository);
-            formatter.setDetectRenames(true);
             formatter.setPathFilter(PathFilterGroup.createFromStrings(candidates));
-            for (DiffEntry entry : formatter.scan(new CanonicalTreeParser(null, reader, base),
-                new FileTreeIterator(repository)))
+            RenameDetector detector = new RenameDetector(repository);
+            detector.addAll(formatter.scan(new CanonicalTreeParser(null, reader, base),
+                new FileTreeIterator(repository)));
+            // The formatter itself looks for new contents only among git objects, where files on disk are missing.
+            ContentSource.Pair contents = new ContentSource.Pair(ContentSource.create(reader),
+                ContentSource.create(new FileTreeIterator(repository)));
+            for (DiffEntry entry : detector.compute(contents, NullProgressMonitor.INSTANCE))
             {
                 if (entry.getChangeType() == DiffEntry.ChangeType.RENAME)
                 {
                     oldPaths.put(entry.getNewPath(), entry.getOldPath());
                 }
             }
+        }
+        catch (CanceledException e)
+        {
+            // Only a progress monitor can cancel, and there is none.
+            throw new IllegalStateException(e);
         }
         return oldPaths;
     }
