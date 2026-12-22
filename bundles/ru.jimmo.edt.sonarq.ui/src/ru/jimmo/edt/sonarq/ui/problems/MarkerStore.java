@@ -109,12 +109,14 @@ final class MarkerStore implements EdtProblemStore
         return false;
     }
 
-    /** Reads past the filters of the view: a hidden marker is not a lost one. */
+    /**
+     * Reads past the filters of the view: a hidden marker is not a lost one. Sees what EDT has committed. Never commit
+     * here: that acts on the changes of EDT too, and a failure rolls them back.
+     */
     @Override
     public Map<String, List<EdtProblem>> read(IProject project)
     {
         IMarkerManagerV2 manager = manager();
-        manager.commit(List.of(project));
         Map<String, List<EdtProblem>> problems = new HashMap<>();
         MarkerFilter own = MarkerFilter.createProjectFilter(project).addValue(MarkerIndex.CHECK_ID, MARK);
         try (Stream<Marker> markers = manager.createReader(List.of(project), true).markers(own))
