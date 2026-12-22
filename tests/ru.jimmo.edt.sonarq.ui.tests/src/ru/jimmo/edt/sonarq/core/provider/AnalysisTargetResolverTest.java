@@ -8,8 +8,8 @@ package ru.jimmo.edt.sonarq.core.provider;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -42,11 +42,16 @@ public class AnalysisTargetResolverTest
     }
 
     private static void assertRefused(AnalysisTargetException.Reason reason, String edition,
-        List<BranchInfo> branches)
+        List<BranchInfo> branches) throws Exception
     {
-        AnalysisTargetException e =
-            assertThrows(AnalysisTargetException.class, () -> resolve(edition, branches, "feature/x"));
-        assertEquals(reason, e.reason());
+        try
+        {
+            fail("expected a refusal, got " + resolve(edition, branches, "feature/x"));
+        }
+        catch (AnalysisTargetException e)
+        {
+            assertEquals(reason, e.reason());
+        }
     }
 
     @Test
@@ -102,14 +107,14 @@ public class AnalysisTargetResolverTest
     }
 
     @Test
-    public void anUnknownEditionIsNotCommunity()
+    public void anUnknownEditionIsNotCommunity() throws Exception
     {
         assertRefused(AnalysisTargetException.Reason.EDITION_UNKNOWN, "", BRANCHES);
         assertRefused(AnalysisTargetException.Reason.EDITION_UNKNOWN, "something-new", BRANCHES);
     }
 
     @Test
-    public void aBranchListWithoutAMainBranchIsRefused()
+    public void aBranchListWithoutAMainBranchIsRefused() throws Exception
     {
         assertRefused(AnalysisTargetException.Reason.MAIN_BRANCH_UNKNOWN, "developer", List.of());
         assertRefused(AnalysisTargetException.Reason.MAIN_BRANCH_UNKNOWN, "developer",
