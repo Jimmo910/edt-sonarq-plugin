@@ -125,7 +125,7 @@ public class SessionViewMapperTest
             FailureKind.FORBIDDEN));
         assertEquals(Kind.PROPOSED, one.kind());
         assertEquals("Trade A", one.proposedProject());
-        assertEquals(ServerFailureMessages.headline(FailureKind.FORBIDDEN), one.problem());
+        assertEquals(ServerFailureMessages.headline(FailureKind.FORBIDDEN, ""), one.problem());
     }
 
     @Test
@@ -161,7 +161,18 @@ public class SessionViewMapperTest
         ConnectionStatus status = map(SessionSamples.state(kept, SessionSamples.scopes(SessionSamples.SCOPE, null),
             SessionSamples.list(null, ""), SessionSamples.READY)).connection();
         assertEquals(Kind.CONNECTED, status.kind());
-        assertEquals(ServerFailureMessages.headline(FailureKind.NOT_FOUND), status.problem());
+        assertEquals(ServerFailureMessages.headline(FailureKind.NOT_FOUND, ""), status.problem());
+    }
+
+    @Test
+    public void theFailureOfAListOrOfASearchNamesItsOwnProxy()
+    {
+        ListState list = new ListState(ListState.Kind.STALE, null, FailureKind.PROXY_UNREACHABLE, "one.example.com:1",
+            "", false, Set.of());
+        assertTrue(map(SessionSamples.state(SessionSamples.BOUND, SessionSamples.scopes(SessionSamples.SCOPE, null),
+            list, SessionSamples.READY)).connection().problem().contains("one.example.com:1"));
+        assertTrue(connection(new BindingState(BindingState.Kind.NONE, null, null, FailureKind.PROXY_UNREACHABLE,
+            "two.example.com:2")).problem().contains("two.example.com:2"));
     }
 
     @Test
@@ -343,7 +354,7 @@ public class SessionViewMapperTest
     @Test
     public void aStoppedCheckIsShownAsSuch()
     {
-        ListState stopping = new ListState(ListState.Kind.LOADED, new ListState.Progress(0, 0), null, "", true,
+        ListState stopping = new ListState(ListState.Kind.LOADED, new ListState.Progress(0, 0), null, "", "", true,
             Set.of(Samples.ORDER));
         ViewInput input = map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
             SessionSamples.scopes(null, null), stopping, SessionSamples.READY));

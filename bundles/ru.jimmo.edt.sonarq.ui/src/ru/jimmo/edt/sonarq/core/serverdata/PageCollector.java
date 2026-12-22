@@ -11,8 +11,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
+import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.IssueSearchPage;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
@@ -72,7 +73,8 @@ final class PageCollector
      * @param singleRequest whether there was only one request
      * @return the list, never {@code null}
      */
-    LoadedList finish(int total, boolean capped, boolean agreed, FailureKind failure, boolean singleRequest)
+    LoadedList finish(int total, boolean capped, boolean agreed, SonarServerException failure,
+        boolean singleRequest)
     {
         Completeness completeness = Completeness.PARTIAL;
         boolean reliable = failure == null && agreed;
@@ -84,6 +86,7 @@ final class PageCollector
         {
             completeness = Completeness.TRUNCATED;
         }
-        return new LoadedList(List.copyOf(issues), total - closed, completeness, failure, singleRequest);
+        return new LoadedList(List.copyOf(issues), total - closed, completeness,
+            failure != null ? failure.getKind() : null, FailureNote.of(failure), singleRequest);
     }
 }

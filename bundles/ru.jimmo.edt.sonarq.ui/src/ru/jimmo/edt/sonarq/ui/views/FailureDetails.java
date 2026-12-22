@@ -42,7 +42,9 @@ final class FailureDetails
             : state.scope().failure() != null ? state.scope().failure() : state.binding().failure();
         if (failure != null && !withoutServer)
         {
-            lines.add(ServerFailureMessages.headline(failure));
+            String subject = state.list().failure() != null ? state.list().subject()
+                : state.scope().failure() != null ? "" : state.binding().subject(); //$NON-NLS-1$
+            lines.add(ServerFailureMessages.headline(failure, subject));
             lines.add(""); //$NON-NLS-1$
         }
         add(lines, Messages.Details_Project, state.project());

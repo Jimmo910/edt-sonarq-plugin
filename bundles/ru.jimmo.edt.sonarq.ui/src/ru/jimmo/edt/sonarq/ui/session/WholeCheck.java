@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.Platform;
 
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.live.LiveConfigurations;
 import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
@@ -142,12 +143,12 @@ final class WholeCheck
         {
             Platform.getLog(WholeCheck.class).warn("The check of the whole project failed", failure); //$NON-NLS-1$
             context.issues().failRefresh(ticket);
-            list = ListState.finished(ServerLists.kindOf(failure), true, failure.getMessage())
+            list = ListState.finished(ServerLists.kindOf(failure), true, ServerLists.noteOf(failure))
                 .withUncovered(list.uncovered());
         }
         else if (context.issues().acceptRefresh(ticket, result.toIssues(context.host().name())) == Acceptance.ACCEPTED)
         {
-            list = ListState.finished(null, false, null).withUncovered(result.texts().uncovered());
+            list = ListState.finished(null, false, FailureNote.NONE).withUncovered(result.texts().uncovered());
             layers.accept(Map.of(Layer.BASELINE, result.texts()));
         }
         else

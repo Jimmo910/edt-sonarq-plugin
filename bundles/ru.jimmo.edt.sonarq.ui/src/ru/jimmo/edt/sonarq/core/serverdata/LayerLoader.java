@@ -16,6 +16,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
@@ -68,6 +69,7 @@ final class LayerLoader
             LoadedList issues = new IssueListLoader(client, monitor, progress).load(scope);
             LoadedList hotspots = HotspotLoader.load(client, scope, monitor);
             FailureKind failure = issues.failure();
+            FailureNote note = issues.note();
             AnalysisStamp after = AnalysisStamp.UNKNOWN;
             boolean sameAnalysis;
             try
@@ -78,7 +80,11 @@ final class LayerLoader
             catch (SonarServerException e)
             {
                 Interruption.rethrow(e);
-                failure = failure != null ? failure : e.getKind();
+                if (failure == null)
+                {
+                    failure = e.getKind();
+                    note = FailureNote.of(e);
+                }
                 sameAnalysis = false;
             }
             if (sameAnalysis || failure != null || attempt == ATTEMPTS)
@@ -90,7 +96,7 @@ final class LayerLoader
                     ComponentKeys.withoutScope(all, scope.projectKey()), verified(issues, sameAnalysis, analysis),
                     verified(hotspots, sameAnalysis, analysis), Map.of(), issues.total() + hotspots.total(),
                     Instant.now());
-                return new LoadedLayer(scope, result, analysis, hotspots.failure(), failure, order);
+                return new LoadedLayer(scope, result, analysis, hotspots.failure(), failure, note, order);
             }
             before = after;
         }

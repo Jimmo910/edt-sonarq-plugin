@@ -25,12 +25,10 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -91,9 +89,6 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
     private final SonarConnection connection;
     private final HttpClient http;
     private final Duration callLimit;
-
-    /** The last failure of each kind that came from the connection, see {@link SonarHttpClients#lastFailure}. */
-    private final Map<FailureKind, SonarServerException> connectionFailures = new ConcurrentHashMap<>();
 
     private volatile boolean useBasicAuth;
     private volatile boolean closed;
@@ -612,25 +607,7 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         return new SonarServerException(FailureKind.INTERRUPTED, "The request was interrupted", e); //$NON-NLS-1$
     }
 
-    /**
-     * Returns the last failure of a kind, for those who only know the kind.
-     *
-     * @param kind the kind, not {@code null}
-     * @return the failure, or empty when no connection of this client has failed so
-     */
-    Optional<SonarServerException> lastFailure(FailureKind kind)
-    {
-        return Optional.ofNullable(connectionFailures.get(kind));
-    }
-
-    private SonarServerException transportFailure(URI uri, Throwable cause)
-    {
-        SonarServerException failure = describe(uri, cause);
-        connectionFailures.put(failure.getKind(), failure);
-        return failure;
-    }
-
-    private static SonarServerException describe(URI uri, Throwable cause)
+    private static SonarServerException transportFailure(URI uri, Throwable cause)
     {
         if (hasCause(cause, URISyntaxException.class))
         {

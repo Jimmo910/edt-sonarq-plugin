@@ -94,8 +94,8 @@ public class NetworkClientsTest
         SonarHttpClient client = SonarHttpClients.shared(connection("http://sonar.example.com"));
         SonarServerException failure = assertThrows(SonarServerException.class, client::serverVersion);
         assertEquals(FailureKind.PROXY_AUTHENTICATION, failure.getKind());
-        String byKind = ServerFailureMessages.headline(FailureKind.PROXY_AUTHENTICATION);
-        assertEquals("the sessions keep only the kind", ServerFailureMessages.headline(failure), byKind);
+        String byKind = ServerFailureMessages.headline(failure.getKind(), failure.getSubject());
+        assertEquals("the sessions keep only these two", ServerFailureMessages.headline(failure), byKind);
         String download = assertThrows(IOException.class,
             () -> TimeoutDownloads.open("http://sonar.example.com/file")).getMessage();
         String trigger;
@@ -109,8 +109,6 @@ public class NetworkClientsTest
             assertTrue(text, text.startsWith(byKind) && text.contains(address));
             assertFalse(text, text.contains("pr0xy-s3cret"));
         }
-        SonarHttpClients.closeAll();
-        assertFalse(ServerFailureMessages.headline(FailureKind.PROXY_AUTHENTICATION).contains(address));
     }
 
     /** Reading the settings may wait for the master password; the user can still cancel. */

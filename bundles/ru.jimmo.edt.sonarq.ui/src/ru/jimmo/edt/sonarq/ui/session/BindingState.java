@@ -20,8 +20,10 @@ import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
  * @param proposal what the search found; not {@code null} for {@link Kind#PROPOSED}, for {@link Kind#NONE} only after
  *     a search
  * @param failure why the last search or choice failed, or {@code null} when it did not
+ * @param subject what the text about the failure names, for example the proxy, may be empty, not {@code null}
  */
-public record BindingState(Kind kind, ProjectBinding binding, BindingProposal proposal, FailureKind failure)
+public record BindingState(Kind kind, ProjectBinding binding, BindingProposal proposal, FailureKind failure,
+    String subject)
 {
     /** The states of the connection. */
     public enum Kind
@@ -62,10 +64,24 @@ public record BindingState(Kind kind, ProjectBinding binding, BindingProposal pr
     public BindingState
     {
         Objects.requireNonNull(kind);
+        Objects.requireNonNull(subject);
         if (kind == Kind.BOUND)
         {
             Objects.requireNonNull(binding);
         }
+    }
+
+    /**
+     * A state with a failure that names nothing, or without one.
+     *
+     * @param kind the state, not {@code null}
+     * @param binding the binding, not {@code null} only for {@link Kind#BOUND}
+     * @param proposal what the search found, or {@code null}
+     * @param failure why the last search or choice failed, or {@code null}
+     */
+    public BindingState(Kind kind, ProjectBinding binding, BindingProposal proposal, FailureKind failure)
+    {
+        this(kind, binding, proposal, failure, ""); //$NON-NLS-1$
     }
 
     static BindingState bound(ProjectBinding binding)
@@ -83,9 +99,10 @@ public record BindingState(Kind kind, ProjectBinding binding, BindingProposal pr
         return new BindingState(empty ? Kind.NONE : Kind.PROPOSED, null, proposal, null);
     }
 
-    BindingState failed(FailureKind newFailure)
+    BindingState failed(FailureKind newFailure, String newSubject)
     {
-        return new BindingState(kind == Kind.SEARCHING ? Kind.NONE : kind, binding, proposal, newFailure);
+        return new BindingState(kind == Kind.SEARCHING ? Kind.NONE : kind, binding, proposal, newFailure,
+            newSubject);
     }
 
     /**

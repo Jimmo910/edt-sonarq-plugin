@@ -115,7 +115,7 @@ public final class SessionViewMapper
     {
         if (binding.failure() != null)
         {
-            return failed(binding.failure());
+            return failed(binding.failure(), binding.subject());
         }
         if (binding.proposal() == null)
         {
@@ -130,7 +130,8 @@ public final class SessionViewMapper
     private static ConnectionStatus proposed(String server, BindingState binding)
     {
         BindingProposal proposal = binding.proposal();
-        String problem = binding.failure() != null ? ServerFailureMessages.headline(binding.failure()) : null;
+        String problem = binding.failure() != null
+            ? ServerFailureMessages.headline(binding.failure(), binding.subject()) : null;
         if (!proposal.projectKey().isEmpty())
         {
             return new ConnectionStatus(ConnectionStatus.Kind.PROPOSED, server, proposal.projectName(), problem);
@@ -149,20 +150,25 @@ public final class SessionViewMapper
     private static ConnectionStatus bound(SessionState state)
     {
         ScopeState scope = state.scope();
-        FailureKind failure = state.list().failure() != null ? state.list().failure() : scope.failure();
-        if (failure != null)
+        if (state.list().failure() != null)
         {
-            return failed(failure);
+            return failed(state.list().failure(), state.list().subject());
+        }
+        if (scope.failure() != null)
+        {
+            // The list gets the reason with its details as soon as the load has ended.
+            return failed(scope.failure(), ""); //$NON-NLS-1$
         }
         if (scope.problem() != null)
         {
             return ConnectionStatus.failed(ConnectionStatus.Kind.FAILED, IssuesMessages.Scope_Unknown);
         }
         return state.binding().failure() == null ? ConnectionStatus.CONNECTED : ConnectionStatus.failed(
-            ConnectionStatus.Kind.CONNECTED, ServerFailureMessages.headline(state.binding().failure()));
+            ConnectionStatus.Kind.CONNECTED, ServerFailureMessages.headline(state.binding().failure(),
+                state.binding().subject()));
     }
 
-    private static ConnectionStatus failed(FailureKind failure)
+    private static ConnectionStatus failed(FailureKind failure, String subject)
     {
         ConnectionStatus.Kind kind = switch (failure)
         {
@@ -173,14 +179,14 @@ public final class SessionViewMapper
                 REJECTED, SERVER_ERROR, NOT_SONARQUBE, CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED,
                 CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> ConnectionStatus.Kind.FAILED;
         };
-        return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure));
+        return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure, subject));
     }
 
     /** The check of the whole project explains its failures itself; the rest of the text is for the details. */
     private static String firstLine(ListState list)
     {
         return list.detail().lines().filter(line -> !line.isBlank()).findFirst()
-            .orElseGet(() -> ServerFailureMessages.headline(list.failure()));
+            .orElseGet(() -> ServerFailureMessages.headline(list.failure(), list.subject()));
     }
 
     // The branch.

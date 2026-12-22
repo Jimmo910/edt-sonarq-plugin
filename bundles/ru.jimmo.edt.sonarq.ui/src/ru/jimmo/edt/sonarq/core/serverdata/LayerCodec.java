@@ -18,6 +18,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
 import ru.jimmo.edt.sonarq.core.model.AnalysisStamp;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
@@ -106,7 +107,7 @@ final class LayerCodec
             ServerIssues issues = new ServerIssues(root.get(SOURCE).getAsString(), analysis.identity(scope),
                 revision, list, Completeness.COMPLETE, hotspots, carriedOver, root.get(TOTAL).getAsInt(),
                 Instant.parse(root.get(LOADED_AT).getAsString()));
-            return Optional.of(new LoadedLayer(scope, issues, analysis, null, null, 0));
+            return Optional.of(new LoadedLayer(scope, issues, analysis, null, null, FailureNote.NONE, 0));
         }
         catch (RuntimeException e)
         {

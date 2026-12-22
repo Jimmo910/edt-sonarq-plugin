@@ -11,7 +11,6 @@ import java.io.IOException;
 import org.eclipse.osgi.util.NLS;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
-import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.net.ConnectionException;
 
@@ -91,20 +90,20 @@ public final class ServerFailureMessages
     }
 
     /**
-     * Returns the explanation of a failure of which only the kind is known. The proxy or the certificate is named when
-     * the shared client remembers it.
+     * Returns the explanation of a failure of which only the kind and the subject are known.
      *
      * @param kind the kind, not {@code null}
+     * @param subject the proxy, the issuer or something else the text names, empty when it is not known, not
+     *     {@code null}
      * @return the explanation, never {@code null}
      */
-    public static String headline(FailureKind kind)
+    public static String headline(FailureKind kind, String subject)
     {
         String text = switch (kind)
         {
             case REDIRECTED -> Messages.ServerFailure_RedirectedElsewhere;
             case OTHER -> Messages.ServerFailure_Other;
-            default -> headline(SonarHttpClients.lastFailure(kind)
-                .orElseGet(() -> new SonarServerException(kind, "", null))); //$NON-NLS-1$
+            default -> headline(SonarServerException.about(kind, subject, "", null)); //$NON-NLS-1$
         };
         // The status code is not known.
         return text.replaceFirst(" \\(HTTP \\d+\\)", ""); //$NON-NLS-1$ //$NON-NLS-2$
