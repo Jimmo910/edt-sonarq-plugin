@@ -96,13 +96,39 @@ full check to subsystems and to the lines that differ from the base branch.
 
 | Group | What it has |
 |---|---|
-| **Connection** | The address of the server, the token, a connection test, the work without a server |
+| **Connection** | The address of the server, the token, a connection test, the work without a server; under more options the timeout and the certificate file |
 | **Live analysis** | The switch; under more options the engine version, your own engine file and the memory for the full check |
 | **Show issues** | In the editor, in the Problems view, how often to refresh the list (every 15 minutes by default) |
 | **Running an analysis** | How to analyse a branch: a local sonar-scanner or the address of a CI pipeline |
 
 **Project properties** > **SonarQube** tells which project of the server is used. Usually nothing has to be entered
 there.
+
+## Proxy and certificates
+
+**Proxy.** The plugin uses the proxy settings of EDT: **Preferences** > **General** > **Network Connections**. Direct,
+manual and native settings, the bypass list, the user name and the password all apply. A change needs no restart; changes
+made in the operating system are noticed within 30 seconds.
+
+- EDT reads native settings on Windows and Linux. On macOS enter the proxy manually.
+- SOCKS proxies are not supported: the plugin says so and does not connect past the proxy.
+- The password goes to the proxy only, and only with the Basic scheme. Proxies that accept nothing but NTLM, Kerberos or
+  Digest are not supported.
+- By default Java does not send a Basic password to a proxy when the server address starts with https. The plugin does not
+  change Java settings of the whole EDT but tells you about it. To allow it, add the line
+  `-Djdk.http.auth.tunneling.disabledSchemes=` to the end of `1cedt.ini` and restart EDT. This applies to all of EDT.
+
+**Certificates.** The plugin trusts the certificates of Java and of the operating system: the Windows stores, the macOS
+keychain, the common certificate file of Linux. If the certificate of the server comes from a private issuer unknown to
+the system, ask the administrator for the certificate file of this issuer (PEM or CRT, also a chain) and choose it in the
+**Connection** group under more options. Only the plugin trusts it. The host name and the dates are always checked, and
+this cannot be switched off. However, if the file has the certificate of the server itself, Java accepts it even after it
+has expired.
+
+**sonar-scanner** is a separate program. The plugin passes the proxy, the password and the certificate file to it in
+`SONAR_SCANNER_...` environment variables, not on the command line. Your own variables, scanner arguments and
+`~/.sonar/ssl/truststore.p12` take precedence. Old scanner versions that you have set yourself may not know these
+variables. The bypass list is applied to the address of SonarQube only.
 
 ## Running a branch analysis
 
@@ -124,7 +150,7 @@ pipeline.
 - 1C:EDT **2026.2 or newer**. The plugin is built for Java 25, the runtime of EDT 2026.2. For EDT 2026.1 use version
   0.8.1.
 - SonarQube with an analysed 1C project, if you work with a server.
-- Access to GitHub to download the engine once. You can set your own engine file instead.
+- Access to GitHub, directly or through a proxy, to download the engine once. You can set your own engine file instead.
 
 CI builds the plugin and runs the tests for EDT 2026.2 and 2027.1. The release archive is built for 2026.2.
 
