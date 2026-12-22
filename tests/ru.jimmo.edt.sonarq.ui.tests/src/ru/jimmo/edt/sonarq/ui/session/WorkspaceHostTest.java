@@ -1,0 +1,144 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.Set;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.osgi.service.prefs.Preferences;
+
+import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
+import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
+import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
+import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
+
+/** Tests for {@link WorkspaceHost} and {@link InstalledEngine}. */
+public class WorkspaceHostTest
+{
+    private final Preferences preferences = InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID);
+
+    private Path folder;
+
+    private IProject project;
+
+    private WorkspaceHost host;
+
+    @Before
+    public void setUp() throws Exception
+    {
+        folder = Files.createTempDirectory("sonarq-host").toRealPath();
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        project = workspace.getRoot().getProject("workspace-host-test");
+        IProjectDescription description = workspace.newProjectDescription(project.getName());
+        description.setLocationURI(folder.resolve("project").toUri());
+        project.create(description, null);
+        project.open(null);
+        host = new WorkspaceHost(project, folder.resolve("project"), new ServerCaches(folder.resolve("cache")));
+    }
+
+    @After
+    public void tearDown() throws Exception
+    {
+        preferences.remove(PreferenceConstants.PREF_AUTO_SYNC);
+        preferences.remove(PreferenceConstants.PREF_AUTO_SYNC_MINUTES);
+        preferences.remove(PreferenceConstants.PREF_MODE);
+        preferences.remove(PreferenceConstants.PREF_LIVE_ANALYSIS);
+        preferences.remove(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS);
+        preferences.node("withoutServer").removeNode();
+        project.delete(true, true, null);
+        TempDirectories.delete(folder);
+    }
+
+    @Test
+    public void readsTheSettings()
+    {
+        assertEquals(new SessionSettings(null, false, true, 0, BslUpdateChannel.STABLE, null, Set.of()),
+            host.settings());
+
+        preferences.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, true);
+        preferences.putInt(PreferenceConstants.PREF_AUTO_SYNC_MINUTES, 5);
+        preferences.putBoolean(PreferenceConstants.PREF_LIVE_ANALYSIS, false);
+        preferences.put(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS, "Typo, LineLength,");
+        SessionSettings settings = host.settings();
+        assertEquals(5 * 60_000L, settings.refreshMillis());
+        assertFalse(settings.liveAnalysis());
+        assertEquals(Set.of("Typo", "LineLength"), settings.disabledRules());
+    }
+
+    @Test
+    public void theWorkWithoutAServerIsChosenForAProjectOrForAll()
+    {
+        host.storeWithoutServer(true);
+        assertTrue(host.settings().withoutServer());
+        host.storeWithoutServer(false);
+        assertFalse(host.settings().withoutServer());
+        preferences.put(PreferenceConstants.PREF_MODE, PreferenceConstants.MODE_LOCAL);
+        assertTrue(host.settings().withoutServer());
+    }
+
+    @Test
+    public void readsSavedTexts() throws Exception
+    {
+        assertEquals(Optional.empty(), host.read("a.bsl"));
+        project.getFile("a.bsl").create("text".getBytes(), true, false, null);
+        assertEquals(Optional.of("text"), host.read("a.bsl"));
+    }
+
+    @Test
+    public void everyServerHasOneCache()
+    {
+        assertSame(host.cache("https://a.example.org"), host.cache("https://a.example.org"));
+    }
+
+    @Test
+    public void theEngineOfTheSettingsHasToExist() throws Exception
+    {
+        InstalledEngine engine = new InstalledEngine(folder.resolve("state"));
+        Path executable = folder.resolve("engine");
+        SessionSettings settings =
+            new SessionSettings(null, true, true, 0, BslUpdateChannel.FIXED, executable, Set.of());
+        assertTrue("there is nothing to download", engine.isInstalled(settings));
+        assertThrows(IOException.class, () -> engine.install(settings, new NullProgressMonitor()));
+        Files.createFile(executable);
+        assertEquals(executable, engine.install(settings, new NullProgressMonitor()));
+    }
+
+    @Test
+    public void aLostMirrorIsMadeAgain() throws Exception
+    {
+        InstalledEngine engine = new InstalledEngine(folder.resolve("state"));
+        Path source = Files.createDirectories(folder.resolve("src"));
+        Files.createFile(source.resolve("Module.bsl"));
+        EngineHost.Mirror mirror = engine.refreshMirror("p", source, () -> false);
+        assertEquals(1, mirror.changes().created());
+        assertFalse(engine.refreshMirror("p", source, () -> false).changes().any());
+
+        TempDirectories.delete(mirror.root());
+        assertThrows(IOException.class, () -> engine.refreshMirror("p", source, () -> false));
+        assertEquals(1, engine.refreshMirror("p", source, () -> false).changes().created());
+        assertNull(host.settings().executable());
+    }
+}
