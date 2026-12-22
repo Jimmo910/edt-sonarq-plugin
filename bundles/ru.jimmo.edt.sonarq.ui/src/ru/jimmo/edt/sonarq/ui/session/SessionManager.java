@@ -577,7 +577,9 @@ public final class SessionManager implements EditorFeed.Target
     /** Collects the changed modules and metadata; must be quick, because a save waits for it. */
     private void pass(IResourceDelta delta, ProjectSession session)
     {
-        List<String> paths = new ArrayList<>();
+        Set<String> written = new HashSet<>();
+        Set<String> deleted = new HashSet<>();
+        Map<String, String> moved = new HashMap<>();
         boolean[] structure = new boolean[1];
         try
         {
@@ -597,7 +599,21 @@ public final class SessionManager implements EditorFeed.Target
                 if (Set.of(MODULE, METADATA).contains(String.valueOf(resource.getFileExtension()))
                     && (!exists || (change.getFlags() & content) != 0))
                 {
-                    paths.add(resource.getProjectRelativePath().toString());
+                    String path = resource.getProjectRelativePath().toString();
+                    boolean isMoved = (change.getFlags() & IResourceDelta.MOVED_FROM) != 0
+                        && resource.getProject().getFullPath().isPrefixOf(change.getMovedFromPath());
+                    if (change.getKind() == IResourceDelta.REMOVED)
+                    {
+                        deleted.add(path);
+                    }
+                    else if (isMoved)
+                    {
+                        moved.put(path, change.getMovedFromPath().removeFirstSegments(1).toString());
+                    }
+                    else
+                    {
+                        written.add(path);
+                    }
                     structure[0] |= !exists;
                 }
                 return false;
@@ -607,9 +623,10 @@ public final class SessionManager implements EditorFeed.Target
         {
             Platform.getLog(SessionManager.class).warn(e.getMessage(), e);
         }
-        if (!paths.isEmpty())
+        deleted.removeAll(moved.values());
+        if (!written.isEmpty() || !deleted.isEmpty() || !moved.isEmpty())
         {
-            session.filesChanged(paths, structure[0]);
+            session.filesChanged(new FileChanges(written, deleted, moved, structure[0]));
         }
     }
 

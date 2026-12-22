@@ -19,8 +19,8 @@ import ru.jimmo.edt.sonarq.core.state.ChangeScope;
  * @param problem why git could not tell the changes, or {@code null}
  * @param scope the changed files with those that have unsaved changes; unknown until they are calculated and when
  *     there is a problem. Not {@code null}
- * @param edited when there is a problem, the modules with unsaved changes and those saved since the start or the last
- *     checkout; otherwise empty, not {@code null}
+ * @param edited when there is a problem, the modules with unsaved changes and those changed in this session, deleted
+ *     ones included; otherwise empty, not {@code null}
  * @param modules the number of changed modules; when the changes are not known, only of the edited ones
  * @param analysed how many of them are analysed live, or would be if live analysis was on
  */

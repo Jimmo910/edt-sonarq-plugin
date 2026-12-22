@@ -15,7 +15,9 @@ import static org.junit.Assert.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.eclipse.jgit.lib.RefUpdate;
 import org.junit.After;
@@ -344,7 +346,7 @@ public class ProjectSessionLiveTest
     {
         kit.activate();
         Files.delete(kit.repository.root().resolve(SessionKit.A));
-        kit.session.filesChanged(List.of(SessionKit.A), true);
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
         kit.scan();
         assertEquals(List.of(), kit.shown(SessionKit.A));
         assertTrue(kit.session.state().changes().scope().paths().contains(SessionKit.A));
@@ -373,6 +375,107 @@ public class ProjectSessionLiveTest
         kit.save(SessionKit.A, MORE);
         kit.scan();
         assertEquals("a saved one stays", Set.of(SessionKit.A), kit.session.state().changes().edited());
+    }
+
+    /** Makes git fail from now on, as when its folder is damaged. */
+    private void loseGit() throws IOException
+    {
+        Files.move(kit.repository.root().resolve(".git"), kit.folder.resolve("lost"));
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals(LocalChanges.Problem.NO_REPOSITORY, kit.session.state().changes().problem());
+    }
+
+    private Set<String> edited()
+    {
+        return kit.session.state().changes().edited();
+    }
+
+    /** Writes new modules at once, as an update from the infobase does. */
+    private Set<String> writeMany(int count) throws IOException
+    {
+        Set<String> paths = new TreeSet<>();
+        for (int i = 0; i < count; i++)
+        {
+            String path = "src/CommonModules/Many" + i + "/Module.bsl";
+            kit.repository.write(path, "MARK();\n");
+            paths.add(path);
+        }
+        kit.session.filesChanged(new FileChanges(paths, Set.of(), Map.of(), true));
+        kit.scheduler.run();
+        return paths;
+    }
+
+    @Test
+    public void withoutGitADeletedModuleLosesItsIssues() throws Exception
+    {
+        kit.activate();
+        loseGit();
+        kit.save(SessionKit.A, MORE);
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(SessionKit.A));
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
+        kit.scan();
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(0, kit.session.state().changes().modules());
+        assertEquals("its issues are gone with it", Set.of(SessionKit.A), edited());
+    }
+
+    @Test
+    public void withoutGitAMovedModuleKeepsItsIssues() throws Exception
+    {
+        kit.activate();
+        loseGit();
+        String moved = "src/CommonModules/Moved/Module.bsl";
+        kit.repository.write(moved, SessionKit.TEXT);
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(new FileChanges(Set.of(), Set.of(), Map.of(moved, SessionKit.A), true));
+        kit.scan();
+        assertEquals(List.of("a2@2"), kit.shown(moved));
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(Set.of(moved), edited());
+    }
+
+    @Test
+    public void withoutGitAnyNumberOfModulesIsShownAndTheRestIsCounted() throws Exception
+    {
+        kit.create(kit.scheduler, 2);
+        kit.activate();
+        loseGit();
+        Set<String> paths = writeMany(25);
+        kit.scan();
+        assertEquals(paths, edited());
+        assertEquals(2, kit.session.state().changes().analysed());
+        assertEquals(23, kit.session.state().changes().leftOut());
+    }
+
+    @Test
+    public void modulesSavedWhileGitWorkedAreKnownWhenItFails() throws Exception
+    {
+        kit.activate();
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        kit.edit(SessionKit.A, MORE);
+        kit.session.editorChanged(SessionKit.A, MORE, false);
+        kit.save(SessionKit.A, MORE);
+        kit.scan();
+        writeMany(25);
+        kit.scan();
+        assertEquals("git tells them", 26, kit.session.state().changes().modules());
+        loseGit();
+        assertEquals("not those of the update", Set.of(SessionKit.A), edited());
+        kit.scan();
+        assertEquals(Set.of(SessionKit.A), edited());
+    }
+
+    @Test
+    public void droppedChangesAreNotEdits() throws Exception
+    {
+        kit.activate();
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        kit.edit(SessionKit.A, MORE);
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        loseGit();
+        assertEquals(Set.of(), edited());
     }
 
     @Test
@@ -498,17 +601,17 @@ public class ProjectSessionLiveTest
         kit.activate();
         String object = "src/Catalogs/Goods/Goods.mdo";
         kit.engines.changes = new MirrorChanges(1, 0, 0);
-        kit.session.filesChanged(List.of(object), false);
+        kit.session.filesChanged(FileChanges.written(object));
         kit.scheduler.advance(2 * EngineControl.RESTART_PAUSE);
         assertEquals("a changed property is no reason", 1, kit.engines.engines.size());
 
         kit.engines.changes = new MirrorChanges(1, 0, 0);
-        kit.session.filesChanged(List.of("src/Catalogs/New/New.mdo"), true);
+        kit.session.filesChanged(new FileChanges(Set.of("src/Catalogs/New/New.mdo"), Set.of(), Map.of(), true));
         kit.scheduler.advance(EngineControl.METADATA_PAUSE);
         assertEquals("the last start was long ago", 2, kit.engines.engines.size());
         assertEquals("the results are made again", 2, kit.asked().size());
 
-        kit.session.filesChanged(List.of("src/CommonModules/A/A.mdo"), false);
+        kit.session.filesChanged(FileChanges.written("src/CommonModules/A/A.mdo"));
         kit.scheduler.advance(EngineControl.RESTART_PAUSE / 2);
         assertEquals(2, kit.engines.engines.size());
         kit.scheduler.advance(EngineControl.RESTART_PAUSE / 2);
@@ -612,7 +715,7 @@ public class ProjectSessionLiveTest
         kit.host.afterText.set(SessionKit.step(() ->
         {
             kit.repository.write(SessionKit.A, MORE + "MARK(3);\n");
-            kit.session.filesChanged(List.of(SessionKit.A), false);
+            kit.session.filesChanged(FileChanges.written(SessionKit.A));
             return null;
         }));
         kit.save(SessionKit.A, MORE);
@@ -629,7 +732,7 @@ public class ProjectSessionLiveTest
         Files.delete(kit.repository.root().resolve(SessionKit.A));
         kit.host.afterSource.set(() ->
         {
-            kit.session.filesChanged(List.of(SessionKit.A, moved), true);
+            kit.session.filesChanged(new FileChanges(Set.of(moved), Set.of(SessionKit.A), Map.of(), true));
             kit.scan();
         });
         kit.session.editorChanged(moved, SessionKit.TEXT, false);
@@ -665,7 +768,7 @@ public class ProjectSessionLiveTest
     {
         kit.activate();
         kit.save(SessionKit.A, MORE);
-        kit.host.onFolder.set(() -> kit.session.filesChanged(List.of(SessionKit.B), false));
+        kit.host.onFolder.set(() -> kit.session.filesChanged(FileChanges.written(SessionKit.B)));
         kit.scan();
         assertEquals("git may have missed it", Set.of(SessionKit.A, SessionKit.B),
             kit.session.state().changes().scope().paths());
@@ -693,7 +796,7 @@ public class ProjectSessionLiveTest
 
     private void changeMetadata()
     {
-        kit.session.filesChanged(List.of("src/Catalogs/Goods/Goods.mdo"), false);
+        kit.session.filesChanged(FileChanges.written("src/Catalogs/Goods/Goods.mdo"));
         kit.scheduler.advance(EngineControl.METADATA_PAUSE);
     }
 

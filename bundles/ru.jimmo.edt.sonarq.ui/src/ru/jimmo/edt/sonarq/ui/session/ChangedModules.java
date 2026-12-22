@@ -83,7 +83,10 @@ final class ChangedModules
     /** What git told, {@code null} until it did. */
     private LocalChanges found;
 
-    /** Modules saved since, which are taken for changed until git tells; without git, for the whole session. */
+    /** What is taken for changed while git cannot tell. */
+    private final SessionEdits edits = new SessionEdits();
+
+    /** Modules saved since, which are taken for changed until git tells. */
     private final Set<String> presumed = new HashSet<>();
 
     /** The changes with the unsaved modules. */
@@ -147,11 +150,18 @@ final class ChangedModules
         layers.clear();
         sourceFolder = newSourceFolder;
         componentPrefix = newComponentPrefix;
-        restart();
+        edits.askAgain();
+        clear();
     }
 
     /** Starts from the beginning after a checkout. The store has dropped its files already, but not its lists. */
     void restart()
+    {
+        edits.checkoutChanged();
+        clear();
+    }
+
+    private void clear()
     {
         cancelReads();
         modules.clear();
@@ -197,6 +207,7 @@ final class ChangedModules
     void setChanges(LocalChanges changes, Set<String> savedMeanwhile)
     {
         found = changes;
+        edits.gitTold(changes, savedMeanwhile);
         if (changes.isKnown())
         {
             presumed.retainAll(savedMeanwhile);
@@ -234,7 +245,14 @@ final class ChangedModules
      */
     void editorChanged(String path, SourceText text, boolean unsaved)
     {
-        open.put(path, new OpenText(text, unsaved));
+        OpenText before = open.get(path);
+        SourceText saved = !unsaved ? text : before != null ? before.saved() : null;
+        boolean wasSaved = !unsaved && before != null && before.unsaved();
+        if (wasSaved && (before.saved() == null || !before.saved().sameLines(text)))
+        {
+            edits.saved(path);
+        }
+        open.put(path, new OpenText(text, unsaved, saved));
         touch(path);
         update();
     }
@@ -267,12 +285,14 @@ final class ChangedModules
     }
 
     /**
-     * Records that modules were written, created or deleted on the disk.
+     * Records that modules were written, created, moved or deleted on the disk.
      *
-     * @param paths the project-relative paths, not {@code null}
+     * @param changes the modules, not {@code null}
      */
-    void saved(Collection<String> paths)
+    void saved(FileChanges changes)
     {
+        edits.changedOnDisk(changes);
+        Set<String> paths = changes.paths();
         for (String path : paths)
         {
             wantText(path);
@@ -560,7 +580,15 @@ final class ChangedModules
     private Map<String, LocalChange> changes()
     {
         Map<String, LocalChange> changes = new TreeMap<>(found != null ? found.files() : Map.of());
-        presumed.forEach(path -> changes.putIfAbsent(path, new LocalChange(path, Kind.MODIFIED, path)));
+        if (found != null && !found.isKnown())
+        {
+            changes.putAll(edits.all());
+        }
+        else
+        {
+            presumed.stream().map(edits::undecided).filter(Objects::nonNull)
+                .forEach(change -> changes.putIfAbsent(change.path(), change));
+        }
         open.forEach((path, editor) ->
         {
             if (editor.unsaved())
@@ -841,8 +869,9 @@ final class ChangedModules
      *
      * @param text the text
      * @param unsaved whether it differs from the saved one
+     * @param saved the saved one, {@code null} when it is not known
      */
-    private record OpenText(SourceText text, boolean unsaved)
+    private record OpenText(SourceText text, boolean unsaved, SourceText saved)
     {
     }
 
