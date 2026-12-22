@@ -46,6 +46,7 @@ import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.ResultPage;
 import ru.jimmo.edt.sonarq.core.net.ConnectionException;
 import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.core.net.Redirects;
 
 /**
  * {@link ISonarServerClient} implementation on top of {@link java.net.http.HttpClient}.
@@ -149,9 +150,6 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      * refuses to downgrade an {@code https} URL to plain {@code http}, so a redirect can never silently move
      * the request - and its {@code Authorization: Bearer <token>} header - onto an unencrypted connection.
      *
-     * <p>The time for the connection is a little shorter than the timeout of the request, so that a silent proxy
-     * is reported as such and not as a silent server.
-     *
      * <p>Package-private so the headless test fragment can assert the policy without reaching into the
      * instance field.
      *
@@ -161,8 +159,7 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     static HttpClient newHttpClient(SonarConnection connection, Network network)
     {
-        return network.newHttpClient(Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(3).dividedBy(4),
-            HttpClient.Redirect.NORMAL);
+        return network.newHttpClient(Duration.ofSeconds(connection.timeoutSeconds()), HttpClient.Redirect.NORMAL);
     }
 
     /**
@@ -719,27 +716,13 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         Optional<HttpResponse<String>> hop = Optional.of(response);
         while (hop.isPresent())
         {
-            if (leftOrigin(requested, hop.get().uri()))
+            if (Redirects.leaveOrigin(requested, hop.get().uri()))
             {
                 return true;
             }
             hop = hop.get().previousResponse();
         }
         return false;
-    }
-
-    /**
-     * Tells whether the JDK client drops the {@code Authorization} header on a redirect. It compares the
-     * authorities as text, so an added default port or another letter case is enough.
-     *
-     * @param requested the requested address, not {@code null}
-     * @param answered the address redirected to, not {@code null}
-     * @return {@code true} if the scheme or the raw authority differs
-     */
-    static boolean leftOrigin(URI requested, URI answered)
-    {
-        return !requested.getScheme().equalsIgnoreCase(answered.getScheme())
-            || !requested.getRawAuthority().equals(answered.getRawAuthority());
     }
 
     /**

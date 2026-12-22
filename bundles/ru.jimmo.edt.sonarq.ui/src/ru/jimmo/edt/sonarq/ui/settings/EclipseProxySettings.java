@@ -71,7 +71,11 @@ public final class EclipseProxySettings implements ProxySettings
             }
             Map<String, Answer> asked = answers;
             ProxyRoute route = ask(uri);
-            asked.put(key, new Answer(route, System.nanoTime()));
+            if (!Thread.currentThread().isInterrupted())
+            {
+                // An interrupted question may have been answered without the password.
+                asked.put(key, new Answer(route, System.nanoTime()));
+            }
             return route;
         }
     }

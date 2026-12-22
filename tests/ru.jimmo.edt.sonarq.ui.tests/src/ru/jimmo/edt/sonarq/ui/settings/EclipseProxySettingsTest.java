@@ -61,6 +61,26 @@ public class EclipseProxySettingsTest
         assertEquals("the service may be slow", 1, calls.get());
     }
 
+    /** Waiting for the master password ends with an interruption, and the answer then has no password. */
+    @Test
+    public void anAnswerToAnInterruptedThreadIsNotKept()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        IProxyService service = answering(IProxyService.class, Map.of("select", new IProxyData[0]), calls);
+        EclipseProxySettings settings = new EclipseProxySettings(() -> service);
+        Thread.currentThread().interrupt();
+        try
+        {
+            settings.routeFor(SERVER);
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+        settings.routeFor(SERVER);
+        assertEquals(2, calls.get());
+    }
+
     @Test
     public void withoutTheServiceOrWithABrokenOneTheWayIsDirect()
     {

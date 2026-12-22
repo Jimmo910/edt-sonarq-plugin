@@ -39,6 +39,9 @@ public final class Network
 
     private static final int READ_TIMEOUT_MILLIS = 60_000;
 
+    /** How many redirects a download follows, as many as Java does. */
+    private static final int MAX_REDIRECTS = 20;
+
     private static volatile Network current = direct();
 
     private final ProxySettings proxies;
@@ -98,9 +101,10 @@ public final class Network
 
     /**
      * Creates a client. Neither this nor its {@code sendAsync} waits for the settings or the certificates: they are
-     * read in the background of each request. The caller closes the client.
+     * read in the background of each request, within its timeout. The caller closes the client.
      *
-     * @param connectTimeout how long to wait for a connection, positive, not {@code null}
+     * @param connectTimeout how long to wait for a connection, positive, not {@code null}. For one through a proxy it
+     *     is a little shorter, so that a silent proxy is reported as such and not as a silent server
      * @param redirects which redirects are followed, not {@code null}
      * @return the client, never {@code null}
      */
@@ -110,7 +114,8 @@ public final class Network
     }
 
     /**
-     * Opens a download. Waits at most half a minute for the connection and a minute for each piece of data.
+     * Opens a download. Waits at most half a minute for the connection and a minute for each piece of data. Asks the
+     * proxy settings for every address a redirect leads to, and never goes from https to http.
      *
      * @param address the address, not {@code null}
      * @return the content, never {@code null}; the caller closes it
@@ -120,27 +125,50 @@ public final class Network
     public InputStream open(String address) throws IOException
     {
         URI uri = URI.create(address);
-        ProxyRoute route = routeFor(uri);
         Trust trust = loadTrust();
+        for (int followed = 0; followed <= MAX_REDIRECTS; followed++)
+        {
+            ProxyRoute route = routeFor(uri);
+            URLConnection connection = connect(uri, route, trust);
+            InputStream content;
+            try
+            {
+                content = connection.getInputStream();
+            }
+            catch (IOException e)
+            {
+                throw explained(e, connection, route, trust);
+            }
+            if (!(connection instanceof HttpURLConnection http) || !Redirects.isRedirect(http.getResponseCode()))
+            {
+                return content;
+            }
+            content.close();
+            URI target = Redirects.target(uri, http.getHeaderField("Location")); //$NON-NLS-1$
+            if (!Redirects.isAllowed(HttpClient.Redirect.NORMAL, uri, target))
+            {
+                throw new IOException("Redirect to an address that is not allowed"); //$NON-NLS-1$
+            }
+            uri = target;
+        }
+        throw new IOException("Too many redirects"); //$NON-NLS-1$
+    }
+
+    private static URLConnection connect(URI uri, ProxyRoute route, Trust trust) throws IOException
+    {
         URLConnection connection = uri.toURL().openConnection(route.proxy());
         connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
         connection.setReadTimeout(READ_TIMEOUT_MILLIS);
         if (connection instanceof HttpURLConnection http)
         {
+            http.setInstanceFollowRedirects(false);
             http.setAuthenticator(new ProxyAuthenticator(route));
         }
         if (connection instanceof HttpsURLConnection https)
         {
             https.setSSLSocketFactory(trust.context().getSocketFactory());
         }
-        try
-        {
-            return connection.getInputStream();
-        }
-        catch (IOException e)
-        {
-            throw explained(e, connection, route, trust);
-        }
+        return connection;
     }
 
     private static IOException explained(IOException failure, URLConnection connection, ProxyRoute route, Trust trust)
