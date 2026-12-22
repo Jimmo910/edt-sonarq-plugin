@@ -87,6 +87,23 @@ public record ColumnPlan(int message, int module, int origin, boolean originAsIc
     }
 
     /**
+     * Fits the same columns into another width while the user is still changing it. The message takes the difference;
+     * when it gets too narrow, the module and the rule give way, but no column disappears.
+     *
+     * @param width the new width of the list
+     * @return the widths, never {@code null}; their sum is {@code width} unless it is tiny
+     */
+    public ColumnPlan resized(int width)
+    {
+        int room = Math.max(0, width - origin - line);
+        int secondary = module + rule;
+        int left = Math.min(secondary, Math.max(0, room - Math.min(MIN_MESSAGE, room / 2)));
+        int newModule = module == 0 ? 0 : Math.max(1, left * module / secondary);
+        int newRule = rule == 0 ? 0 : Math.max(1, left * rule / secondary);
+        return new ColumnPlan(Math.max(1, room - newModule - newRule), newModule, origin, originAsIcon, line, newRule);
+    }
+
+    /**
      * Gives the columns to create. A hidden one must not exist: on macOS a column without a width still takes the gap
      * between two cells, where nothing is painted, and makes the list wider than its window.
      *

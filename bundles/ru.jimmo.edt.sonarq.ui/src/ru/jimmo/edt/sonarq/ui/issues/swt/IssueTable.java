@@ -90,6 +90,9 @@ final class IssueTable
 
     private static final int ROW_PADDING = 7;
 
+    /** How long the width has to stay the same before columns appear or disappear, in milliseconds. */
+    private static final int RESIZE_PAUSE = 150;
+
     private final Tree tree;
 
     private final IssueIcons icons;
@@ -101,6 +104,12 @@ final class IssueTable
     private IssueList list = IssueList.EMPTY;
 
     private ColumnPlan plan;
+
+    /** One object, so that starting its timer again replaces the earlier start. */
+    private final Runnable resizeSettled = this::fitColumns;
+
+    /** The plan the texts of the rows were cut for at last, {@code null} before the first one. */
+    private ColumnPlan filledPlan;
 
     /** What the columns of the tree show, in their order. */
     private List<Column> columns = List.of(Column.values());
@@ -134,7 +143,7 @@ final class IssueTable
         tree.addListener(SWT.MeasureItem, event -> event.height = Math.max(event.height, rowHeight(event.gc)));
         tree.addListener(SWT.EraseItem, this::erase);
         tree.addListener(SWT.PaintItem, this::paint);
-        tree.addListener(SWT.Resize, _ -> fitColumns());
+        tree.addListener(SWT.Resize, _ -> resized());
         tree.addListener(SWT.Selection, event -> userSelected((TreeItem)event.item));
         tree.addListener(SWT.DefaultSelection, event -> activate((TreeItem)event.item));
         tree.addListener(SWT.Expand, event -> expansionChanged((TreeItem)event.item, true));
@@ -615,8 +624,40 @@ final class IssueTable
         return columns.subList(0, index).stream().mapToInt(plan::width).sum();
     }
 
+    /**
+     * Adapts only the widths while the user drags a border: creating and disposing columns writes to every row that
+     * exists. The columns and the cut texts follow when the width has settled.
+     */
+    private void resized()
+    {
+        int width = tree.getClientArea().width;
+        if (width <= 0)
+        {
+            return;
+        }
+        if (!tree.isVisible() || tree.getItemCount() == 0)
+        {
+            fitColumns();
+            return;
+        }
+        ColumnPlan target = ColumnPlan.compute(width, list.grouping(), needs());
+        if (!target.equals(plan))
+        {
+            boolean sameCells = target.columns().equals(columns) && target.originAsIcon() == plan.originAsIcon();
+            applyColumns(sameCells ? target : plan.resized(width));
+            // Rows filled meanwhile are cut for a passing width.
+            filledPlan = null;
+            tree.getDisplay().timerExec(RESIZE_PAUSE, resizeSettled);
+        }
+    }
+
     private void fitColumns()
     {
+        if (tree.isDisposed())
+        {
+            return;
+        }
+        tree.getDisplay().timerExec(-1, resizeSettled);
         int width = tree.getClientArea().width;
         if (width <= 0)
         {
@@ -626,6 +667,10 @@ final class IssueTable
         if (!newPlan.equals(plan))
         {
             applyColumns(newPlan);
+        }
+        if (!newPlan.equals(filledPlan))
+        {
+            filledPlan = newPlan;
             tree.clearAll(true);
         }
     }
@@ -645,7 +690,12 @@ final class IssueTable
         }
         for (int i = 0; i < columns.size(); i++)
         {
-            tree.getColumn(i).setWidth(plan.width(columns.get(i)));
+            TreeColumn column = tree.getColumn(i);
+            int width = plan.width(columns.get(i));
+            if (column.getWidth() != width)
+            {
+                column.setWidth(width);
+            }
         }
     }
 

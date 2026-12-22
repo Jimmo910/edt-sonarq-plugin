@@ -56,6 +56,18 @@ public class LayoutPlansTest
     }
 
     @Test
+    public void duringAResizeEveryColumnStays()
+    {
+        ColumnPlan wide = ColumnPlan.compute(1600, Grouping.NONE, COLUMNS);
+        for (int width = 1600; width >= 300; width -= 10)
+        {
+            ColumnPlan plan = wide.resized(width);
+            assertEquals(wide.columns(), plan.columns());
+            assertEquals(width, plan.message() + plan.module() + plan.origin() + plan.line() + plan.rule());
+        }
+    }
+
+    @Test
     public void aColumnDoesNotRepeatTheTitleOfTheGroup()
     {
         assertEquals(0, ColumnPlan.compute(1600, Grouping.MODULE, COLUMNS).module());

@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -240,6 +241,47 @@ public class IssuesPanelTest
                 assertEquals("Запрос выполняется в цикле", window.panel.getSelectedIssue().issue().message());
             }
         }
+    }
+
+    @Test
+    public void aDraggedBorderChangesTheColumnsOnlyOnce()
+    {
+        open(1600, 400, Samples.input());
+        window.panel.setChoices(ViewChoices.DEFAULT.withGrouping(Grouping.NONE));
+        window.settle();
+        TreeColumn[] before = tree().getColumns();
+        assertEquals(5, before.length);
+        int[] disposed = new int[1];
+        for (TreeColumn column : before)
+        {
+            column.addDisposeListener(_ -> disposed[0]++);
+        }
+        drag(1600, 600);
+        drag(600, 1600);
+        window.settle();
+        assertEquals("the same columns are needed again", 0, disposed[0]);
+        assertArrayEquals(before, tree().getColumns());
+
+        drag(1600, 600);
+        assertEquals("not while the width changes", 0, disposed[0]);
+        window.settle();
+        int left = tree().getColumnCount();
+        assertTrue("" + left, left < 5);
+        assertEquals("once for each column that went", 5 - left, disposed[0]);
+    }
+
+    /** Changes the width in small steps without a pause between them. */
+    private void drag(int from, int to)
+    {
+        for (int width = from; width != to; width += Integer.signum(to - from) * 20)
+        {
+            window.shell.setSize(width, 400);
+            for (TreeColumn column : tree().getColumns())
+            {
+                assertTrue(width + "", column.getWidth() > 0);
+            }
+        }
+        window.shell.setSize(to, 400);
     }
 
     /**
