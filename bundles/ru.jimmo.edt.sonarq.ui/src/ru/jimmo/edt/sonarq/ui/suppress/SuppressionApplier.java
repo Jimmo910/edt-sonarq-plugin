@@ -17,6 +17,7 @@ import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.IEditorInput;
@@ -27,6 +28,9 @@ import org.eclipse.ui.texteditor.ITextEditor;
 import ru.jimmo.edt.sonarq.core.suppress.BslSuppression;
 import ru.jimmo.edt.sonarq.core.suppress.SuppressionOutcome;
 import ru.jimmo.edt.sonarq.core.suppress.SuppressionResult;
+import ru.jimmo.edt.sonarq.ui.editors.EditorDocument;
+import ru.jimmo.edt.sonarq.ui.editors.OpenEditors;
+import ru.jimmo.edt.sonarq.ui.markers.FileText;
 
 /**
  * Applies a {@link BslSuppression#insert} edit to a workspace file (issue #7).
@@ -143,6 +147,12 @@ public final class SuppressionApplier
      */
     private static OpenDocument openEditorDocument(IFile file, IWorkbenchPage page)
     {
+        // Knows modules in pages of multi-page editors, which cannot be found by their file.
+        EditorDocument module = OpenEditors.getInstance().find(file);
+        if (module != null)
+        {
+            return new OpenDocument(module.document(), module.isDirty());
+        }
         if (page == null)
         {
             return null;
@@ -160,6 +170,24 @@ public final class SuppressionApplier
         }
         IDocument document = textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
         return document != null ? new OpenDocument(document, editor.isDirty()) : null;
+    }
+
+    /**
+     * Reads the text of a file as the user sees it.
+     *
+     * @param file the file, not {@code null}
+     * @param page the workbench page to look for an open editor in, or {@code null}
+     * @return the document of the open editor or a copy of the saved text, {@code null} when it cannot be read
+     */
+    static IDocument currentDocument(IFile file, IWorkbenchPage page)
+    {
+        OpenDocument open = openEditorDocument(file, page);
+        if (open != null)
+        {
+            return open.document();
+        }
+        FileText saved = FileText.read(file);
+        return saved != null ? new Document(saved.text()) : null;
     }
 
     /**

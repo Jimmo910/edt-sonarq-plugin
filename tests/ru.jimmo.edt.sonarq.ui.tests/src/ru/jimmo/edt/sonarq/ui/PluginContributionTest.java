@@ -13,10 +13,15 @@ import static org.junit.Assert.assertTrue;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.runtime.IConfigurationElement;
 import org.eclipse.core.runtime.IExtension;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.ui.texteditor.AnnotationTypeLookup;
 import org.junit.Test;
+
+import ru.jimmo.edt.sonarq.ui.editors.SonarAnnotation;
+import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
 
 /**
  * Verifies that the plug-in's preference and property pages are registered in the extension registry.
@@ -78,6 +83,36 @@ public class PluginContributionTest
             }
         }
         assertTrue(found);
+    }
+
+    @Test
+    public void markersGetTheAnnotationTypesOfThisPlugin()
+    {
+        AnnotationTypeLookup lookup = new AnnotationTypeLookup();
+        assertEquals(SonarAnnotation.TYPE_IMPORTANT,
+            lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_ERROR));
+        assertEquals(SonarAnnotation.TYPE_OTHER,
+            lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_WARNING));
+        assertEquals(SonarAnnotation.TYPE_OTHER,
+            lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_INFO));
+    }
+
+    @Test
+    public void annotationTypesHaveTheirOwnLook()
+    {
+        Set<String> types = new HashSet<>();
+        for (IConfigurationElement element : Platform.getExtensionRegistry()
+            .getConfigurationElementsFor("org.eclipse.ui.editors.markerAnnotationSpecification"))
+        {
+            String type = element.getAttribute("annotationType");
+            if (type != null && type.startsWith(SonarqPlugin.PLUGIN_ID))
+            {
+                types.add(type);
+                assertEquals("SQUIGGLES", element.getAttribute("textStylePreferenceValue"));
+                assertNotNull(getClass().getResource('/' + element.getAttribute("icon")));
+            }
+        }
+        assertEquals(Set.of(SonarAnnotation.TYPE_IMPORTANT, SonarAnnotation.TYPE_OTHER), types);
     }
 
     private static Set<String> extensionIds(String point)
