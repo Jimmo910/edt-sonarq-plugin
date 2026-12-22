@@ -113,7 +113,9 @@ made in the operating system are noticed within 30 seconds.
 - EDT reads native settings on Windows and Linux. On macOS enter the proxy manually.
 - SOCKS proxies are not supported: the plugin says so and does not connect past the proxy.
 - The password goes to the proxy only, and only with the Basic scheme. Proxies that accept nothing but NTLM, Kerberos or
-  Digest are not supported.
+  Digest are not supported. If a proxy wants a password and offers such a scheme besides Basic, the plugin cannot
+  download sonar-scanner and the fixed version of the engine, because Java does not choose Basic then. Download them
+  yourself and specify the paths in the settings.
 - By default Java does not send a Basic password to a proxy when the server address starts with https. The plugin does not
   change Java settings of the whole EDT but tells you about it. To allow it, add the line
   `-Djdk.http.auth.tunneling.disabledSchemes=` to the end of `1cedt.ini` and restart EDT. This applies to all of EDT.
@@ -122,8 +124,9 @@ made in the operating system are noticed within 30 seconds.
 the macOS keychain as far as it trusts them for servers, the common certificate file of Linux. If the certificate of the
 server comes from a private issuer unknown to the system, ask the administrator for the certificate file of this issuer
 (PEM or CRT, also a chain) and choose it in the **Connection** group under more options. Only the plugin trusts it. The
-host name and the dates are always checked, and this cannot be switched off. However, if the file has the certificate of
-the server itself, Java accepts it even after it has expired.
+host name and the dates are always checked, and this cannot be switched off. However, Java does not check the dates of a
+certificate it is told to trust: an expired issuer still vouches for a valid server certificate, and the certificate of
+the server itself, if it is in the file, is accepted even after it has expired.
 
 **sonar-scanner** is a separate program. The plugin passes the proxy, the password and the certificate file to it in
 `SONAR_SCANNER_...` environment variables, not on the command line. Your own variables, scanner arguments and
