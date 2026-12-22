@@ -7,8 +7,6 @@
 package ru.jimmo.edt.sonarq.ui.views;
 
 import java.nio.file.Path;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -23,9 +21,11 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.core.runtime.preferences.IPreferencesService;
 import org.eclipse.jface.action.Action;
 import org.eclipse.jface.action.ActionContributionItem;
@@ -35,8 +35,10 @@ import org.eclipse.jface.action.IMenuManager;
 import org.eclipse.jface.action.IToolBarManager;
 import org.eclipse.jface.action.MenuManager;
 import org.eclipse.jface.action.Separator;
+import org.eclipse.jface.dialogs.IDialogConstants;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
+import org.eclipse.jface.window.Window;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.viewers.ColumnLabelProvider;
 import org.eclipse.jface.viewers.ColumnViewerToolTipSupport;
@@ -46,6 +48,7 @@ import org.eclipse.jface.viewers.TreeViewer;
 import org.eclipse.jface.viewers.TreeViewerColumn;
 import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTException;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.layout.GridData;
@@ -66,14 +69,11 @@ import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchConfig;
 import ru.jimmo.edt.sonarq.core.client.ISonarServerClient;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
-import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
-import ru.jimmo.edt.sonarq.core.mapping.ComponentPathMapper;
-import ru.jimmo.edt.sonarq.core.mapping.GitBranchDetector;
-import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
+import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
-import ru.jimmo.edt.sonarq.core.provider.BranchState;
+import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.provider.IIssueProvider;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.core.suppress.SuppressionLineShift;
@@ -105,8 +105,6 @@ public class SonarIssuesView extends ViewPart
     /** The view id. */
     public static final String VIEW_ID = "ru.jimmo.edt.sonarq.ui.views.issues"; //$NON-NLS-1$
 
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss"); //$NON-NLS-1$
-
     /** The EDT nature of a 1C configuration project (see {@link #isOneCProject}). */
     private static final String V8_CONFIGURATION_NATURE = "com._1c.g5.v8.dt.core.V8ConfigurationNature"; //$NON-NLS-1$
 
@@ -121,26 +119,20 @@ public class SonarIssuesView extends ViewPart
     private static final int RULE_COLUMN_WIDTH = 140;
     private static final int MESSAGE_COLUMN_WIDTH = 400;
 
+    private Display display;
     private TreeViewer viewer;
     private Label statusLabel;
     private Link errorDetailsLink;
-    private String lastErrorMessage;
     private Composite bannerComposite;
     private Label bannerLabel;
     private Link bannerLink;
-    private IssueSnapshot snapshot;
-    private BranchState branchState;
+    private final IssuesViewModel model = new IssuesViewModel();
     private IssueGrouping grouping = IssueGrouping.BY_FILE;
     private final IssueFilterState state = new IssueFilterState();
-    private IProject selectedProject;
-    private String sessionBranch;
-    private String boundProjectKey = ""; //$NON-NLS-1$
-    private String boundPathPrefix = ""; //$NON-NLS-1$
     private final RefreshGeneration refreshGeneration = new RefreshGeneration();
-    private int missingFileMarkerCount;
-    /** Whether the snapshot on screen came from a local analysis; see {@link #truncationMessage}. */
-    private boolean lastRefreshWasLocal;
-    private Job inFlightJob;
+    private Job refreshJob;
+    /** The running server analysis, {@code null} when there is none. Independent of {@link #refreshJob}. */
+    private Job analysisJob;
     private TreeColumn severityColumn;
     private TreeColumn ruleColumn;
     private final IssueColumnWidths columnWidths = new IssueColumnWidths();
@@ -148,6 +140,7 @@ public class SonarIssuesView extends ViewPart
     @Override
     public void createPartControl(Composite parent)
     {
+        display = parent.getDisplay();
         Composite root = new Composite(parent, SWT.NONE);
         root.setLayout(new GridLayout(1, false));
 
@@ -175,8 +168,8 @@ public class SonarIssuesView extends ViewPart
             Object element = ((IStructuredSelection)event.getSelection()).getFirstElement();
             if (element instanceof IssueEntry entry)
             {
-                if (selectedProject != null
-                    && IssueNavigation.open(getSite().getPage(), selectedProject, entry)
+                LoadedIssues loaded = model.loaded();
+                if (loaded != null && IssueNavigation.open(getSite().getPage(), loaded.project(), entry)
                         == IssueNavigation.OpenOutcome.FILE_UNAVAILABLE)
                 {
                     applyFileUnavailableStatus(entry);
@@ -523,19 +516,6 @@ public class SonarIssuesView extends ViewPart
     }
 
     /**
-     * Applies a freshly loaded snapshot to the tree.
-     *
-     * @param newSnapshot the snapshot, not {@code null}
-     * @param newBranchState the branch resolution result, not {@code null}
-     */
-    public void setInput(IssueSnapshot newSnapshot, BranchState newBranchState)
-    {
-        this.snapshot = newSnapshot;
-        this.branchState = newBranchState;
-        rebuildTree();
-    }
-
-    /**
      * Rebuilds the tree from the current snapshot, keeping the user's expanded nodes and selection.
      *
      * <p>{@link TreeViewer#setInput} resets both, and this runs on every refresh - including the unattended
@@ -554,12 +534,14 @@ public class SonarIssuesView extends ViewPart
         applyColumnVisibility();
         Set<String> expandedKeys = elementKeys(viewer.getExpandedElements());
         Set<String> selectedKeys = elementKeys(viewer.getStructuredSelection().toArray());
-        if (snapshot == null)
+        LoadedIssues loaded = model.loaded();
+        if (loaded == null)
         {
             viewer.setInput(List.of());
             return;
         }
-        List<Object> roots = IssueTreeBuilder.build(snapshot.issues(), boundProjectKey, boundPathPrefix, grouping);
+        List<Object> roots = IssueTreeBuilder.build(loaded.snapshot().issues(), loaded.projectKey(),
+            loaded.pathPrefix(), grouping);
         viewer.setInput(roots);
         viewer.setExpandedElements(elementsForKeys(roots, expandedKeys, false).toArray());
         List<Object> selection = elementsForKeys(roots, selectedKeys, true);
@@ -704,6 +686,8 @@ public class SonarIssuesView extends ViewPart
     private void fillContextMenu(IMenuManager manager)
     {
         IssueEntry entry = suppressibleSelection();
+        // Captured with the entry: a refresh may replace the list while the menu is open.
+        LoadedIssues loaded = model.loaded();
         if (entry != null)
         {
             manager.add(new Action(Messages.IssuesView_SuppressAction)
@@ -711,7 +695,7 @@ public class SonarIssuesView extends ViewPart
                 @Override
                 public void run()
                 {
-                    suppressIssue(entry);
+                    suppressIssue(loaded.project(), entry);
                 }
             });
         }
@@ -726,7 +710,7 @@ public class SonarIssuesView extends ViewPart
     private IssueEntry suppressibleSelection()
     {
         Object element = ((IStructuredSelection)viewer.getSelection()).getFirstElement();
-        if (selectedProject != null && element instanceof IssueEntry entry && entry.relativePath() != null
+        if (model.loaded() != null && element instanceof IssueEntry entry && entry.relativePath() != null
             && entry.issue().line() > 0 && !entry.issue().ruleKey().isEmpty())
         {
             return entry;
@@ -743,11 +727,12 @@ public class SonarIssuesView extends ViewPart
      * after it would desynchronize the two and make the next suppression in the same file wrap the wrong
      * lines; on such a no-op this action simply does nothing.
      *
+     * @param project the project the entry was loaded for, not {@code null}
      * @param entry the issue entry to suppress, not {@code null}
      */
-    private void suppressIssue(IssueEntry entry)
+    private void suppressIssue(IProject project, IssueEntry entry)
     {
-        IFile file = selectedProject.getFile(entry.relativePath());
+        IFile file = project.getFile(entry.relativePath());
         try
         {
             // A file changed behind the workspace's back (a git checkout run outside EDT) is not in the
@@ -763,7 +748,7 @@ public class SonarIssuesView extends ViewPart
                 entry.issue().ruleKey(), entry.issue().lineAnchor(), getSite().getPage());
             if (result.inserted())
             {
-                applySuppressionLineShift(entry.issue(), result.line());
+                applySuppressionLineShift(project, entry, result.line());
             }
             else
             {
@@ -782,17 +767,14 @@ public class SonarIssuesView extends ViewPart
      *
      * <p>Deliberately not a dialog: nothing in this view may pop up a modal window outside an explicit user
      * click on the "Details" link (see {@link #showErrorDetails}). This is a note, not a failure, so
-     * {@link #lastErrorMessage} is left alone and the link is hidden with it.
+     * the model is left alone and the next state change replaces the note.
      *
      * @param entry the entry whose file could not be resolved, not {@code null}
      */
     private void applyFileUnavailableStatus(IssueEntry entry)
     {
         String path = entry.relativePath() != null ? entry.relativePath() : entry.issue().componentKey();
-        statusLabel.setText(NLS.bind(Messages.IssuesView_FileUnavailable, path));
-        statusLabel.setToolTipText(null);
-        setErrorDetailsVisible(false);
-        statusLabel.getParent().layout();
+        showNote(NLS.bind(Messages.IssuesView_FileUnavailable, path));
     }
 
     /**
@@ -806,8 +788,18 @@ public class SonarIssuesView extends ViewPart
      */
     private void applySuppressionRefusedStatus(SuppressionOutcome outcome)
     {
-        statusLabel.setText(SuppressionMessages.describe(outcome));
-        statusLabel.setToolTipText(null);
+        showNote(SuppressionMessages.describe(outcome));
+    }
+
+    /**
+     * Shows a transient note on the status line, until the next state change renders the model again.
+     *
+     * @param text the note, not {@code null}
+     */
+    private void showNote(String text)
+    {
+        statusLabel.setText(text);
+        statusLabel.setToolTipText(text);
         setErrorDetailsVisible(false);
         statusLabel.getParent().layout();
     }
@@ -835,12 +827,16 @@ public class SonarIssuesView extends ViewPart
         {
             return;
         }
-        suppressed.locateIn(selectedProject, snapshot)
-            .ifPresent(issue -> applySuppressionLineShift(issue, codeLine));
+        LoadedIssues loaded = model.loaded();
+        if (loaded != null)
+        {
+            suppressed.locateIn(loaded.project(), loaded.snapshot()).ifPresent(issue -> applySuppressionLineShift(
+                loaded.project(), new IssueEntry(issue, loaded.relativePathOf(issue)), codeLine));
+        }
     }
 
     /**
-     * Updates the current {@link #snapshot} in place right after a successful quick-suppress, instead of
+     * Updates the loaded snapshot in place right after a successful quick-suppress, instead of
      * relying on the next asynchronous {@link #refreshIssues()} (which can take seconds, or a full
      * re-analysis in local analysis mode) to catch up.
      *
@@ -857,195 +853,186 @@ public class SonarIssuesView extends ViewPart
      * of an already-edited file: the very desynchronization this method exists to prevent, only reintroduced
      * from behind. {@link #scheduleMarkerSync} reads the generation after the bump, so the marker sync
      * started right below is still applied; the dropped refresh leaves the status line without its
-     * completion callback, so it is refreshed here instead (unless an error message is on screen, which
-     * outranks a plain issue count).
+     * completion callback, so {@link IssuesViewModel#snapshotEdited} ends it instead.
      *
-     * @param issue the issue that was just suppressed, not {@code null}
+     * @param project the project whose file was edited, not {@code null}
+     * @param entry the entry that was just suppressed, not {@code null}
      * @param codeLine the 1-based line the comment pair was really wrapped around (see
      *     {@link SuppressionResult#line()}), which the anchor lookup may have moved away from
      *     {@link SonarIssue#line()}
      */
-    private void applySuppressionLineShift(SonarIssue issue, int codeLine)
+    private void applySuppressionLineShift(IProject project, IssueEntry entry, int codeLine)
     {
-        if (snapshot == null)
+        // Fence the marker synchronizations already in flight for this project: they were produced from the
+        // pre-edit sources and would put pre-edit line numbers back onto a file that has just grown by two
+        // lines. Published here, and not only by the job #scheduleMarkerSync creates below, because that
+        // method returns without creating one when the user switched editor markers off. The persisted anchor
+        // memory is stale for the same reason, whatever the state of the markers.
+        long stateVersion = MarkerStateVersion.publish(project);
+        AnchorMemory.suppressionApplied(project, entry.relativePath(), entry.issue().key(), codeLine);
+        LoadedIssues loaded = model.loaded();
+        if (loaded == null || !loaded.project().equals(project))
         {
             return;
         }
-        // Rebuilt through the snapshot overload, which carries the server total over: rebuilding it here with
-        // "total = the issues I still hold" dropped the truncation warning ("Showing first N of M") at the
-        // first suppression and never brought it back until the next refresh.
-        snapshot = SuppressionLineShift.applyAfterSuppress(snapshot, issue, codeLine);
+        // Shifted through the snapshot overload, which carries the server total over, so the truncation
+        // warning ("Showing first N of M") survives a suppression.
+        model.snapshotEdited(
+            SuppressionLineShift.applyAfterSuppress(loaded.snapshot(), entry.issue(), codeLine));
         refreshGeneration.invalidate();
-        long stateVersion = RefreshResult.NO_STATE_VERSION;
-        if (selectedProject != null)
-        {
-            // Fence the marker synchronizations already in flight for this project: they were produced from
-            // the pre-edit sources and would put pre-edit line numbers back onto a file that has just grown by
-            // two lines. Published here, and not only by the job #scheduleMarkerSync creates below, because
-            // that method returns without creating one when the user switched editor markers off - and a job
-            // created while they were still on must not write after this edit either.
-            // The plug-in's persisted anchor memory needs the same treatment, and needs it whatever the state
-            // of the markers: the file has two more lines in it now, so every record of it - this issue's,
-            // which is gone, and its neighbours' hints, which have moved - is stale on disk until this runs.
-            stateVersion = MarkerStateVersion.publish(selectedProject);
-            AnchorMemory.suppressionApplied(selectedProject, relativePathOf(issue), issue.key(), codeLine);
-        }
         rebuildTree();
         scheduleMarkerSync(stateVersion);
-        if (lastErrorMessage == null)
+        render();
+    }
+
+    /**
+     * Makes a project the current one. The previous project's issues leave the screen at once, whether or not
+     * the new project can be loaded.
+     *
+     * @param project the project, not {@code null}
+     */
+    private void selectProject(IProject project)
+    {
+        if (model.select(project))
         {
-            updateStatusAndBanner();
+            rebuildTree();
+            render();
+        }
+    }
+
+    /** Cancels the refresh of this view, if one is running. A server analysis is not affected. */
+    private void cancelRefresh()
+    {
+        if (refreshJob != null)
+        {
+            refreshJob.cancel();
+            refreshJob = null;
         }
     }
 
     /**
-     * The project-relative path of an issue in the current snapshot, resolved with the mapping inputs the
-     * last refresh used.
+     * Reloads the issues of the current project, replacing a refresh that is still running.
      *
-     * @param issue the issue, not {@code null}
-     * @return the path, or {@code null} when the issue's component does not map into the bound project
+     * <p>{@link Job#cancel()} only asks the previous job to stop. Two of the same project still never overlap,
+     * because both carry a {@link ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule}, and a superseded result
+     * never reaches the tree, because its {@link #refreshGeneration} is no longer current. Refreshes of two
+     * projects may overlap while the cancelled one winds down, which is safe: report directories are per
+     * project key and the engine installation has a lock of its own.
      */
-    private String relativePathOf(SonarIssue issue)
-    {
-        return ComponentPathMapper
-            .toProjectRelativePath(issue.componentKey(), boundProjectKey, boundPathPrefix)
-            .orElse(null);
-    }
-
     private void refreshIssues()
     {
         long generation = refreshGeneration.start();
-        IProject project = selectedProject != null ? selectedProject : firstOpenProject();
-        if (project == null)
+        cancelRefresh();
+        IProject project = projectToUse();
+        if (project != null)
         {
-            applyNotConfiguredStatus();
+            selectProject(project);
+        }
+        Optional<ProjectRefreshInputs> resolved = RefreshInputsFactory.create(project);
+        if (resolved.isEmpty())
+        {
+            model.notConfigured();
+            render();
             return;
         }
-        selectedProject = project;
-        Optional<ProjectRefreshInputs> inputs = RefreshInputsFactory.create(project);
-        if (inputs.isEmpty())
+        ProjectRefreshInputs inputs = resolved.get();
+        IIssueProvider provider = inputs.provider();
+        model.refreshStarted();
+        render();
+        if (provider instanceof LocalIssueProvider local)
         {
-            applyNotConfiguredStatus();
-            return;
+            local.setPhaseListener(phase -> postToUi(() -> onRefreshPhase(generation, phase)));
         }
-        ProjectRefreshInputs refreshInputs = inputs.get();
-        boundProjectKey = refreshInputs.mappingProjectKey();
-        boundPathPrefix = refreshInputs.mappingPathPrefix();
-        IIssueProvider refreshedProvider = refreshInputs.provider();
-        // Recorded from the provider actually used, rather than re-read from the preferences when the status
-        // line is built: the mode can be switched while a refresh is in flight, and the advice on screen has
-        // to describe the run that produced the issues (see #truncationMessage).
-        lastRefreshWasLocal = RefreshIssuesJob.isLocalProvider(refreshedProvider);
-        applyRunningStatus();
-        showEngineDownloadHintIfNeeded();
-        // Read here, on the UI thread that owns the snapshot field, and handed to the background callback as
-        // a value: these are the fingerprints this view already knows for its issues, and they are the only
-        // ones that survive a refresh when the user switched editor markers off (see IssueAnchors).
-        Map<String, String> knownAnchors = IssueAnchors.anchorsOf(snapshot);
-        scheduleTracked(new RefreshIssuesJob(refreshedProvider, project, refreshInputs.binding(), sessionBranch,
-            result -> onRefreshFinished(generation, result),
-            new RefreshAnchoring(refreshInputs, knownAnchors)));
-    }
-
-    /**
-     * Shows a neutral in-progress status the moment a refresh is actually scheduled, clearing any error (or
-     * stale success) text left over from a previous run so it does not linger on screen until this run
-     * completes (issue #4 point 4).
-     */
-    private void applyRunningStatus()
-    {
-        lastErrorMessage = null;
-        statusLabel.setText(Messages.IssuesView_Status_Running);
-        statusLabel.setToolTipText(null);
-        setErrorDetailsVisible(false);
-        statusLabel.getParent().layout();
-    }
-
-    /**
-     * Shows the "not configured" status, clearing any error tooltip and "Details" link a previous failed
-     * refresh or analysis attempt may have left visible (review minor, issue #4/#5): every caller of this
-     * method is a guard clause that skips scheduling a refresh or analysis job, so without this the stale
-     * error state from an earlier attempt would otherwise linger on screen next to the unrelated
-     * not-configured message.
-     */
-    private void applyNotConfiguredStatus()
-    {
-        lastErrorMessage = null;
-        statusLabel.setText(Messages.IssuesView_Status_NotConfigured);
-        statusLabel.setToolTipText(null);
-        setErrorDetailsVisible(false);
-        statusLabel.getParent().layout();
-    }
-
-    /**
-     * Replaces the generic "Refreshing..." status with an explicit BSL Language Server download notice
-     * before a local-analysis refresh job is scheduled, whenever the engine is not installed yet under the
-     * plugin state directory - so the ~170 MB first-run download is visible immediately instead of silently
-     * happening behind an unrelated-looking status line (issue #4 point 1). The check itself is cheap: it
-     * only lists the version directories under the state directory and stats a launcher in them (see
-     * {@link BslServerInstaller#isInstalled}), never touches the network. Whichever way the scheduled job
-     * ends, {@link #onRefreshFinished} overwrites this text once it completes.
-     */
-    private void showEngineDownloadHintIfNeeded()
-    {
-        if (!isLocalMode())
+        // Read here, on the UI thread that owns the model, and handed to the background callback as a value:
+        // these are the fingerprints this view already knows for its issues, and they are the only ones that
+        // survive a refresh when the user switched editor markers off (see IssueAnchors).
+        LoadedIssues loaded = model.loaded();
+        Map<String, String> knownAnchors = IssueAnchors.anchorsOf(loaded != null ? loaded.snapshot() : null);
+        Job job = new RefreshIssuesJob(provider, project, inputs.binding(), null,
+            result -> postToUi(() -> onRefreshFinished(generation, inputs, result)),
+            new RefreshAnchoring(inputs, knownAnchors));
+        job.addJobChangeListener(new JobChangeAdapter()
         {
-            return;
-        }
-        Path stateDir = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
-        if (!BslServerInstaller.isInstalled(stateDir))
-        {
-            statusLabel.setText(Messages.IssuesView_Status_InstallingEngine);
-            statusLabel.getParent().layout();
-        }
-    }
-
-    /**
-     * Asks the previous refresh or analysis job to cancel, then schedules and tracks the new one.
-     *
-     * <p>What this actually guarantees, precisely:
-     *
-     * <ul>
-     * <li>the previous job is <em>asked</em> to stop - {@link Job#cancel()} does not wait for it, and a job
-     * already running keeps running until its own body observes the cancelled monitor (in local-analysis mode
-     * that is bounded by {@code ProcessAnalyzeRunner}'s 500 ms poll, plus the time it takes to destroy the
-     * language-server process);</li>
-     * <li>the new job does not <em>start</em> while a job of the same project is still running, because both
-     * carry a {@link ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule} and the job manager holds the newcomer
-     * until the rule is free;</li>
-     * <li>a superseded job's result cannot reach the tree, because {@link #onRefreshFinished} drops any
-     * result whose {@link #refreshGeneration} is no longer current.</li>
-     * </ul>
-     *
-     * <p>What it does <em>not</em> guarantee: cross-project exclusion. Switching the selected project
-     * schedules a job under a different {@link ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule}, which does
-     * not conflict with the outgoing one, so the two can overlap for as long as the cancelled job takes to
-     * notice. That overlap is safe rather than merely tolerated: the report directory is per project key (see
-     * {@code LocalIssueProvider}), and the one genuinely shared resource - the managed BSL Language Server
-     * installation - is serialized by {@code BslServerInstaller}'s own install lock.
-     *
-     * @param job the job to schedule and track, not {@code null}
-     */
-    private void scheduleTracked(Job job)
-    {
-        if (inFlightJob != null)
-        {
-            inFlightJob.cancel();
-        }
-        inFlightJob = job;
+            @Override
+            public void done(IJobChangeEvent event)
+            {
+                // Queued after the job's own callback, so it only finds a refresh that never reported.
+                postToUi(() -> onRefreshJobDone(generation, event.getResult()));
+            }
+        });
+        refreshJob = job;
         job.schedule();
     }
 
+    private IProject projectToUse()
+    {
+        return model.project() != null ? model.project() : firstOpenProject();
+    }
+
     /**
-     * Launches a SonarQube analysis of the selected project on the requested branch.
+     * Queues work for the UI thread. Safe to call from a job that outlives the workbench window.
      *
-     * <p>Runs on the UI thread. In local analysis mode there is no separate "launch": every refresh runs
-     * the BSL Language Server, so this simply delegates to {@link #refreshIssues()} and returns. In server
-     * mode the project, binding and connection are resolved exactly as in {@link #refreshIssues()}; when
-     * they are not configured the status line shows the not-configured hint and nothing is scheduled. A
-     * confirmation dialog guards runs that would overwrite an existing server branch (see
-     * {@link #needsConfirmation(boolean)}). The heavy work runs in an {@link AnalysisJob}; results and
-     * progress are reported back to the status line, and a successful scanner run refreshes the issue tree.
+     * @param work the work, not {@code null}
+     * @return {@code false} when the display is gone and the work will never run
+     */
+    private boolean postToUi(Runnable work)
+    {
+        try
+        {
+            display.asyncExec(work);
+            return true;
+        }
+        catch (SWTException e)
+        {
+            // The display was disposed: the workbench is closing and there is nothing left to update.
+            return false;
+        }
+    }
+
+    private boolean isClosed()
+    {
+        return viewer.getControl().isDisposed();
+    }
+
+    private void onRefreshPhase(long generation, String phase)
+    {
+        if (!isClosed() && refreshGeneration.isCurrent(generation) && model.refreshing())
+        {
+            model.refreshPhase(phase);
+            render();
+        }
+    }
+
+    /**
+     * Ends a refresh whose job finished without calling back, which is what a cancelled one does.
+     *
+     * @param generation the refresh generation the job belongs to
+     * @param result the job result, not {@code null}
+     */
+    private void onRefreshJobDone(long generation, IStatus result)
+    {
+        if (isClosed() || !refreshGeneration.isCurrent(generation) || !model.refreshing())
+        {
+            return;
+        }
+        if (result.getSeverity() == IStatus.ERROR)
+        {
+            model.refreshFailed(result.getMessage());
+        }
+        else
+        {
+            model.refreshCancelled();
+        }
+        render();
+    }
+
+    /**
+     * Launches a SonarQube analysis of the current project.
+     *
+     * <p>In local analysis mode there is no separate "launch": every refresh runs the BSL Language Server, so
+     * this simply refreshes. In server mode the {@link AnalysisJob} does everything that needs the network or
+     * git, including finding out what the upload would overwrite, and comes back to the UI thread only to ask
+     * (see {@link #confirmAnalysis}). One analysis runs at a time; a refresh does not interrupt it.
      */
     private void launchAnalysis()
     {
@@ -1054,100 +1041,109 @@ public class SonarIssuesView extends ViewPart
             refreshIssues();
             return;
         }
-        IProject project = selectedProject != null ? selectedProject : firstOpenProject();
-        if (project == null || project.getLocation() == null)
+        if (analysisJob != null)
         {
-            applyNotConfiguredStatus();
+            showNote(Messages.Analysis_AlreadyRunning);
             return;
         }
-        selectedProject = project;
-        ProjectBinding binding = new ProjectBindingStore().load(project);
+        IProject project = projectToUse();
+        if (project != null)
+        {
+            selectProject(project);
+        }
+        ProjectBinding binding = project != null ? new ProjectBindingStore().load(project) : null;
         Optional<SonarConnection> connection = new SonarConnectionFactory().create();
-        if (!binding.isConfigured() || connection.isEmpty())
+        if (project == null || project.getLocation() == null || !binding.isConfigured() || connection.isEmpty())
         {
-            applyNotConfiguredStatus();
+            showNote(Messages.IssuesView_Status_NotConfigured);
             return;
         }
-        String requested = resolveRequestedBranch(project, binding);
-        boolean branchesSupported = branchState != null && branchState.branchesSupported();
-        if (needsConfirmation(branchesSupported) && !confirmMainAnalysis(requested))
-        {
-            return;
-        }
-        scheduleAnalysis(project, binding, connection.get(), requested, branchesSupported);
+        scheduleAnalysis(project, binding, connection.get());
     }
 
-    private void scheduleAnalysis(IProject project, ProjectBinding binding, SonarConnection connection,
-        String requested, boolean branchesSupported)
+    private void scheduleAnalysis(IProject project, ProjectBinding binding, SonarConnection connection)
     {
         AnalysisLaunchConfig config = new AnalysisLaunchConfigFactory().create();
         String ciSecret = new SecureTokenStore().loadCiSecret(config.ciUrl());
         Path stateLocation = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
         ISonarServerClient client = SonarHttpClients.shared(connection);
-        AnalysisRequest request = new AnalysisRequest(project, binding, connection, config, requested,
-            branchesSupported, ciSecret, stateLocation, client);
-        scheduleTracked(new AnalysisJob(request,
-            () -> Display.getDefault().asyncExec(this::resetBranchAndRefresh),
-            text -> Display.getDefault().asyncExec(() -> applyAnalysisStatus(text))));
+        AnalysisRequest request =
+            new AnalysisRequest(project, binding, connection, config, ciSecret, stateLocation, client);
+        AnalysisJob job = new AnalysisJob(request,
+            (target, cancelled) -> UiQuestion.ask(this::postToUi,
+                () -> confirmAnalysis(target, binding.projectKey()), cancelled),
+            () -> postToUi(() -> onAnalysisSucceeded(project)),
+            text -> postToUi(() -> onAnalysisStatus(text)));
+        job.addJobChangeListener(new JobChangeAdapter()
+        {
+            @Override
+            public void done(IJobChangeEvent event)
+            {
+                postToUi(() -> onAnalysisJobDone(job, event.getResult()));
+            }
+        });
+        model.analysisStarted(project);
+        analysisJob = job;
+        job.schedule();
     }
 
-    private void resetBranchAndRefresh()
+    /**
+     * Asks whether an analysis may overwrite what the server has. Runs on the UI thread.
+     *
+     * @param target the target the job established, not {@code null}
+     * @param projectKey the SonarQube project key, not {@code null}
+     * @return {@code true} when the user agreed
+     */
+    private boolean confirmAnalysis(AnalysisTarget target, String projectKey)
     {
-        if (!viewer.getControl().isDisposed())
+        if (isClosed())
         {
-            sessionBranch = null;
+            return false;
+        }
+        // No parent: JFace then picks the topmost modal shell, which may be the job's own progress dialog.
+        // Cancel is the default button, because the dialog appears unprompted while the user may be typing.
+        MessageDialog dialog = new MessageDialog(null, AnalysisTargetMessages.title(target), null,
+            AnalysisTargetMessages.question(target, projectKey), MessageDialog.WARNING, 1,
+            IDialogConstants.OK_LABEL, IDialogConstants.CANCEL_LABEL);
+        return dialog.open() == Window.OK;
+    }
+
+    private void onAnalysisSucceeded(IProject project)
+    {
+        // Another project may be on screen by now; its list has nothing to do with this analysis.
+        if (!isClosed() && project.equals(model.project()))
+        {
+            model.analysisReported(null);
             refreshIssues();
         }
     }
 
-    private void applyAnalysisStatus(String text)
+    private void onAnalysisStatus(String text)
     {
-        if (!statusLabel.isDisposed())
+        if (!isClosed())
         {
-            // Clears any error tooltip/Details link left over from a previous refresh so it does not linger
-            // next to an unrelated branch-analysis status line (see #applyErrorStatus).
-            lastErrorMessage = null;
-            statusLabel.setText(text);
-            statusLabel.setToolTipText(null);
-            setErrorDetailsVisible(false);
-            statusLabel.getParent().layout();
+            model.analysisReported(text);
+            render();
         }
     }
 
-    private String resolveRequestedBranch(IProject project, ProjectBinding binding)
+    private void onAnalysisJobDone(AnalysisJob job, IStatus result)
     {
-        if (sessionBranch != null && !sessionBranch.isEmpty())
+        analysisJob = null;
+        model.analysisFinished();
+        if (isClosed())
         {
-            return sessionBranch;
+            return;
         }
-        if (!binding.branchOverride().isEmpty())
+        if (result.getSeverity() == IStatus.CANCEL)
         {
-            return binding.branchOverride();
+            model.analysisReported(job.uploaded() ? Messages.Analysis_WaitCancelled : Messages.Analysis_Cancelled);
         }
-        IPath location = project.getLocation();
-        return location != null
-            ? GitBranchDetector.detectBranch(location.toFile()).orElse(null)
-            : null;
-    }
-
-    /**
-     * Decides whether an overwrite confirmation is required before launching.
-     *
-     * <p>The confirmation is shown unless the analysis creates a new branch on the server, that is
-     * unless the last refresh reported the requested branch as missing. It is also shown when the
-     * server edition does not support branches, because the result then overwrites the single default
-     * branch until the next CI run.
-     *
-     * @param branchesSupported whether the server edition supports branches
-     * @return {@code true} when the user should confirm the run
-     */
-    private boolean needsConfirmation(boolean branchesSupported)
-    {
-        if (!branchesSupported)
+        else if (result.getSeverity() == IStatus.ERROR)
         {
-            return true;
+            model.analysisReported(NLS.bind(Messages.IssuesView_Status_Error, headlineOf(result.getMessage())));
         }
-        return branchState == null || !branchState.missingOnServer();
+        render();
     }
 
     /**
@@ -1162,72 +1158,51 @@ public class SonarIssuesView extends ViewPart
         return PreferenceConstants.MODE_LOCAL.equals(mode);
     }
 
-    private boolean confirmMainAnalysis(String requested)
-    {
-        String displayBranch = requested != null ? requested
-            : branchState != null && branchState.effectiveBranch() != null
-                ? branchState.effectiveBranch() : "main"; //$NON-NLS-1$
-        return MessageDialog.openConfirm(getSite().getShell(), Messages.Analysis_Confirm_MainTitle,
-            NLS.bind(Messages.Analysis_Confirm_MainBody, displayBranch));
-    }
-
     /**
-     * Receives a finished refresh <em>in the refresh job's thread</em> and applies it on the UI thread.
+     * Applies a finished refresh.
      *
      * <p>The snapshot arrives already anchored: the job reconciled it against the plug-in's persisted anchor
      * memory before calling back (see {@link IssueAnchoring}), which is where the file reads that must never
-     * happen on the UI thread belong. This view used to do that reconciliation itself, and the marker
-     * synchronization did a second one of its own; both are now downstream of the single pass in the job, so
-     * what is on screen, what is on the markers and what is on disk cannot disagree.
+     * happen on the UI thread belong.
      *
      * @param generation the refresh generation this result belongs to
+     * @param inputs the inputs the refresh ran with, which the issues have to be interpreted by, not
+     *     {@code null}
      * @param result the refresh outcome, not {@code null}
      */
-    private void onRefreshFinished(long generation, RefreshResult result)
+    private void onRefreshFinished(long generation, ProjectRefreshInputs inputs, RefreshResult result)
     {
-        Display.getDefault().asyncExec(() ->
+        if (isClosed() || !refreshGeneration.isCurrent(generation))
         {
-            if (viewer.getControl().isDisposed())
-            {
-                return;
-            }
-            if (!refreshGeneration.isCurrent(generation))
-            {
-                return;
-            }
-            if (result.isError())
-            {
-                applyErrorStatus(result.errorMessage());
-                return;
-            }
-            setInput(result.snapshot(), result.branchState());
-            // A previous sync's missing-file count no longer applies to this fresh snapshot; scheduleMarkerSync
-            // reports the up-to-date count asynchronously once its background job completes.
-            missingFileMarkerCount = 0;
-            updateStatusAndBanner();
-            // The version this refresh reserved before it fetched, so a quick-suppress that landed in the
-            // meantime supersedes these markers instead of being overwritten by them.
-            scheduleMarkerSync(result.markerStateVersion());
-        });
+            return;
+        }
+        if (result.isError())
+        {
+            model.refreshFailed(result.errorMessage());
+            render();
+            return;
+        }
+        model.refreshLoaded(new LoadedIssues(inputs.project(), inputs.mappingProjectKey(),
+            inputs.mappingPathPrefix(), RefreshIssuesJob.isLocalProvider(inputs.provider()), result.snapshot(),
+            result.branchState()));
+        rebuildTree();
+        render();
+        // The version this refresh reserved before it fetched, so a quick-suppress that landed in the
+        // meantime supersedes these markers instead of being overwritten by them.
+        scheduleMarkerSync(result.markerStateVersion());
     }
 
     /**
-     * Shows a refresh failure on the status line: only the message's first line, as the one-line headline
-     * (see {@link #headlineOf}), with the full multi-line message (e.g. a {@code ProcessAnalyzeRunner}
-     * failure carries a "Full log: ..." path and a log tail after the headline) set as the label's tooltip
-     * and available on demand through the "Details" link (see {@link #showErrorDetails}). The link is never
-     * opened automatically from here - only its own click handler does that - so a background refresh (see
-     * {@link ru.jimmo.edt.sonarq.ui.sync.AutoSyncScheduler}) can never pop up a dialog.
-     *
-     * @param errorMessage the full error message reported by the refresh job, not {@code null}
+     * Shows the model on the status line and the banner. An error shows only its first line here; the full
+     * text is in the tooltip and behind the "Details" link, which never opens by itself.
      */
-    private void applyErrorStatus(String errorMessage)
+    private void render()
     {
-        lastErrorMessage = errorMessage;
-        statusLabel.setText(NLS.bind(Messages.IssuesView_Status_Error, headlineOf(errorMessage)));
-        statusLabel.setToolTipText(errorMessage);
-        setErrorDetailsVisible(true);
+        statusLabel.setText(model.text());
+        statusLabel.setToolTipText(model.tooltip());
+        setErrorDetailsVisible(model.errorDetails() != null);
         statusLabel.getParent().layout();
+        updateBanner();
     }
 
     /**
@@ -1248,9 +1223,10 @@ public class SonarIssuesView extends ViewPart
      */
     private void showErrorDetails()
     {
-        if (lastErrorMessage != null)
+        String details = model.errorDetails();
+        if (details != null)
         {
-            MessageDialog.openError(getSite().getShell(), Messages.IssuesView_Error_DetailsTitle, lastErrorMessage);
+            MessageDialog.openError(getSite().getShell(), Messages.IssuesView_Error_DetailsTitle, details);
         }
     }
 
@@ -1267,8 +1243,8 @@ public class SonarIssuesView extends ViewPart
     }
 
     /**
-     * Schedules a {@link MarkerSyncJob} that replaces the workspace markers of {@link #selectedProject} with
-     * markers derived from the current {@link #snapshot}, unless the user disabled editor markers.
+     * Schedules a {@link MarkerSyncJob} that replaces the workspace markers of the loaded issues' project
+     * with markers derived from those issues, unless the user disabled editor markers.
      *
      * <p>The synchronization has to happen in a job of its own, scoped to the project's resource rule,
      * rather than in the refresh job that produced the snapshot: that job runs under a
@@ -1277,8 +1253,8 @@ public class SonarIssuesView extends ViewPart
      *
      * <p>Must run on the UI thread: it reads the view's fields once, into locals, before scheduling the
      * job so the job body never reads mutable view state from a background thread. Once the job completes,
-     * its {@link MarkerSyncResult#missingFile()} count is posted back to {@link #missingFileMarkerCount} on
-     * the UI thread and folded into the status line (see {@link #buildStatusText}), guarded by the same
+     * its {@link MarkerSyncResult#missingFile()} count is posted back to the model on the
+     * UI thread and folded into the status line, guarded by the same
      * {@link #refreshGeneration} check as {@link #onRefreshFinished} so a slow sync from a superseded
      * refresh cannot overwrite a newer one's status (issue #6).
      */
@@ -1292,15 +1268,10 @@ public class SonarIssuesView extends ViewPart
             // outside this gate, which is what keeps the safety net alive with markers off.
             return;
         }
-        IProject project = selectedProject;
-        IssueSnapshot markerSnapshot = snapshot;
-        String projectKey = boundProjectKey;
-        String pathPrefix = boundPathPrefix;
+        LoadedIssues loaded = model.loaded();
         long generation = refreshGeneration.current();
-        new MarkerSyncJob(project,
-            () -> IssueTreeBuilder.toEntries(markerSnapshot.issues(), projectKey, pathPrefix),
-            result -> Display.getDefault().asyncExec(() -> applyMarkerSyncResult(generation, result)),
-            stateVersion).schedule();
+        new MarkerSyncJob(loaded.project(), loaded::entries,
+            result -> postToUi(() -> applyMarkerSyncResult(generation, result)), stateVersion).schedule();
     }
 
     /**
@@ -1316,18 +1287,8 @@ public class SonarIssuesView extends ViewPart
         {
             return;
         }
-        missingFileMarkerCount = result.missingFile();
-        updateStatusAndBanner();
-    }
-
-    private void updateStatusAndBanner()
-    {
-        lastErrorMessage = null;
-        statusLabel.setText(buildStatusText());
-        statusLabel.setToolTipText(null);
-        setErrorDetailsVisible(false);
-        statusLabel.getParent().layout();
-        updateBanner();
+        model.missingFiles(result.missingFile());
+        render();
     }
 
     /**
@@ -1349,45 +1310,14 @@ public class SonarIssuesView extends ViewPart
         return localMode ? Messages.IssuesView_Status_TruncatedLocal : Messages.IssuesView_Status_Truncated;
     }
 
-    private String buildStatusText()
-    {
-        int count = snapshot.issues().size();
-        String time = TIME_FORMAT.withZone(ZoneId.systemDefault()).format(snapshot.loadedAt());
-        String text;
-        if (branchState.branchesSupported() && branchState.effectiveBranch() != null)
-        {
-            text = NLS.bind(Messages.IssuesView_Status_Loaded,
-                new Object[] { Integer.valueOf(count), branchState.effectiveBranch(), time });
-        }
-        else
-        {
-            text = NLS.bind(Messages.IssuesView_Status_LoadedNoBranch,
-                new Object[] { Integer.valueOf(count), time });
-        }
-        if (snapshot.truncated())
-        {
-            text += "  " + NLS.bind(truncationMessage(lastRefreshWasLocal), //$NON-NLS-1$
-                new Object[] { Integer.valueOf(count), Integer.valueOf(snapshot.serverTotal()) });
-        }
-        long unmapped = IssueTreeBuilder.countUnmapped(
-            IssueTreeBuilder.toEntries(snapshot.issues(), boundProjectKey, boundPathPrefix));
-        // Both counts describe issues shown in this tree that have no Problems-view marker: unmapped never
-        // resolved to a project path at all, missingFileMarkerCount resolved to one that still doesn't exist
-        // as a file (see #scheduleMarkerSync / MarkerSyncResult#missingFile, issue #6).
-        long notShownInProblems = unmapped + missingFileMarkerCount;
-        if (notShownInProblems > 0)
-        {
-            text += NLS.bind(Messages.IssuesView_Status_UnmappedCount, Long.valueOf(notShownInProblems));
-        }
-        return text;
-    }
-
     private void updateBanner()
     {
         GridData data = (GridData)bannerComposite.getLayoutData();
-        if (branchState.missingOnServer())
+        LoadedIssues loaded = model.loaded();
+        if (loaded != null && loaded.branchState().missingOnServer())
         {
-            bannerLabel.setText(NLS.bind(Messages.IssuesView_BranchMissing, branchState.requestedBranch()));
+            bannerLabel.setText(
+                NLS.bind(Messages.IssuesView_BranchMissing, loaded.branchState().requestedBranch()));
             bannerLink.setText("<a>" + Messages.IssuesView_SendBranchToAnalysis + "</a>"); //$NON-NLS-1$ //$NON-NLS-2$
             data.exclude = false;
             bannerComposite.setVisible(true);
@@ -1475,10 +1405,10 @@ public class SonarIssuesView extends ViewPart
     {
         // Cancel any refresh or analysis still running for this view, so closing the view does not leave an
         // ownerless download, analyzer or scanner process behind.
-        if (inFlightJob != null)
+        cancelRefresh();
+        if (analysisJob != null)
         {
-            inFlightJob.cancel();
-            inFlightJob = null;
+            analysisJob.cancel();
         }
         super.dispose();
     }
@@ -1531,13 +1461,12 @@ public class SonarIssuesView extends ViewPart
         {
             MenuItem item = new MenuItem(target, SWT.RADIO);
             item.setText(project.getName());
-            item.setSelection(project.equals(selectedProject));
+            item.setSelection(project.equals(model.project()));
             item.addSelectionListener(SelectionListener.widgetSelectedAdapter(event ->
             {
                 if (item.getSelection())
                 {
-                    selectedProject = project;
-                    sessionBranch = null;
+                    selectProject(project);
                     refreshIssues();
                 }
             }));

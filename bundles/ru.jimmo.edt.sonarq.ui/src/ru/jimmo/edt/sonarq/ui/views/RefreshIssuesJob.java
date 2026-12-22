@@ -102,8 +102,8 @@ public class RefreshIssuesJob extends Job
         // background - must never pop up a progress dialog, so this stays scoped to the local branch only
         // (see the CLAUDE.md unattended-safety rule).
         setUser(isLocalProvider(provider));
-        // Serialize with the analysis job of the same project so replacement runs never race on the shared
-        // analyzer install and output directories; this rule does not conflict with resource operations.
+        // Serialize the refreshes of a project so replacement runs never race on the shared analyzer install
+        // and output directories; this rule conflicts neither with resource operations nor with AnalysisJob.
         setRule(new ProjectAnalysisRule(project.getName()));
     }
 

@@ -53,4 +53,13 @@ public class SonarConnectionTest
     {
         assertTrue(SonarConnection.of("https://sonar.example.com", "", 30).toString().contains("<none>"));
     }
+
+    @Test
+    public void toStringHidesCredentialsInTheUrl()
+    {
+        String text = SonarConnection.of("https://user:s3cret@sonar.example.com?key=s3cret", TOKEN, 30).toString();
+
+        assertFalse(text, text.contains("s3cret"));
+        assertTrue(text, text.contains("sonar.example.com"));
+    }
 }

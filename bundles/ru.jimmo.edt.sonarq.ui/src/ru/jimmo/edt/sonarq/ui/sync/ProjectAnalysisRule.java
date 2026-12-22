@@ -9,13 +9,14 @@ package ru.jimmo.edt.sonarq.ui.sync;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 /**
- * A scheduling rule that serializes the SonarQube refresh and analysis jobs of a single project.
+ * A scheduling rule that serializes the refreshes of a single project, local analysis included.
  *
  * <p>Two rules conflict only when they name the same project, so the Eclipse job manager runs at most one
- * refresh or analysis per project at a time — a replacement job scheduled after cancelling the previous one
- * waits for it to actually finish before starting, instead of racing it over the same managed analyzer
- * install, SARIF output and {@code scannerwork} directories. The rule deliberately does not conflict with
- * workspace resource rules, so it never blocks edits, builds or saves on the project while an analysis runs.
+ * refresh per project at a time — a replacement job scheduled after cancelling the previous one waits for it
+ * to actually finish before starting, instead of racing it over the same managed analyzer install and SARIF
+ * output directories. The rule deliberately does not conflict with workspace resource rules, so it never
+ * blocks edits, builds or saves on the project, nor with the rule of the server analysis
+ * ({@code AnalysisJob}), which runs alongside a refresh.
  */
 public final class ProjectAnalysisRule implements ISchedulingRule
 {

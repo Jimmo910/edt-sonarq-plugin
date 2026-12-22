@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.client;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.net.http.HttpClient;
@@ -36,6 +37,7 @@ import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLException;
 
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
@@ -56,6 +58,8 @@ import ru.jimmo.edt.sonarq.core.model.IssuesPage;
  * timeout. One API call as a whole - with its authentication fallback and retries - is limited to
  * {@value #CALL_LIMIT_FACTOR} timeouts, so a server that trickles cannot hold a job forever. A call is aborted
  * earlier when the monitor bound by {@link RequestCancellation} is cancelled or the thread is interrupted.
+ *
+ * <p>Messages of the exceptions never contain the query or the user information of a URL.
  */
 public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 {
@@ -77,6 +81,8 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     private static final Set<Integer> RETRYABLE_STATUSES = Set.of(429, 502, 503, 504);
 
     private static final Pattern VERSION = Pattern.compile("\\d+(\\.\\d+)+[\\w.\\-]*"); //$NON-NLS-1$
+
+    private static final Pattern USER_INFO = Pattern.compile("[^/?#]*//[^/?#]*@.*", Pattern.DOTALL); //$NON-NLS-1$
 
     private final SonarConnection connection;
     private final HttpClient http;
@@ -189,20 +195,38 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     {
         String path = "/api/authentication/validate"; //$NON-NLS-1$
         HttpResponse<String> response = get(path);
-        if (!connection.token().isEmpty() && leftOrigin(requestUri(path), response.uri()))
-        {
-            // The answer is about an anonymous session: the token never reached the final server.
-            throw redirected(path, response);
-        }
+        checkTokenDelivered(path, response);
         boolean valid = parse(path, response, SonarJsonParser::parseTokenValid);
         if (!valid && !connection.token().isEmpty() && !useBasicAuth)
         {
             // A server that knows only Basic reports a good Bearer token as invalid here, with 200 and not
             // the 401 the fallback in get() reacts to.
             HttpResponse<String> basic = sendWithRetries(requestUri(path), true, newDeadline());
-            valid = basic.statusCode() == 200 && parse(path, basic, SonarJsonParser::parseTokenValid);
+            checkTokenDelivered(path, basic);
+            checkStatus(path, basic);
+            valid = parse(path, basic, SonarJsonParser::parseTokenValid);
         }
         return valid;
+    }
+
+    /** Without the token the answer is about an anonymous session, whatever its status. */
+    private void checkTokenDelivered(String pathAndQuery, HttpResponse<String> response)
+        throws SonarServerException
+    {
+        if (!connection.token().isEmpty() && droppedToken(requestUri(pathAndQuery), response))
+        {
+            throw redirected(pathAndQuery, response);
+        }
+    }
+
+    private static void checkStatus(String pathAndQuery, HttpResponse<String> response)
+        throws SonarServerException
+    {
+        if (response.statusCode() >= 400)
+        {
+            throw new SonarServerException(response.statusCode(),
+                "HTTP " + response.statusCode() + " for " + pathOf(pathAndQuery)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     @Override
@@ -215,7 +239,8 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
         catch (SonarServerException e)
         {
             int code = e.getStatusCode();
-            if (code == 401 || code == 403 || code == 404)
+            boolean redirected = e.getKind() == FailureKind.REDIRECTED;
+            if (!redirected && (code == 401 || code == 403 || code == 404))
             {
                 return ""; //$NON-NLS-1$
             }
@@ -302,21 +327,18 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
         HttpResponse<String> response = sendWithRetries(uri, usedBasic, deadline);
         if (response.statusCode() == 401 && !connection.token().isEmpty())
         {
-            if (leftOrigin(uri, response.uri()))
-            {
-                throw redirected(pathAndQuery, response);
-            }
+            checkTokenDelivered(pathAndQuery, response);
             if (!usedBasic)
             {
                 useBasicAuth = true;
                 response = sendWithRetries(uri, true, deadline);
+                if (response.statusCode() == 401)
+                {
+                    checkTokenDelivered(pathAndQuery, response);
+                }
             }
         }
-        if (response.statusCode() >= 400)
-        {
-            throw new SonarServerException(response.statusCode(),
-                "HTTP " + response.statusCode() + " for " + pathAndQuery); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        checkStatus(pathAndQuery, response);
         return response;
     }
 
@@ -418,14 +440,14 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
                 {
                     throw new SonarServerException(FailureKind.TIMEOUT,
                         "Nothing received for " + connection.timeoutSeconds() //$NON-NLS-1$
-                            + " s: " + uri, null); //$NON-NLS-1$
+                            + " s: " + withoutSecrets(uri), null); //$NON-NLS-1$
                 }
                 long callLeft = deadline - System.nanoTime();
                 if (callLeft <= 0)
                 {
                     throw new SonarServerException(FailureKind.TIMEOUT,
-                        "No complete answer within " + callLimit.toSeconds() + " s: " + uri, //$NON-NLS-1$ //$NON-NLS-2$
-                        null);
+                        "No complete answer within " + callLimit.toSeconds() //$NON-NLS-1$
+                            + " s: " + withoutSecrets(uri), null); //$NON-NLS-1$
                 }
                 try
                 {
@@ -458,17 +480,47 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 
     private URI requestUri(String pathAndQuery) throws SonarServerException
     {
+        if (USER_INFO.matcher(connection.baseUrl()).matches())
+        {
+            throw new SonarServerException(FailureKind.URL_WITH_CREDENTIALS,
+                "The server URL contains user information", null); //$NON-NLS-1$
+        }
+        // The JDK messages quote the whole URL, so neither they nor the causes are passed on.
         try
         {
-            URI uri = URI.create(connection.baseUrl() + pathAndQuery);
+            URI uri = new URI(connection.baseUrl() + pathAndQuery);
             // The builder rejects a missing or unsupported scheme and a missing host.
             HttpRequest.newBuilder(uri);
             return uri;
         }
+        catch (URISyntaxException e)
+        {
+            throw new SonarServerException(FailureKind.INVALID_URL,
+                e.getReason() + " at index " + e.getIndex(), null); //$NON-NLS-1$
+        }
         catch (IllegalArgumentException e)
         {
-            throw new SonarServerException(FailureKind.INVALID_URL, e.getMessage(), e);
+            throw new SonarServerException(FailureKind.INVALID_URL,
+                "The server URL is not an absolute HTTP(S) address with a host", null); //$NON-NLS-1$
         }
+    }
+
+    /** Describes a request address without its query and user information. */
+    private static String withoutSecrets(URI uri)
+    {
+        return originOf(uri) + uri.getRawPath();
+    }
+
+    private static String originOf(URI uri)
+    {
+        String port = uri.getPort() < 0 ? "" : ":" + uri.getPort(); //$NON-NLS-1$ //$NON-NLS-2$
+        return uri.getScheme() + "://" + uri.getHost() + port; //$NON-NLS-1$
+    }
+
+    private static String pathOf(String pathAndQuery)
+    {
+        int queryStart = pathAndQuery.indexOf('?');
+        return queryStart < 0 ? pathAndQuery : pathAndQuery.substring(0, queryStart);
     }
 
     private HttpRequest newRequest(URI uri, boolean basicAuth) throws SonarServerException
@@ -498,8 +550,15 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 
     private static SonarServerException transportFailure(URI uri, Throwable cause)
     {
+        if (hasCause(cause, URISyntaxException.class))
+        {
+            // The JDK quotes a malformed redirect address whole, so its exception is not passed on.
+            return new SonarServerException(FailureKind.NETWORK,
+                "Redirect to a malformed address: " + withoutSecrets(uri), null); //$NON-NLS-1$
+        }
         String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-        return new SonarServerException(kindOf(cause), detail + ": " + uri, cause); //$NON-NLS-1$
+        return new SonarServerException(kindOf(cause),
+            SecretScrubber.scrub(detail) + ": " + withoutSecrets(uri), cause); //$NON-NLS-1$
     }
 
     /**
@@ -548,7 +607,8 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
         RuntimeException cause)
     {
         return new SonarServerException(FailureKind.NOT_SONARQUBE,
-            "Unexpected answer for " + pathAndQuery + ": HTTP " + response.statusCode() //$NON-NLS-1$ //$NON-NLS-2$
+            "Unexpected answer for " + pathOf(pathAndQuery) //$NON-NLS-1$
+                + ": HTTP " + response.statusCode() //$NON-NLS-1$
                 + ", Content-Type " //$NON-NLS-1$
                 + response.headers().firstValue("Content-Type").orElse("not specified"), //$NON-NLS-1$ //$NON-NLS-2$
             cause);
@@ -558,32 +618,37 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     {
         String target = redirectBaseUrl(response.uri(), pathAndQuery);
         return SonarServerException.redirected(response.statusCode(), target,
-            "HTTP " + response.statusCode() + " for " + pathAndQuery //$NON-NLS-1$ //$NON-NLS-2$
+            "HTTP " + response.statusCode() + " for " + pathOf(pathAndQuery) //$NON-NLS-1$ //$NON-NLS-2$
                 + " after a redirect to " + target); //$NON-NLS-1$
     }
 
+    /** A token dropped at one redirect does not come back at the next, so every address on the way counts. */
+    private static boolean droppedToken(URI requested, HttpResponse<String> response)
+    {
+        Optional<HttpResponse<String>> hop = Optional.of(response);
+        while (hop.isPresent())
+        {
+            if (leftOrigin(requested, hop.get().uri()))
+            {
+                return true;
+            }
+            hop = hop.get().previousResponse();
+        }
+        return false;
+    }
+
     /**
-     * Tells whether a redirect led to another server. The JDK client does not take the
-     * {@code Authorization} header there, and this client does not send the token after it either.
+     * Tells whether the JDK client drops the {@code Authorization} header on a redirect. It compares the
+     * authorities as text, so an added default port or another letter case is enough.
      *
      * @param requested the requested address, not {@code null}
-     * @param answered the address that answered, not {@code null}
-     * @return {@code true} if the scheme, the host or the port differs
+     * @param answered the address redirected to, not {@code null}
+     * @return {@code true} if the scheme or the raw authority differs
      */
     static boolean leftOrigin(URI requested, URI answered)
     {
         return !requested.getScheme().equalsIgnoreCase(answered.getScheme())
-            || !requested.getHost().equalsIgnoreCase(answered.getHost())
-            || portOf(requested) != portOf(answered);
-    }
-
-    private static int portOf(URI uri)
-    {
-        if (uri.getPort() >= 0)
-        {
-            return uri.getPort();
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80; //$NON-NLS-1$
+            || !requested.getRawAuthority().equals(answered.getRawAuthority());
     }
 
     /**
@@ -595,13 +660,11 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
      */
     static String redirectBaseUrl(URI answered, String pathAndQuery)
     {
-        int queryStart = pathAndQuery.indexOf('?');
-        String apiPath = queryStart < 0 ? pathAndQuery : pathAndQuery.substring(0, queryStart);
+        String apiPath = pathOf(pathAndQuery);
         String path = answered.getRawPath();
         String context = path != null && path.endsWith(apiPath)
             ? path.substring(0, path.length() - apiPath.length()) : ""; //$NON-NLS-1$
-        String port = answered.getPort() < 0 ? "" : ":" + answered.getPort(); //$NON-NLS-1$ //$NON-NLS-2$
-        return answered.getScheme() + "://" + answered.getHost() + port + context; //$NON-NLS-1$
+        return originOf(answered) + context;
     }
 
     private String authHeader(boolean basicAuth)

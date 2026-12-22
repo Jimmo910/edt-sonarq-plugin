@@ -111,4 +111,12 @@ public class ConnectionCheckTest
     {
         assertFailed(Messages.PreferencePage_TestUnexpected, check(server.url(), "token", 0));
     }
+
+    @Test
+    public void aUrlWithCredentialsIsRefusedWithoutQuotingThem()
+    {
+        ConnectionCheck.Outcome outcome = check("http://user:s3cret@127.0.0.1", "token", 10);
+        assertFailed(Messages.ServerFailure_UrlWithCredentials, outcome);
+        assertFalse(outcome.details().contains("s3cret"));
+    }
 }
