@@ -248,6 +248,21 @@ public class WholeCheckTest
     }
 
     @Test
+    public void theDeletionOfTheEngineStopsTheCheck()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            kit.session.stopDownloadedEngine();
+            kit.scheduler.run();
+            assertTrue(kit.session.state().list().stopping());
+        });
+        check();
+        assertEquals("the result is not used", List.of(), kit.shown(SessionKit.A));
+        check();
+        assertEquals("and started again", List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
     public void withAServerNothingIsChecked()
     {
         check();

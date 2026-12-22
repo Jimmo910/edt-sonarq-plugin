@@ -14,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,6 +46,8 @@ public class ProjectSessionLiveTest
     private static final String MORE = SessionKit.TEXT + "MARK(2);\n";
 
     private static final LiveFailure CRASH = new LiveFailure(LiveFailure.Reason.CRASHED, 1, "boom");
+
+    private static final LiveFailure NO_FILE = new LiveFailure(LiveFailure.Reason.LAUNCH_FAILED, null, "no file");
 
     private static final String MODULE_A = SessionKit.A.substring("src/".length());
 
@@ -724,6 +727,81 @@ public class ProjectSessionLiveTest
         kit.edit(SessionKit.A, MORE + "MARK(3);\n");
         assertEquals(2, engine.starts);
         assertEquals(List.of("a2@2", "live@4", "live@5"), kit.shown(SessionKit.A));
+    }
+
+    /** The engine of the tests has no file, as one that was deleted after its start. */
+    @Test
+    public void anEngineWhoseFileIsGoneIsPreparedAgainOnce()
+    {
+        kit.activate();
+        kit.edit(SessionKit.A, MORE);
+        FakeAnalyzer deleted = kit.engines.last();
+        deleted.tell(LiveEngineState.STOPPED, null);
+        kit.scheduler.run();
+        deleted.ready = false;
+        kit.edit(SessionKit.A, MORE + "MARK(3);\n");
+        deleted.tell(LiveEngineState.FAILED, NO_FILE);
+        kit.scheduler.run();
+        assertEquals(2, kit.engines.installations);
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertEquals(List.of("a2@2", "live@4", "live@5"), kit.shown(SessionKit.A));
+
+        kit.engines.ready = false;
+        kit.engines.last().tell(LiveEngineState.FAILED, NO_FILE);
+        kit.scheduler.run();
+        assertEquals("it worked meanwhile", 3, kit.engines.installations);
+        kit.engines.last().tell(LiveEngineState.FAILED, NO_FILE);
+        kit.scheduler.run();
+        assertEquals("not for ever", 3, kit.engines.installations);
+        assertEquals(EngineStatus.Kind.FAILED, kit.session.state().engine().kind());
+    }
+
+    @Test
+    public void aStoppedDownloadedEngineIsInstalledAgainWhenItIsNeeded()
+    {
+        kit.activate();
+        kit.edit(SessionKit.A, MORE);
+        kit.session.stopDownloadedEngine();
+        kit.scheduler.run();
+        assertEquals("there is nothing to analyse", 0, kit.engines.running());
+        assertEquals(1, kit.engines.installations);
+        assertEquals("the results stay", List.of("a2@2", "live@4"), kit.shown(SessionKit.A));
+
+        kit.engines.answering = false;
+        kit.edit(SessionKit.A, MORE + "MARK(3);\n");
+        assertEquals(1, kit.engines.running());
+        assertEquals(2, kit.engines.installations);
+        kit.engines.answering = true;
+        kit.session.stopDownloadedEngine();
+        kit.scheduler.run();
+        assertEquals("the withdrawn text is asked again", List.of("a2@2", "live@4", "live@5"),
+            kit.shown(SessionKit.A));
+        assertEquals(3, kit.engines.installations);
+        assertEquals(1, kit.engines.running());
+    }
+
+    /** The preparation may be waiting for the lock of the installation or in the middle of a download. */
+    @Test
+    public void aPreparationStoppedForTheDeletionIsRepeated()
+    {
+        kit.engines.duringMirror.set(kit.session::stopDownloadedEngine);
+        kit.activate();
+        kit.edit(SessionKit.A, MORE);
+        assertEquals(2, kit.engines.installations);
+        assertEquals("the first one was never started", 1, kit.engines.running());
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void anEngineFileOfTheUserIsNotStopped()
+    {
+        kit.host.setExecutable(Path.of("own"));
+        kit.activate();
+        kit.edit(SessionKit.A, MORE);
+        kit.session.stopDownloadedEngine();
+        kit.scheduler.run();
+        assertEquals(1, kit.engines.running());
+        assertEquals(1, kit.engines.installations);
     }
 
     @Test

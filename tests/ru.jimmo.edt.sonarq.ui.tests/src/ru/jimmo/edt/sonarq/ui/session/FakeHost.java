@@ -130,6 +130,12 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
             settings.channel(), settings.executable(), settings.disabledRules());
     }
 
+    void setExecutable(Path executable)
+    {
+        settings = new SessionSettings(settings.serverUrl(), false, settings.liveAnalysis(), settings.refreshMillis(),
+            settings.channel(), executable, settings.disabledRules());
+    }
+
     void setRefresh(long millis)
     {
         settings = new SessionSettings(settings.serverUrl(), false, settings.liveAnalysis(), millis,

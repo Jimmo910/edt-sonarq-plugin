@@ -287,6 +287,22 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         }
     }
 
+    /** The folder may change while it is being deleted, which makes the walk fail with an unchecked exception. */
+    private static boolean tryToDeleteEngine()
+    {
+        try
+        {
+            BslServerInstaller.deleteServer(stateFolder(),
+                () -> SessionManager.getInstance().ifPresent(SessionManager::stopDownloadedEngines));
+            return true;
+        }
+        catch (IOException | UncheckedIOException e)
+        {
+            SonarqPlugin.getInstance().getLog().error(e.getMessage(), e);
+            return false;
+        }
+    }
+
     private void inBackground(String name, Consumer<IProgressMonitor> work)
     {
         Job job = Job.create(LegacyActionTools.removeMnemonics(name), monitor ->
@@ -416,23 +432,28 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             });
         }
 
-        /** The folder may change while it is being deleted, which makes the walk fail with an unchecked exception. */
         @Override
         public void deleteEngine()
         {
             if (MessageDialog.openConfirm(getShell(), Messages.PreferencePage_DeleteEngineTitle,
                 Messages.PreferencePage_DeleteEngineConfirm))
             {
-                try
-                {
-                    BslServerInstaller.deleteServer(stateFolder());
-                }
-                catch (IOException | UncheckedIOException e)
-                {
-                    MessageDialog.openError(getShell(), Messages.PreferencePage_DeleteEngineTitle, e.getMessage());
-                }
+                form.showEngine(Messages.PreferencePage_DeletingEngine, false);
+                inBackground(Messages.PreferencePage_DeleteEngineTitle, _ -> finishDeletion(tryToDeleteEngine()));
             }
-            showEngine();
+        }
+
+        private void finishDeletion(boolean deleted)
+        {
+            inForm(() ->
+            {
+                showEngine();
+                if (!deleted)
+                {
+                    MessageDialog.openError(getShell(), Messages.PreferencePage_DeleteEngineTitle,
+                        Messages.PreferencePage_DeleteEngineFailed);
+                }
+            });
         }
 
         @Override

@@ -148,6 +148,9 @@ final class EngineControl implements EngineSlot.Client
 
     private long startedAt;
 
+    /** Whether the engine was prepared again because its file was gone, and has not worked since. */
+    private boolean preparedAgain;
+
     private boolean relevantMetadata;
 
     private LiveTask task;
@@ -271,6 +274,17 @@ final class EngineControl implements EngineSlot.Client
     void retry()
     {
         clearFailure();
+        update();
+    }
+
+    /**
+     * Ends the engine or its preparation, because its files are to be deleted. The results stay, and the next engine is
+     * prepared as soon as there is something to analyse.
+     */
+    void interrupt()
+    {
+        cancelPreparation();
+        endEngine();
         update();
     }
 
@@ -607,6 +621,7 @@ final class EngineControl implements EngineSlot.Client
             }
             case READY ->
             {
+                preparedAgain = false;
                 setStatus(EngineStatus.READY);
                 work();
             }
@@ -619,8 +634,23 @@ final class EngineControl implements EngineSlot.Client
             {
                 // An idle engine ends by itself; it is still ready for the user.
             }
-            case FAILED -> fail(Problem.ENGINE, failure.orElse(null),
-                failure.map(LiveFailure::detail).orElse("")); //$NON-NLS-1$
+            case FAILED -> engineFailed(failure.orElse(null));
+        }
+    }
+
+    private void engineFailed(LiveFailure failure)
+    {
+        boolean fileGone = failure != null && failure.reason() == LiveFailure.Reason.LAUNCH_FAILED
+            && !Files.exists(running.executable());
+        if (fileGone && settings.executable() == null && !preparedAgain)
+        {
+            // It was deleted or updated since the preparation.
+            preparedAgain = true;
+            restart();
+        }
+        else
+        {
+            fail(Problem.ENGINE, failure, failure != null ? failure.detail() : ""); //$NON-NLS-1$
         }
     }
 

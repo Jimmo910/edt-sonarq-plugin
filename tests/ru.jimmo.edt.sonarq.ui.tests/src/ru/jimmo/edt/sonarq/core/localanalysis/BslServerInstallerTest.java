@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -51,6 +52,13 @@ public class BslServerInstallerTest
 {
     private static final String LAUNCHER_BODY = "#!native-launcher";
 
+    private static final Runnable NOTHING = () ->
+    {
+        // Nothing runs.
+    };
+
+    private final FakeProcess engine = new FakeProcess();
+
     private Path stateDir;
 
     @Before
@@ -62,6 +70,7 @@ public class BslServerInstallerTest
     @After
     public void tearDown() throws IOException
     {
+        engine.end();
         try (Stream<Path> walk = Files.walk(stateDir))
         {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
@@ -651,14 +660,14 @@ public class BslServerInstallerTest
         fakeInstall(BslServerInstaller.VERSION);
         Files.writeString(stateDir.resolve("bsl-ls").resolve("SERVER-INFO"), "{}", StandardCharsets.UTF_8);
 
-        BslServerInstaller.deleteServer(stateDir);
+        BslServerInstaller.deleteServer(stateDir, NOTHING);
 
         assertFalse(Files.exists(stateDir.resolve("bsl-ls")));
         assertFalse(BslServerInstaller.isInstalled(stateDir));
     }
 
     @Test
-    public void deleteServerReportsAnEntryItCouldNotDeleteInsteadOfClaimingSuccess() throws IOException
+    public void deleteServerLeavesAnEngineWithAFileInUseComplete() throws IOException
     {
         // POSIX unlinks an open file happily, so an undeletable entry cannot be simulated there. Probed on
         // a throwaway file, so the assumption never hides a regression in the code under test.
@@ -670,17 +679,120 @@ public class BslServerInstallerTest
         {
             try
             {
-                BslServerInstaller.deleteServer(stateDir);
-                fail("expected an IOException naming the entry that could not be deleted");
+                BslServerInstaller.deleteServer(stateDir, NOTHING);
+                fail("expected an IOException");
             }
             catch (IOException e)
             {
-                assertTrue("the failure must name the entry that could not be deleted, got: " + e.getMessage(),
-                    String.valueOf(e.getMessage()).contains(launcher.getFileName().toString()));
+                assertTrue("nothing is deleted", Files.exists(launcher));
             }
             assertTrue("the engine is still installed, so it must never be reported as deleted",
                 BslServerInstaller.isInstalled(stateDir));
         }
+    }
+
+    @Test(timeout = 60_000)
+    public void deleteServerWaitsForTheEndOfARunningEngine() throws Exception
+    {
+        Path launcher = fakeInstall("9.9.9");
+        RunningEngines.add(launcher, engine);
+        AtomicInteger stops = new AtomicInteger();
+        List<Boolean> complete = new ArrayList<>();
+        BslServerInstaller.deleteServer(stateDir, () ->
+        {
+            // The second time nobody else can get the engine any more, and it ends a moment later.
+            if (stops.incrementAndGet() == 2)
+            {
+                assertTrue(BslServerInstaller.INSTALL_LOCK.isHeldByCurrentThread());
+                Thread.ofVirtual().start(() ->
+                {
+                    complete.add(Files.exists(launcher));
+                    engine.end();
+                });
+            }
+        });
+        assertEquals("the files were there until the end", List.of(true), complete);
+        assertFalse(BslServerInstaller.isInstalled(stateDir));
+        assertFalse(BslServerInstaller.INSTALL_LOCK.isLocked());
+    }
+
+    /** The download holds the lock the deletion waits for. */
+    @Test(timeout = 60_000)
+    public void deleteServerCancelsARunningDownload() throws Exception
+    {
+        fakeInstall("9.9.9");
+        NullProgressMonitor monitor = new NullProgressMonitor();
+        CountDownLatch downloading = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        byte[] archive = validZip();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try
+        {
+            Future<Path> install = executor.submit(() -> BslServerInstaller.ensureServer(stateDir, url ->
+            {
+                downloading.countDown();
+                try
+                {
+                    cancelled.await();
+                }
+                catch (InterruptedException e)
+                {
+                    throw new IOException(e);
+                }
+                return new ByteArrayInputStream(archive);
+            }, BslUpdateChannel.FIXED, monitor));
+            assertTrue(downloading.await(30, TimeUnit.SECONDS));
+            BslServerInstaller.deleteServer(stateDir, () ->
+            {
+                monitor.setCanceled(true);
+                cancelled.countDown();
+            });
+            assertFalse(BslServerInstaller.isInstalled(stateDir));
+            try
+            {
+                install.get(30, TimeUnit.SECONDS);
+                fail("expected a cancellation");
+            }
+            catch (ExecutionException e)
+            {
+                assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof OperationCanceledException);
+            }
+        }
+        finally
+        {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void anUpdateWaitsForTheEndOfTheRunningVersion() throws IOException
+    {
+        Path running = fakeInstall("0.0.1");
+        fakeInstall("9.9.9");
+        RunningEngines.add(running, engine);
+        DownloadFunction download = url ->
+        {
+            throw new IOException("nothing may be downloaded");
+        };
+        assertEquals(running, BslServerInstaller.ensureServer(stateDir, download, BslUpdateChannel.STABLE,
+            new NullProgressMonitor()));
+        assertTrue(Files.exists(running));
+    }
+
+    @Test
+    public void theFixedVersionLeavesARunningOneUntilItEnds() throws IOException
+    {
+        Path running = fakeInstall("9.9.9");
+        RunningEngines.add(running, engine);
+        byte[] archive = validZip();
+        DownloadFunction download = url -> new ByteArrayInputStream(archive);
+        BslServerInstaller.ensureServer(stateDir, download, BslUpdateChannel.FIXED, new NullProgressMonitor());
+        assertTrue(Files.exists(running));
+
+        engine.end();
+        BslServerInstaller.ensureServer(stateDir, download, BslUpdateChannel.FIXED, new NullProgressMonitor());
+        assertFalse(Files.exists(running));
+        assertTrue(Files.exists(pinnedLauncher()));
     }
 
     /**
@@ -718,7 +830,7 @@ public class BslServerInstallerTest
     public void deleteServerIsNoOpWhenNothingInstalled() throws IOException
     {
         // stateDir exists but has no "bsl-ls" subdirectory at all (server never installed).
-        BslServerInstaller.deleteServer(stateDir);
+        BslServerInstaller.deleteServer(stateDir, NOTHING);
         // No exception means success; nothing else to assert.
     }
 

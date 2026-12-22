@@ -135,6 +135,7 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
         Path logFile = outputDir.resolve(LOG_FILE_NAME);
 
         Process process = builder.start();
+        RunningEngines.add(serverExecutable, process);
         Thread pump = new Thread(() -> pumpToFile(process, logFile), PUMP_THREAD_NAME);
         pump.setDaemon(true);
         pump.start();

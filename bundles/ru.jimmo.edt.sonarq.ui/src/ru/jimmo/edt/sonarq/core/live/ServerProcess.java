@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.RunningEngines;
+
 /**
  * One process of the language server together with the connection to it.
  *
@@ -98,7 +100,9 @@ final class ServerProcess
         environment.put(JAVA_OPTIONS,
             (inherited + " -Xmx" + settings.maxHeapMb() + "m -XX:+ExitOnOutOfMemoryError") //$NON-NLS-1$ //$NON-NLS-2$
                 .strip());
-        return new ServerProcess(builder.start(), listener, enumeration);
+        Process process = builder.start();
+        RunningEngines.add(Path.of(settings.command().getFirst()), process);
+        return new ServerProcess(process, listener, enumeration);
     }
 
     /** Starts the connection and the watch over the process. */

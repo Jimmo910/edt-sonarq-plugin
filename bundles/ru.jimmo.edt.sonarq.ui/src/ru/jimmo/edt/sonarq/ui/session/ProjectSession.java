@@ -367,6 +367,22 @@ public final class ProjectSession
         post(engine::retry);
     }
 
+    /**
+     * Stops the live engine and the check of the whole project, because the downloaded engine is to be deleted. The
+     * live engine is installed and started again when it is needed. An engine file of the user is left alone.
+     */
+    void stopDownloadedEngine()
+    {
+        post(() ->
+        {
+            if (surroundings != null && surroundings.settings().executable() == null)
+            {
+                check.cancel();
+                engine.interrupt();
+            }
+        });
+    }
+
     // What the workspace tells.
 
     /** Reads the settings and the binding again. To be called when any of them may have changed. */
