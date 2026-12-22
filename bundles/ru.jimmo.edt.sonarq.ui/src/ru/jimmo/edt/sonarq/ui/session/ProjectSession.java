@@ -1,0 +1,908 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import org.eclipse.core.runtime.Platform;
+
+import ru.jimmo.edt.sonarq.core.merge.SourceText;
+import ru.jimmo.edt.sonarq.core.scope.GitHead;
+import ru.jimmo.edt.sonarq.core.serverdata.QualityProfile;
+import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
+import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
+import ru.jimmo.edt.sonarq.core.state.IssueMapping;
+import ru.jimmo.edt.sonarq.core.state.Layer;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssues;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesListener;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
+import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
+
+/**
+ * Connects everything the plug-in knows about one workspace project: its binding, the lists of the server, the files
+ * the user changed and the live analysis. The result is one {@link SessionState} with one snapshot of the issues.
+ *
+ * <h2>Threads</h2>
+ * <ul>
+ * <li><b>The lane of the session</b> runs one task at a time and is the only place where the state is read and
+ * changed. Nothing on it waits: no network, no git, no process. All parts of the session
+ * ({@link ServerLists}, {@link ChangeScan}, {@link ChangedModules}, {@link EngineControl}, {@link BindingSearch}) live
+ * on it, so none of them has locks.</li>
+ * <li><b>Background work</b> ({@link Background}) reads files, git and the server on other threads and returns its
+ * result to the lane. Per session there are at most: one load of the server, one search for the binding, one scan of
+ * git, three reads of texts, one preparation of the engine.</li>
+ * <li><b>The lane of the issues</b> merges the issues and passes the snapshots on to the markers and annotations.</li>
+ * <li><b>The UI thread</b> is not used here at all. {@link EditorFeed} copies the texts of the editors in it.</li>
+ * </ul>
+ * All public methods may be called from any thread and return at once.
+ */
+public final class ProjectSession
+{
+    /** How long to collect saved files before git is asked, in milliseconds. */
+    static final long SAVE_PAUSE = 1_000;
+
+    /** How long to collect signs of a new HEAD, in milliseconds. */
+    static final long HEAD_PAUSE = 300;
+
+    private static final String SOURCE_FOLDER = "src"; //$NON-NLS-1$
+
+    private static final String METADATA_SUFFIX = ".mdo"; //$NON-NLS-1$
+
+    private static final String COMMON_MODULES = "CommonModules/"; //$NON-NLS-1$
+
+    private final SessionHost host;
+
+    private final SerialLane lane;
+
+    private final SerialLane issuesLane;
+
+    private final Background background;
+
+    private final ProjectIssues issues;
+
+    private final SuppressionFilter suppressions = new SuppressionFilter();
+
+    private final List<ProjectIssuesListener> projectors = new CopyOnWriteArrayList<>();
+
+    private final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
+
+    private final CompletableFuture<Void> disposed = new CompletableFuture<>();
+
+    private volatile boolean disposing;
+
+    private volatile Published published;
+
+    /** The snapshot the projectors got last, {@code null} before the first one. Used on the lane of the issues only. */
+    private ProjectIssuesSnapshot shown;
+
+    // Everything below is used on the lane only.
+
+    private final ServerLists lists;
+
+    private final ChangeScan scan;
+
+    private final ChangedModules modules;
+
+    private final EngineControl engine;
+
+    private final BindingSearch search;
+
+    private final LaneTimer refreshTimer;
+
+    private final LaneTimer headTimer;
+
+    private BindingState binding = BindingState.UNKNOWN;
+
+    /** The settings and the rest of the surroundings, {@code null} until they are read. */
+    private Surroundings surroundings;
+
+    private boolean active;
+
+    private boolean readingSurroundings;
+
+    private boolean readSurroundingsAgain;
+
+    /** Whether the next look at the surroundings leads to a load in any case. */
+    private boolean refreshNow;
+
+    /** The server {@link #binding} belongs to, or {@code null}. */
+    private String boundServer;
+
+    /** A binding that was found, but cannot be verified and is therefore not stored; or {@code null}. */
+    private ProjectBinding unstored;
+
+    private String openFile;
+
+    private ProjectIssuesSnapshot snapshot = ProjectIssuesSnapshot.EMPTY;
+
+    private boolean publishing;
+
+    /**
+     * Creates a session that does nothing until {@link #start} is called.
+     *
+     * @param host the workspace project, not {@code null}
+     * @param engines provides the live engine, not {@code null}
+     * @param slot decides which session may run it, not {@code null}
+     * @param scheduler the time and the threads, not {@code null}
+     */
+    public ProjectSession(SessionHost host, EngineHost engines, EngineSlot slot, SessionScheduler scheduler)
+    {
+        this(host, engines, slot, scheduler, ChangedModules.LIMIT);
+    }
+
+    ProjectSession(SessionHost host, EngineHost engines, EngineSlot slot, SessionScheduler scheduler, int liveLimit)
+    {
+        this.host = Objects.requireNonNull(host);
+        this.lane = new SerialLane(scheduler, ProjectSession::log);
+        this.issuesLane = new SerialLane(scheduler, ProjectSession::log);
+        this.background = new Background(scheduler, lane);
+        this.issues = new ProjectIssues(issuesLane);
+        this.published = new Published(SessionState.initial(host.name()), snapshot);
+        SessionContext context =
+            new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
+        this.lists = new ServerLists(context, new ServerResults());
+        this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
+        this.modules = new ChangedModules(context, liveLimit, this::workChanged);
+        this.engine = new EngineControl(context, engines, slot, modules);
+        this.search = new BindingSearch(context, this::bindingFound);
+        this.refreshTimer = context.timer(this::refreshByTimer);
+        this.headTimer = context.timer(this::readHead);
+        issues.addListener(this::issuesChanged);
+    }
+
+    private static void log(Throwable failure)
+    {
+        Platform.getLog(ProjectSession.class).error(String.valueOf(failure.getMessage()), failure);
+    }
+
+    // What the view uses.
+
+    /**
+     * @return the last published state, never {@code null}
+     */
+    public SessionState state()
+    {
+        return published.state();
+    }
+
+    /**
+     * @return the last published issues, never {@code null}
+     */
+    public ProjectIssuesSnapshot issues()
+    {
+        return published.issues();
+    }
+
+    /**
+     * @param listener gets every state from now on, not {@code null}
+     */
+    public void addListener(SessionListener listener)
+    {
+        listeners.add(listener);
+    }
+
+    /**
+     * @param listener the listener to remove, not {@code null}
+     */
+    public void removeListener(SessionListener listener)
+    {
+        listeners.remove(listener);
+    }
+
+    /**
+     * Shows what is on the disk at once: the binding, and the list of issues loaded last. Asks nobody else, unless the
+     * session is active.
+     */
+    public void start()
+    {
+        post(this::readSurroundings);
+    }
+
+    /**
+     * Begins the real work: somebody looks at the project now. Asks the server, looks for changed files and analyses
+     * them. Calling it again changes nothing.
+     */
+    public void activate()
+    {
+        post(() ->
+        {
+            if (active)
+            {
+                return;
+            }
+            active = true;
+            if (surroundings == null)
+            {
+                readSurroundings();
+            }
+            else
+            {
+                goOn();
+            }
+        });
+    }
+
+    /** Loads everything again now, whatever failed before. A running load is not started twice. */
+    public void refresh()
+    {
+        post(() ->
+        {
+            active = true;
+            refreshNow = true;
+            readSurroundings();
+        });
+    }
+
+    /** Uses the project proposed by {@link BindingState#proposal()}. Does nothing when there is none. */
+    public void confirmBinding()
+    {
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.PROPOSED && !binding.proposal().projectKey().isEmpty())
+            {
+                search.bind(binding.proposal().projectKey(), binding.proposal().prefixCheck().prefix(), binding);
+            }
+        });
+    }
+
+    /**
+     * Uses a project the user chose. Remembered in the workspace; nothing is written to the project.
+     *
+     * @param projectKey the key of the SonarQube project, not {@code null}
+     */
+    public void chooseBinding(String projectKey)
+    {
+        post(() -> search.bind(projectKey, null, binding));
+    }
+
+    /**
+     * Records the decision to work without a server, or takes it back. Remembered for this project.
+     *
+     * @param withoutServer whether to work without a server
+     */
+    public void workWithoutServer(boolean withoutServer)
+    {
+        post(() -> background.run(monitor ->
+        {
+            host.storeWithoutServer(withoutServer);
+            return null;
+        }, (result, failure) -> readSurroundings()));
+    }
+
+    /**
+     * Shows another branch or merge request until another branch is checked out.
+     *
+     * @param choice the choice, or {@code null} for the automatic scope
+     */
+    public void chooseScope(ScopeChoice choice)
+    {
+        post(() -> lists.choose(choice));
+    }
+
+    /** Tries the live analysis again after it failed. */
+    public void retryLive()
+    {
+        post(engine::retry);
+    }
+
+    // What the workspace tells.
+
+    /** Reads the settings and the binding again. To be called when any of them may have changed. */
+    public void settingsChanged()
+    {
+        post(this::readSurroundings);
+    }
+
+    /**
+     * Records the text of an open editor: when it is opened, edited, saved or its changes are dropped.
+     *
+     * @param path the project-relative path, not {@code null}
+     * @param text the text, not {@code null}
+     * @param unsaved whether it differs from the saved one
+     */
+    public void editorChanged(String path, String text, boolean unsaved)
+    {
+        post(() -> modules.editorChanged(path, SourceText.of(text), unsaved));
+    }
+
+    /**
+     * @param path the project-relative path of a closed module, not {@code null}
+     */
+    public void editorClosed(String path)
+    {
+        post(() ->
+        {
+            modules.editorClosed(path);
+            if (path.equals(openFile))
+            {
+                setOpenFile(null);
+            }
+        });
+    }
+
+    /**
+     * @param path the project-relative path of the module the user works in, or {@code null} for none in this project
+     */
+    public void editorActivated(String path)
+    {
+        post(() -> setOpenFile(path));
+    }
+
+    /**
+     * Records that files were written, created or deleted on the disk.
+     *
+     * @param paths the project-relative paths of modules and metadata, not {@code null}
+     * @param structure whether some of them were created or deleted
+     */
+    public void filesChanged(Collection<String> paths, boolean structure)
+    {
+        Set<String> copy = Set.copyOf(paths);
+        post(() ->
+        {
+            List<String> metadata = copy.stream().filter(path -> path.endsWith(METADATA_SUFFIX)).toList();
+            List<String> texts = copy.stream().filter(path -> !path.endsWith(METADATA_SUFFIX)).toList();
+            if (!texts.isEmpty())
+            {
+                modules.saved(texts);
+            }
+            if (structure || !metadata.isEmpty())
+            {
+                engine.metadataChanged(structure || metadata.stream().anyMatch(path -> path.contains(COMMON_MODULES)));
+            }
+            if (active)
+            {
+                scan.request(SAVE_PAUSE);
+            }
+        });
+    }
+
+    /**
+     * Looks whether another commit or branch was checked out. Cheap, so it may be called for any sign of it.
+     */
+    public void headMayHaveChanged()
+    {
+        post(() -> headTimer.startUnlessRunning(HEAD_PAUSE));
+    }
+
+    /**
+     * @param projector gets the snapshots without suppressed issues on the lane of the issues, the present one first,
+     *     not {@code null}
+     */
+    public void addProjector(ProjectIssuesListener projector)
+    {
+        if (disposing)
+        {
+            return;
+        }
+        issuesLane.execute(() ->
+        {
+            projectors.add(projector);
+            if (shown != null)
+            {
+                projector.issuesChanged(shown, shown.files().keySet());
+            }
+        });
+    }
+
+    /**
+     * Ends the session: cancels everything and stops the engine.
+     *
+     * @return completed when the process of the engine has ended and nothing runs on the lanes any more, never
+     *     {@code null}
+     */
+    public CompletableFuture<Void> dispose()
+    {
+        if (!disposing)
+        {
+            disposing = true;
+            background.cancelAll();
+            lane.execute(this::end);
+        }
+        return disposed;
+    }
+
+    /**
+     * @return the client of the engine, for {@link EngineSlot#setActive}
+     */
+    EngineSlot.Client engineClient()
+    {
+        return engine;
+    }
+
+    // The rest runs on the lane.
+
+    private void post(Runnable task)
+    {
+        lane.execute(() ->
+        {
+            if (!disposing)
+            {
+                task.run();
+            }
+        });
+    }
+
+    private void end()
+    {
+        search.cancel();
+        lists.cancel();
+        scan.stop();
+        modules.cancelReads();
+        refreshTimer.cancel();
+        headTimer.cancel();
+        // Work started since dispose() was called.
+        background.cancelAll();
+        engine.close().whenComplete((result, failure) ->
+        {
+            issuesLane.close();
+            lane.close();
+            disposed.complete(null);
+        });
+    }
+
+    private void readSurroundings()
+    {
+        if (readingSurroundings)
+        {
+            readSurroundingsAgain = true;
+            return;
+        }
+        readingSurroundings = true;
+        background.run(monitor ->
+        {
+            Path folder = host.folder();
+            SessionSettings settings = host.settings();
+            boolean withSourceFolder = Files.isDirectory(folder.resolve(SOURCE_FOLDER));
+            return new Surroundings(settings, host.storedBinding(), GitHead.read(folder).orElse(null),
+                withSourceFolder);
+        }, (read, failure) ->
+        {
+            readingSurroundings = false;
+            if (readSurroundingsAgain)
+            {
+                readSurroundingsAgain = false;
+                readSurroundings();
+            }
+            else if (failure != null)
+            {
+                log(failure);
+            }
+            else if (!disposing)
+            {
+                surroundingsRead(read);
+            }
+        });
+    }
+
+    private void surroundingsRead(Surroundings found)
+    {
+        Surroundings before = surroundings;
+        GitHead newHead = found.head();
+        Surroundings read = found.withHead(before != null ? before.head()
+            : newHead != null ? newHead : GitHead.NONE);
+        SessionSettings settings = read.settings();
+        if (read.binding().isConfigured() || !Objects.equals(boundServer, settings.serverUrl()))
+        {
+            unstored = null;
+        }
+        else if (unstored != null)
+        {
+            read = read.withBinding(unstored);
+        }
+        surroundings = read;
+        engine.setSettings(settings, read.source(host.folder()));
+        planRefresh(before == null || before.settings().refreshMillis() != settings.refreshMillis());
+        boolean load = refreshNow;
+        refreshNow = false;
+        boolean anew = before == null || !read.hasSameBinding(before);
+        if (anew || !binding.isDecided())
+        {
+            rebind(anew || load);
+        }
+        else if (load)
+        {
+            lists.load();
+        }
+        updatePermissions();
+        if (newHead != null)
+        {
+            headRead(newHead);
+        }
+        if (load && binding.isDecided())
+        {
+            scan.request(0);
+        }
+        stateChanged();
+    }
+
+    /**
+     * Uses the stored binding, or finds out what else there is.
+     *
+     * @param anew whether to search again even if a search runs or has found something to choose from
+     */
+    private void rebind(boolean anew)
+    {
+        SessionSettings settings = surroundings.settings();
+        if (settings.withoutServer())
+        {
+            use(BindingState.WITHOUT_SERVER);
+        }
+        else if (settings.serverUrl() == null)
+        {
+            use(BindingState.NOT_CONFIGURED);
+        }
+        else if (surroundings.binding().isConfigured())
+        {
+            use(BindingState.bound(surroundings.binding()));
+        }
+        else if (!active)
+        {
+            use(BindingState.NONE);
+        }
+        else if (anew || binding.kind() != BindingState.Kind.PROPOSED
+            && binding.kind() != BindingState.Kind.SEARCHING)
+        {
+            use(BindingState.SEARCHING);
+            search.search();
+        }
+    }
+
+    /** Continues when the session becomes active. */
+    private void goOn()
+    {
+        if (binding.kind() == BindingState.Kind.BOUND)
+        {
+            lists.load();
+        }
+        else if (!binding.isDecided())
+        {
+            rebind(false);
+        }
+        updatePermissions();
+        if (binding.isDecided())
+        {
+            scan.request(0);
+        }
+        stateChanged();
+    }
+
+    private void bindingFound(BindingState found)
+    {
+        if (found.kind() == BindingState.Kind.BOUND && found.failure() == null)
+        {
+            surroundings = surroundings.withBinding(found.binding());
+            unstored = found.binding();
+            use(found);
+        }
+        else
+        {
+            binding = found;
+        }
+        updatePermissions();
+        stateChanged();
+    }
+
+    /** Starts from the beginning with another binding, unless it is the same one. */
+    private void use(BindingState next)
+    {
+        String server = surroundings.settings().serverUrl();
+        if (binding.kind() == next.kind() && Objects.equals(binding.binding(), next.binding())
+            && Objects.equals(boundServer, server))
+        {
+            return;
+        }
+        boundServer = server;
+        search.cancel();
+        boolean wasDecided = binding.isDecided();
+        binding = next;
+        if (!wasDecided && !next.isDecided())
+        {
+            return;
+        }
+        lists.unbind();
+        engine.forgetRules();
+        String projectKey = host.name();
+        String prefix = ""; //$NON-NLS-1$
+        if (next.kind() == BindingState.Kind.BOUND)
+        {
+            projectKey = next.binding().projectKey();
+            prefix = next.binding().pathPrefix();
+        }
+        issues.bind(next.isDecided() ? new IssueMapping(projectKey, prefix) : null);
+        String directory = prefix.isEmpty() || prefix.endsWith("/") ? prefix : prefix + '/'; //$NON-NLS-1$
+        modules.reset(surroundings.withSourceFolder() ? SOURCE_FOLDER + '/' : "", //$NON-NLS-1$
+            projectKey + ':' + directory);
+        if (next.kind() == BindingState.Kind.BOUND)
+        {
+            lists.bind(server, next.binding(), surroundings.head().branch());
+            if (active)
+            {
+                lists.load();
+            }
+            else
+            {
+                lists.showCached();
+            }
+        }
+        else if (next.kind() == BindingState.Kind.WITHOUT_SERVER)
+        {
+            engine.setRules(null);
+        }
+        if (active && next.isDecided())
+        {
+            scan.request(0);
+        }
+    }
+
+    private void updatePermissions()
+    {
+        OffReason reason = null;
+        if (!surroundings.settings().liveAnalysis())
+        {
+            reason = OffReason.DISABLED;
+        }
+        else if (!active || !binding.isDecided())
+        {
+            reason = OffReason.NOT_BOUND;
+        }
+        modules.setLive(reason == null);
+        engine.setForbidden(reason);
+    }
+
+    private void setOpenFile(String path)
+    {
+        openFile = path;
+        modules.setActive(path);
+        stateChanged();
+    }
+
+    private void planRefresh(boolean changed)
+    {
+        long period = surroundings.settings().refreshMillis();
+        if (period <= 0)
+        {
+            refreshTimer.cancel();
+        }
+        else if (changed)
+        {
+            refreshTimer.restart(period);
+        }
+    }
+
+    private void refreshByTimer()
+    {
+        planRefresh(true);
+        lists.loadUnlessPaused();
+        readHead();
+    }
+
+    private void readHead()
+    {
+        if (surroundings == null)
+        {
+            return;
+        }
+        Path folder = host.folder();
+        background.run(monitor -> GitHead.read(folder), (head, failure) ->
+        {
+            if (failure == null)
+            {
+                head.ifPresent(this::headRead);
+            }
+        });
+    }
+
+    /**
+     * Compares HEAD with the last known one. After a commit, a pull or a rebase only the changes are looked for again
+     * and the list is refreshed; another branch means other issues and other files.
+     *
+     * @return whether another branch was checked out
+     */
+    private boolean headRead(GitHead head)
+    {
+        GitHead before = surroundings.head();
+        if (head.equals(before))
+        {
+            return false;
+        }
+        surroundings = surroundings.withHead(head);
+        boolean switched = !head.isSameCheckout(before);
+        if (switched)
+        {
+            issues.checkoutChanged();
+            lists.checkoutChanged(head.branch());
+            modules.restart();
+            if (!active)
+            {
+                lists.showCached();
+            }
+        }
+        if (active)
+        {
+            if (switched)
+            {
+                lists.load();
+            }
+            else
+            {
+                lists.loadUnlessPaused();
+            }
+            scan.request(0);
+        }
+        stateChanged();
+        return switched;
+    }
+
+    /** The branch the changes are compared with: that of the settings, else what the server says. */
+    private String baseBranch()
+    {
+        ProjectBinding settings = binding.binding() != null ? binding.binding() : surroundings.binding();
+        if (!settings.baseBranch().isEmpty())
+        {
+            return settings.baseBranch();
+        }
+        return lists.scope().scope() != null ? lists.scope().scope().baseBranch() : ""; //$NON-NLS-1$
+    }
+
+    private void changesFound(ChangeScan.Result result)
+    {
+        // After a switch another scan is on its way, but this one may have seen the files of both branches.
+        if (result.head().isEmpty() || !headRead(result.head().get()))
+        {
+            modules.setChanges(result.changes());
+        }
+    }
+
+    private void workChanged()
+    {
+        engine.update();
+    }
+
+    private void issuesChanged(ProjectIssuesSnapshot merged, Set<String> changedPaths)
+    {
+        ProjectIssuesSnapshot visible = suppressions.apply(merged, changedPaths);
+        shown = visible;
+        projectors.forEach(projector -> projector.issuesChanged(visible, changedPaths));
+        lane.execute(() ->
+        {
+            snapshot = visible;
+            stateChanged();
+        });
+    }
+
+    /** Publishes once for all changes of the running task. */
+    private void stateChanged()
+    {
+        if (!publishing)
+        {
+            publishing = true;
+            lane.execute(this::publish);
+        }
+    }
+
+    private void publish()
+    {
+        publishing = false;
+        SessionState state = new SessionState(host.name(),
+            surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(), lists.list(),
+            modules.state(), engine.status(), openFile);
+        Published last = published;
+        if (disposing || last.issues() == snapshot && last.state().equals(state))
+        {
+            return;
+        }
+        published = new Published(state, snapshot);
+        for (SessionListener listener : listeners)
+        {
+            try
+            {
+                listener.sessionChanged(state, snapshot);
+            }
+            catch (RuntimeException e)
+            {
+                log(e);
+            }
+        }
+    }
+
+    /** Passes on what the server tells. */
+    private final class ServerResults implements ServerLists.Listener
+    {
+        private String lastBase;
+
+        @Override
+        public void layersChanged(Map<Layer, LayerTexts> layers)
+        {
+            modules.setLayers(layers);
+        }
+
+        @Override
+        public void scopeChanged()
+        {
+            String base = baseBranch();
+            if (active && !base.equals(lastBase))
+            {
+                lastBase = base;
+                scan.request(0);
+            }
+            stateChanged();
+        }
+
+        @Override
+        public void profileKnown(QualityProfile profile)
+        {
+            engine.setRules(profile);
+        }
+
+        @Override
+        public void profileUnavailable()
+        {
+            engine.rulesUnavailable();
+        }
+
+        @Override
+        public void loadFinished()
+        {
+            if (active)
+            {
+                scan.request(0);
+            }
+        }
+    }
+
+    /**
+     * What was published last.
+     *
+     * @param state the state
+     * @param issues the issues
+     */
+    private record Published(SessionState state, ProjectIssuesSnapshot issues)
+    {
+    }
+
+    /**
+     * What a session finds around it.
+     *
+     * @param settings the settings
+     * @param binding the stored binding, possibly not configured
+     * @param head what is checked out; {@code null} when it could not be read now
+     * @param withSourceFolder whether the project has a folder for its sources
+     */
+    private record Surroundings(SessionSettings settings, ProjectBinding binding, GitHead head,
+        boolean withSourceFolder)
+    {
+        Surroundings withHead(GitHead newHead)
+        {
+            return new Surroundings(settings, binding, newHead, withSourceFolder);
+        }
+
+        Surroundings withBinding(ProjectBinding newBinding)
+        {
+            return new Surroundings(settings, newBinding, head, withSourceFolder);
+        }
+
+        boolean hasSameBinding(Surroundings other)
+        {
+            return Objects.equals(binding, other.binding)
+                && Objects.equals(settings.serverUrl(), other.settings.serverUrl())
+                && settings.withoutServer() == other.settings.withoutServer();
+        }
+
+        Path source(Path folder)
+        {
+            return withSourceFolder ? folder.resolve(SOURCE_FOLDER) : folder;
+        }
+    }
+}

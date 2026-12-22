@@ -35,6 +35,10 @@ public class PreferenceDefaultsTest
             service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_SHOW_MARKERS, false, null));
         assertFalse(
             service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_AUTO_SYNC, true, null));
+        assertTrue(
+            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_LIVE_ANALYSIS, false, null));
+        assertFalse("no view shows the sessions yet",
+            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_PROJECT_SESSIONS, true, null));
         assertEquals(15,
             service.getInt(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_AUTO_SYNC_MINUTES, -1, null));
         assertEquals("",

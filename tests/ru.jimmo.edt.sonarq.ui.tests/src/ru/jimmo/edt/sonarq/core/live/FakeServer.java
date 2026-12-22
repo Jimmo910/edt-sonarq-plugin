@@ -17,14 +17,17 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 /** Installs {@link FakeLanguageServer} into a folder and reads the log it writes. */
-final class FakeServer
+public final class FakeServer
 {
     private static final long WAIT_MILLIS = 30_000L;
 
     private final Path classes;
     private final Path log;
 
-    FakeServer(Path folder) throws IOException
+    /**
+     * @param folder a folder for the class and the log
+     */
+    public FakeServer(Path folder) throws IOException
     {
         classes = folder.resolve("classes");
         log = folder.resolve("fake.log");
@@ -38,7 +41,8 @@ final class FakeServer
         }
     }
 
-    List<String> command(String mode)
+    /** The command that starts the server with a behaviour. */
+    public List<String> command(String mode)
     {
         return List.of(java(), "-cp", classes.toString(), FakeLanguageServer.class.getName(), mode, log.toString());
     }
@@ -75,19 +79,21 @@ final class FakeServer
         }
     }
 
-    long count(String prefix)
+    /** Counts the lines of the log that begin with a text. */
+    public long count(String prefix)
     {
         return log().stream().filter(line -> line.startsWith(prefix)).count();
     }
 
     /** The processes of all started servers and of their children. */
-    List<Long> pids()
+    public List<Long> pids()
     {
         return log().stream().filter(line -> line.startsWith("pid ")).map(line -> Long.valueOf(line.substring(4)))
             .toList();
     }
 
-    boolean anyAlive()
+    /** Tells whether any of the processes still runs. */
+    public boolean anyAlive()
     {
         return anyAlive(pids());
     }
@@ -98,7 +104,8 @@ final class FakeServer
             pid -> ProcessHandle.of(pid.longValue()).map(ProcessHandle::isAlive).orElse(Boolean.FALSE).booleanValue());
     }
 
-    static void await(String what, BooleanSupplier condition) throws InterruptedException
+    /** Waits for a condition, and fails when it does not come true. */
+    public static void await(String what, BooleanSupplier condition) throws InterruptedException
     {
         long deadline = System.nanoTime() + WAIT_MILLIS * 1_000_000L;
         while (!condition.getAsBoolean())

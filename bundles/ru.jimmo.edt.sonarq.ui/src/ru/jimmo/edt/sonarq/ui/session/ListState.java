@@ -1,0 +1,84 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import java.util.Objects;
+
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
+
+/**
+ * The state of the list of issues of the server. How complete it is and when it was loaded tells
+ * {@link ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot#baseline()}.
+ *
+ * @param kind what is shown, not {@code null}
+ * @param progress the progress of the running refresh, or {@code null} when none is running
+ * @param failure why the last refresh failed, or {@code null} when it did not or the reason is in the scope
+ */
+public record ListState(Kind kind, Progress progress, FailureKind failure)
+{
+    /** What is shown. */
+    public enum Kind
+    {
+        /** Nothing was loaded. */
+        EMPTY,
+
+        /** The list of an earlier session; the server has not been asked yet. */
+        CACHED,
+
+        /** The last refresh succeeded. */
+        LOADED,
+
+        /** The last refresh failed or another branch was checked out since; an earlier list, if any, is shown. */
+        STALE
+    }
+
+    /**
+     * How far a refresh is.
+     *
+     * @param loaded the number of issues loaded so far
+     * @param total the number of issues the server has, {@code 0} as long as it is not known
+     */
+    public record Progress(int loaded, int total)
+    {
+    }
+
+    static final ListState EMPTY = new ListState(Kind.EMPTY, null, null);
+
+    /** Requires the kind. */
+    public ListState
+    {
+        Objects.requireNonNull(kind);
+    }
+
+    /**
+     * @return whether a refresh is running
+     */
+    public boolean isLoading()
+    {
+        return progress != null;
+    }
+
+    ListState loading(int loaded, int total)
+    {
+        return new ListState(kind, new Progress(loaded, total), failure);
+    }
+
+    ListState idle()
+    {
+        return new ListState(kind, null, failure);
+    }
+
+    ListState withKind(Kind newKind)
+    {
+        return new ListState(newKind, progress, failure);
+    }
+
+    static ListState finished(FailureKind failure, boolean failed)
+    {
+        return new ListState(failed ? Kind.STALE : Kind.LOADED, null, failure);
+    }
+}
