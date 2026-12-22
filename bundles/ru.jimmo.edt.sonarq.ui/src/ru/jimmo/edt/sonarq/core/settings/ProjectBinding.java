@@ -40,6 +40,18 @@ public record ProjectBinding(String projectKey, String branchOverride, String pa
     }
 
     /**
+     * Returns the same settings for a SonarQube project.
+     *
+     * @param newProjectKey the SonarQube project key, not {@code null}
+     * @param newPathPrefix the repository sub-directory holding the EDT project, not {@code null}
+     * @return the binding, never {@code null}
+     */
+    public ProjectBinding withProject(String newProjectKey, String newPathPrefix)
+    {
+        return new ProjectBinding(newProjectKey, branchOverride, newPathPrefix, baseBranch, subsystems);
+    }
+
+    /**
      * Tells whether this binding points to a SonarQube project.
      *
      * @return {@code true} when {@link #projectKey()} is not empty

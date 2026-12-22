@@ -38,11 +38,13 @@ import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 
 import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
+import ru.jimmo.edt.sonarq.core.model.AlmBinding;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.model.IssuesPage;
+import ru.jimmo.edt.sonarq.core.model.ResultPage;
 
 /**
  * {@link ISonarServerClient} implementation on top of {@link java.net.http.HttpClient}.
@@ -61,7 +63,7 @@ import ru.jimmo.edt.sonarq.core.model.IssuesPage;
  *
  * <p>Messages of the exceptions never contain the query or the user information of a URL.
  */
-public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
+public final class SonarHttpClient implements ISonarServerClient, IBindingClient, AutoCloseable
 {
     private static final int PAGE_SIZE = 500;
 
@@ -288,6 +290,40 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     }
 
     @Override
+    public ResultPage<ComponentInfo> searchProjectsPage(String name, int page) throws SonarServerException
+    {
+        return getJson("/api/components/search?qualifiers=TRK&ps=" + PAGE_SIZE //$NON-NLS-1$
+            + "&p=" + page //$NON-NLS-1$
+            + "&q=" + encode(name), SonarJsonParser::parseComponentsPage); //$NON-NLS-1$
+    }
+
+    @Override
+    public Optional<AlmBinding> projectBinding(String projectKey) throws SonarServerException
+    {
+        try
+        {
+            return Optional.of(getJson("/api/alm_settings/get_binding?project=" + encode(projectKey), //$NON-NLS-1$
+                SonarJsonParser::parseAlmBinding));
+        }
+        catch (SonarServerException e)
+        {
+            // By kind and not by status: a redirect that dropped the token ends with 401 as well.
+            return switch (e.getKind())
+            {
+                case UNAUTHORIZED, FORBIDDEN, NOT_FOUND -> Optional.empty();
+                default -> throw e;
+            };
+        }
+    }
+
+    @Override
+    public ResultPage<String> projectFilesPage(String projectKey, int page) throws SonarServerException
+    {
+        return getJson("/api/components/tree?qualifiers=FIL&ps=" + PAGE_SIZE + "&p=" + page //$NON-NLS-1$ //$NON-NLS-2$
+            + "&component=" + encode(projectKey), SonarJsonParser::parseFilePathsPage); //$NON-NLS-1$
+    }
+
+    @Override
     public Set<String> serverLanguages() throws SonarServerException
     {
         return getJson("/api/languages/list", SonarJsonParser::parseLanguages); //$NON-NLS-1$
@@ -330,12 +366,13 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
             checkTokenDelivered(pathAndQuery, response);
             if (!usedBasic)
             {
-                useBasicAuth = true;
                 response = sendWithRetries(uri, true, deadline);
                 if (response.statusCode() == 401)
                 {
                     checkTokenDelivered(pathAndQuery, response);
                 }
+                // Only an accepted request proves the scheme; a 403 or 5xx says nothing about it.
+                useBasicAuth |= response.statusCode() / 100 == 2;
             }
         }
         checkStatus(pathAndQuery, response);
