@@ -39,10 +39,12 @@ final class HeaderPresenter
         String note = input.live().kind() != LiveStatus.Kind.PREPARING ? input.live().note() : null;
         String hint = String.join("\n", state.text, PagePresenter.sentence(note), //$NON-NLS-1$
             PagePresenter.sentence(input.scopeNote()), hotspots(input));
+        String action = input.progress() != null ? IssuesMessages.Action_Cancel
+            : input.withoutServer() ? IssuesMessages.Action_CheckProject : IssuesMessages.Action_Refresh;
         return new HeaderModel(input.project() != null ? input.project() : EMPTY,
             scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null, state.dot,
             state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
-            input.progress() != null, input.progress() != null && input.progress().stopping());
+            action, input.progress() != null, input.progress() != null && input.progress().stopping());
     }
 
     /** What the server did not tell about security hotspots; not a reason for a warning. */

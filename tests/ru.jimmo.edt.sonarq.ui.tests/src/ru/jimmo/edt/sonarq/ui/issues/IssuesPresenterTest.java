@@ -906,6 +906,9 @@ public class IssuesPresenterTest
         ViewModel running = mine(alone.withProgress(new RefreshProgress(0, 0)));
         assertEquals("Проверяем весь проект", running.header().state());
         assertTrue(running.header().refreshing());
+        assertEquals("Отменить", running.header().action());
+        assertEquals("Проверить весь проект", mine(alone).header().action());
+        assertEquals("Обновить", mine(Samples.input()).header().action());
 
         ViewInput unchecked = alone.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(),
             List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()))));

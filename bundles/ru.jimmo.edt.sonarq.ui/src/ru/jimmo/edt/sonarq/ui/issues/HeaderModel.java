@@ -16,11 +16,12 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param state the state in words, not {@code null}
  * @param shortState the state for a narrow panel, not {@code null}
  * @param stateHint the tooltip of the state: the full sentence and what else is worth knowing, not {@code null}
+ * @param action the text of the button, not {@code null}
  * @param refreshing whether the issues are being loaded, so that the button cancels it
  * @param stopping whether it was cancelled already, so that the button does nothing
  */
 public record HeaderModel(String project, String scope, String shortScope, Dot dot, String state,
-    String shortState, String stateHint, boolean refreshing, boolean stopping)
+    String shortState, String stateHint, String action, boolean refreshing, boolean stopping)
 {
     /** The kinds of the state. The text always repeats what the colour says. */
     public enum Dot

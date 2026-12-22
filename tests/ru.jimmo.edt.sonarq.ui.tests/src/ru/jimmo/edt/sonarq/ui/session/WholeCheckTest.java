@@ -198,6 +198,29 @@ public class WholeCheckTest
         assertEquals(List.of(), kit.shown(SessionKit.C));
     }
 
+    @Test
+    public void aRefreshWithoutAServerChecksTheWholeProject()
+    {
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals(1, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        assertTrue(kit.sonar.http.requests().isEmpty());
+    }
+
+    @Test
+    public void aRefreshDuringTheCheckDoesNotStartAnotherOne()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            kit.session.refresh();
+            kit.scheduler.run();
+        });
+        check();
+        assertEquals(1, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
     /** The worker still writes its report then. */
     @Test
     public void aCancelledCheckIsOccupiedUntilItsWorkerEnds()

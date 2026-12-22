@@ -253,7 +253,10 @@ public final class ProjectSession
         });
     }
 
-    /** Loads everything again now, whatever failed before. A running load is not started twice. */
+    /**
+     * Loads everything again now, whatever failed before. Without a server the whole project is checked instead. A
+     * running load or check is not started twice.
+     */
     public void refresh()
     {
         post(() ->
@@ -286,8 +289,7 @@ public final class ProjectSession
         {
             if (binding.kind() == BindingState.Kind.WITHOUT_SERVER)
             {
-                ChangeScope changed = modules.state().scope();
-                check.start(changed.known() ? changed.paths() : null);
+                startCheck();
             }
         });
     }
@@ -500,6 +502,12 @@ public final class ProjectSession
         return surroundings != null && serverUrl != null && serverUrl.equals(surroundings.settings().serverUrl());
     }
 
+    private void startCheck()
+    {
+        ChangeScope changed = modules.state().scope();
+        check.start(changed.known() ? changed.paths() : null);
+    }
+
     private void post(Runnable task)
     {
         lane.execute(() ->
@@ -646,6 +654,10 @@ public final class ProjectSession
         if (load && binding.isDecided())
         {
             scan.request();
+        }
+        if (load && binding.kind() == BindingState.Kind.WITHOUT_SERVER)
+        {
+            startCheck();
         }
         stateChanged();
     }
