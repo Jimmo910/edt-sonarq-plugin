@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.editors;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -25,6 +26,8 @@ import org.eclipse.ui.IPropertyListener;
 import org.eclipse.ui.texteditor.ITextEditor;
 import org.junit.Before;
 import org.junit.Test;
+
+import ru.jimmo.edt.sonarq.ui.markers.UnsavedFiles;
 
 /** Tests for {@link OpenEditors} with fake text editors. */
 public class OpenEditorsTest
@@ -127,6 +130,33 @@ public class OpenEditorsTest
         fire(IEditorPart.PROP_INPUT);
 
         assertEquals(List.of("+a.bsl"), log);
+    }
+
+    @Test
+    public void aFileIsUnsavedWhileOneOfItsEditorsIs()
+    {
+        UnsavedFiles unsaved = UnsavedFiles.getInstance();
+        editors.addListener(new UnsavedFilesTracker(editors, unsaved));
+        FakeEditor one = new FakeEditor(first, "");
+        FakeEditor two = one.second();
+        ITextEditor page = textEditor();
+        shown.put(editor, one);
+        shown.put(page, two);
+        editors.shown(part, editor);
+        editors.shown(new Object(), page);
+        assertFalse(unsaved.contains(first));
+
+        one.dirty = true;
+        two.dirty = true;
+        fire(IEditorPart.PROP_DIRTY);
+        assertTrue(unsaved.contains(first));
+
+        editors.closed(part);
+        assertTrue("the other editor still has the changes", unsaved.contains(first));
+
+        two.dirty = false;
+        fire(IEditorPart.PROP_DIRTY);
+        assertFalse(unsaved.contains(first));
     }
 
     private void fire(int property)

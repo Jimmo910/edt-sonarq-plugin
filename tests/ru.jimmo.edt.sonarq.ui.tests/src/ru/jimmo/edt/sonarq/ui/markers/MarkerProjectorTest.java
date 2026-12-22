@@ -30,6 +30,7 @@ import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -64,6 +65,8 @@ public class MarkerProjectorTest
 
     private MarkerProjector projector;
 
+    private final UnsavedFiles unsaved = new UnsavedFiles();
+
     @Before
     public void setUp() throws CoreException
     {
@@ -72,7 +75,7 @@ public class MarkerProjectorTest
         project.open(new NullProgressMonitor());
         project.setDefaultCharset("UTF-8", new NullProgressMonitor());
         ResourcesPlugin.getWorkspace().addResourceChangeListener(recorder, IResourceChangeEvent.POST_CHANGE);
-        projector = new MarkerProjector(project, enabled::get, 50);
+        projector = new MarkerProjector(project, enabled::get, 50, unsaved);
     }
 
     @After
@@ -207,6 +210,93 @@ public class MarkerProjectorTest
         await();
         assertEquals(Set.of("new"), keys(file));
         assertTrue(projector.isWritten("a.bsl", issues));
+    }
+
+    @Test
+    public void markersWaitWhileAnEditorHasUnsavedChanges() throws Exception
+    {
+        IFile file = create("a.bsl", TEXT);
+        project(IssueSamples.file("a.bsl", TEXT, IssueSamples.live("old", 1, TEXT)));
+        unsaved.update(file, true);
+
+        project(IssueSamples.file("a.bsl", TEXT, IssueSamples.live("new", 2, TEXT)));
+        assertEquals("the issues belong to the saved text, not to the one in the editor", Set.of("old"), keys(file));
+
+        unsaved.update(file, false);
+        await();
+        assertEquals(Set.of("new"), keys(file));
+    }
+
+    @Test
+    public void markersOfAnUnreadableFileStayAndItIsTriedAgain() throws Exception
+    {
+        IFile file = create("a.bsl", TEXT);
+        project(IssueSamples.file("a.bsl", TEXT, IssueSamples.live("old", 1, TEXT)));
+        file.setCharset("no-such-charset", null);
+
+        FileIssues none = IssueSamples.file("a.bsl", TEXT);
+        project(none);
+        assertEquals("nobody knows whether the issues belong to the saved text", Set.of("old"), keys(file));
+        assertFalse(projector.isWritten("a.bsl", none));
+
+        file.setCharset("UTF-8", null);
+        for (int attempt = 0; attempt < 500 && !projector.isWritten("a.bsl", none); attempt++)
+        {
+            Thread.sleep(20);
+        }
+        assertTrue(projector.isWritten("a.bsl", none));
+        assertEquals(Set.of(), keys(file));
+    }
+
+    @Test
+    public void aDisposedProjectorDoesNotWriteWhatItWaitedFor() throws Exception
+    {
+        IFile file = create("a.bsl", TEXT);
+        whileTheFileIsLocked(file, IssueSamples.file("a.bsl", TEXT, IssueSamples.live("a", 1, TEXT)),
+            projector::dispose);
+
+        assertEquals(Set.of(), keys(file));
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    public void anOutdatedPlanIsNotWritten() throws Exception
+    {
+        IFile file = create("a.bsl", TEXT);
+        whileTheFileIsLocked(file, IssueSamples.file("a.bsl", TEXT, IssueSamples.live("outdated", 1, TEXT)),
+            () -> projector.issuesChanged(IssueSamples.snapshot(
+                IssueSamples.file("a.bsl", TEXT, IssueSamples.live("current", 1, TEXT))), Set.of("a.bsl")));
+
+        assertEquals(Set.of("current"), keys(file));
+        assertEquals("the outdated issue was never shown", 1, events.size());
+        assertEquals(1, events.get(0).size());
+    }
+
+    /** Runs an action when the job has planned the markers and waits for the file. */
+    private void whileTheFileIsLocked(IFile file, FileIssues issues, Runnable action) throws InterruptedException
+    {
+        Job.getJobManager().beginRule(file, null);
+        try
+        {
+            projector.issuesChanged(IssueSamples.snapshot(issues), Set.of("a.bsl"));
+            for (int attempt = 0; attempt < 500 && !waitsForRule(projector.job().getThread()); attempt++)
+            {
+                Thread.sleep(20);
+            }
+            assertTrue(waitsForRule(projector.job().getThread()));
+            action.run();
+        }
+        finally
+        {
+            Job.getJobManager().endRule(file);
+        }
+        await();
+    }
+
+    private static boolean waitsForRule(Thread thread)
+    {
+        return thread != null && Arrays.stream(thread.getStackTrace())
+            .anyMatch(frame -> "beginRule".equals(frame.getMethodName()));
     }
 
     @Test

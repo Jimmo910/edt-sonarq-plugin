@@ -82,6 +82,15 @@ public final class OpenEditors
     }
 
     /**
+     * @param file the file, not {@code null}
+     * @return whether any of its editors has unsaved changes
+     */
+    boolean isUnsaved(IFile file)
+    {
+        return documents().stream().anyMatch(document -> file.equals(document.file()) && document.isDirty());
+    }
+
+    /**
      * Records that a part shows a text editor. May be called repeatedly.
      *
      * @param part the part of the workbench, not {@code null}

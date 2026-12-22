@@ -55,7 +55,8 @@ import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
  * Keeps the markers of one project equal to its issues.
  *
  * <p>Markers describe saved files. An issue state that belongs to another text, that is to unsaved changes, waits
- * until the file is saved; the markers stay as they are until then.
+ * until the file is saved; the markers stay as they are until then. The same goes for a file with unsaved changes in
+ * an editor, which would show new markers at the wrong place, and for one that cannot be read.
  *
  * <p>Changes are collected and written by a background job, several files in one workspace operation. The job has
  * no scheduling rule: files are read and compared without one, each operation locks only the files it changes, and
@@ -71,13 +72,25 @@ public final class MarkerProjector implements ProjectIssuesListener
     /** How long to collect changes, in milliseconds. */
     private static final long DELAY = 200;
 
+    /** How many times longer to wait before a file that could not be read or written is tried again. */
+    private static final int RETRY_FACTOR = 10;
+
+    /** How often a file is tried again before it waits for a change. */
+    private static final int MAX_RETRIES = 5;
+
     private final IProject project;
 
     private final BooleanSupplier enabled;
 
     private final long delay;
 
+    private final UnsavedFiles unsaved;
+
     private final Job job;
+
+    private final Job retryJob;
+
+    private final Consumer<IFile> savedListener = this::saved;
 
     private final IResourceChangeListener resourceListener = this::resourcesChanged;
 
@@ -99,8 +112,14 @@ public final class MarkerProjector implements ProjectIssuesListener
 
     private final Set<String> pending = new LinkedHashSet<>();
 
-    /** The files whose saved text is not the one their issues belong to, or that do not exist. */
+    /** The files whose text is not the one their issues belong to, that cannot be read or do not exist. */
     private final Set<String> waiting = new HashSet<>();
+
+    /** The files to try again. */
+    private final Set<String> failed = new HashSet<>();
+
+    /** How often each file failed in a row. */
+    private final Map<String, Integer> failures = new HashMap<>();
 
     /** Whether markers of files the issues do not mention have to be looked for. */
     private boolean searchLeftovers;
@@ -118,21 +137,29 @@ public final class MarkerProjector implements ProjectIssuesListener
     public MarkerProjector(IProject project)
     {
         this(project, () -> Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
-            PreferenceConstants.PREF_SHOW_MARKERS, true, null), DELAY);
+            PreferenceConstants.PREF_SHOW_MARKERS, true, null), DELAY, UnsavedFiles.getInstance());
     }
 
     /**
      * @param project the project, not {@code null}
      * @param enabled whether markers are wanted at all, not {@code null}
      * @param delay how long to collect changes, in milliseconds
+     * @param unsaved the files with unsaved changes, not {@code null}
      */
-    MarkerProjector(IProject project, BooleanSupplier enabled, long delay)
+    MarkerProjector(IProject project, BooleanSupplier enabled, long delay, UnsavedFiles unsaved)
     {
         this.project = Objects.requireNonNull(project);
         this.enabled = enabled;
         this.delay = delay;
+        this.unsaved = unsaved;
         job = Job.create(Messages.MarkerSyncJob_Name, (IJobFunction)this::run);
         job.setSystem(true);
+        retryJob = Job.create(Messages.MarkerSyncJob_Name, monitor ->
+        {
+            retryFailed();
+        });
+        retryJob.setSystem(true);
+        unsaved.addListener(savedListener);
         project.getWorkspace().addResourceChangeListener(resourceListener, IResourceChangeEvent.POST_CHANGE);
         InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID).addPreferenceChangeListener(preferenceListener);
     }
@@ -205,6 +232,8 @@ public final class MarkerProjector implements ProjectIssuesListener
     {
         disposed = true;
         job.cancel();
+        retryJob.cancel();
+        unsaved.removeListener(savedListener);
         listeners.clear();
         project.getWorkspace().removeResourceChangeListener(resourceListener);
         InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID).removePreferenceChangeListener(preferenceListener);
@@ -256,6 +285,36 @@ public final class MarkerProjector implements ProjectIssuesListener
         }
     }
 
+    /** Continues with a file whose unsaved changes are gone. */
+    private void saved(IFile file)
+    {
+        if (!project.equals(file.getProject()))
+        {
+            return;
+        }
+        String path = file.getProjectRelativePath().toString();
+        synchronized (lock)
+        {
+            if (!waiting.remove(path))
+            {
+                return;
+            }
+            pending.add(path);
+        }
+        schedule();
+    }
+
+    private void retryFailed()
+    {
+        synchronized (lock)
+        {
+            waiting.removeAll(failed);
+            pending.addAll(failed);
+            failed.clear();
+        }
+        schedule();
+    }
+
     private IStatus run(IProgressMonitor monitor)
     {
         Set<String> paths = takePending();
@@ -283,7 +342,14 @@ public final class MarkerProjector implements ProjectIssuesListener
                 size = 0;
             }
         }
-        write(batch);
+        if (monitor.isCanceled() || disposed)
+        {
+            batch.forEach(plan -> paths.add(plan.path()));
+        }
+        else
+        {
+            write(batch);
+        }
         if (!paths.isEmpty())
         {
             synchronized (lock)
@@ -342,7 +408,18 @@ public final class MarkerProjector implements ProjectIssuesListener
             {
                 return new Plan(path, file, issues, file.getModificationStamp(), List.of());
             }
-            FileText text = readIfNeeded(file, issues);
+            if (unsaved.contains(file))
+            {
+                waitForSave(path, file);
+                return null;
+            }
+            boolean textNeeded = needsText(issues);
+            FileText text = textNeeded ? FileText.read(file) : null;
+            if (textNeeded && text == null)
+            {
+                tryLater(path);
+                return null;
+            }
             if (text != null && issues.text() != null && !SourceText.of(text.text()).sameLines(issues.text()))
             {
                 waitForText(path, file, issues, text.stamp());
@@ -363,15 +440,49 @@ public final class MarkerProjector implements ProjectIssuesListener
         catch (CoreException e)
         {
             log(e);
+            tryLater(path);
             return null;
         }
     }
 
-    private static FileText readIfNeeded(IFile file, FileIssues issues)
+    private static boolean needsText(FileIssues issues)
     {
-        boolean needed = issues.text() != null
+        return issues.text() != null
             || issues.issues().stream().anyMatch(merged -> IssueMarkers.hasLine(merged.place()));
-        return needed ? FileText.read(file) : null;
+    }
+
+    /** Puts a file off until its editors have no unsaved changes. */
+    private void waitForSave(String path, IFile file)
+    {
+        written.remove(path);
+        synchronized (lock)
+        {
+            waiting.add(path);
+        }
+        if (!unsaved.contains(file))
+        {
+            // The file was saved before anyone waited for it.
+            retry(path);
+        }
+    }
+
+    /** Leaves the markers of a file that cannot be read or written as they are and tries again a little later. */
+    private void tryLater(String path)
+    {
+        written.remove(path);
+        synchronized (lock)
+        {
+            waiting.add(path);
+            if (failures.merge(path, 1, Integer::sum) > MAX_RETRIES)
+            {
+                return;
+            }
+            failed.add(path);
+        }
+        if (!disposed)
+        {
+            retryJob.schedule(delay * RETRY_FACTOR);
+        }
     }
 
     /**
@@ -409,13 +520,17 @@ public final class MarkerProjector implements ProjectIssuesListener
 
     private void write(List<Plan> batch)
     {
+        if (disposed)
+        {
+            return;
+        }
         Set<String> done = new HashSet<>();
         List<Plan> different = new ArrayList<>();
         for (Plan plan : batch)
         {
             try
             {
-                if (changes(plan).isEmpty())
+                if (plan.changes().isEmpty())
                 {
                     finish(plan, done);
                 }
@@ -442,6 +557,7 @@ public final class MarkerProjector implements ProjectIssuesListener
             catch (CoreException e)
             {
                 log(e);
+                different.stream().map(Plan::path).filter(path -> !done.contains(path)).forEach(this::tryLater);
             }
         }
         if (!done.isEmpty())
@@ -450,36 +566,39 @@ public final class MarkerProjector implements ProjectIssuesListener
         }
     }
 
-    /** Writes the markers of one file; must run in a workspace operation. A failure does not stop the others. */
+    /**
+     * Writes the markers of one file; must run in a workspace operation. A failure does not stop the others.
+     *
+     * <p>The operation may have waited long for its files, so everything the plan depends on is checked again.
+     */
     private void writeFile(Plan plan, Set<String> done)
     {
+        if (disposed)
+        {
+            return;
+        }
         try
         {
-            IFile file = plan.file();
-            if (!file.exists() || file.getModificationStamp() != plan.stamp())
+            if (!isCurrent(plan))
             {
                 retry(plan.path());
                 return;
             }
-            MarkerChanges changes = changes(plan);
-            for (long id : changes.deleted())
-            {
-                file.getMarker(id).delete();
-            }
-            for (Map.Entry<Long, Map<String, Object>> updated : changes.updated().entrySet())
-            {
-                file.getMarker(updated.getKey()).setAttributes(updated.getValue());
-            }
-            for (Map<String, Object> created : changes.created())
-            {
-                file.createMarker(IssueMarkers.MARKER_TYPE, created);
-            }
+            plan.changes().apply(plan.file());
             finish(plan, done);
         }
         catch (CoreException e)
         {
             log(e);
+            tryLater(plan.path());
         }
+    }
+
+    private boolean isCurrent(Plan plan)
+    {
+        IFile file = plan.file();
+        return Objects.equals(snapshot.files().get(plan.path()), plan.issues()) && file.exists()
+            && file.getModificationStamp() == plan.stamp() && (plan.wanted().isEmpty() || !unsaved.contains(file));
     }
 
     private void finish(Plan plan, Set<String> done)
@@ -489,18 +608,8 @@ public final class MarkerProjector implements ProjectIssuesListener
         synchronized (lock)
         {
             waiting.remove(plan.path());
+            failures.remove(plan.path());
         }
-    }
-
-    private static MarkerChanges changes(Plan plan) throws CoreException
-    {
-        Map<Long, Map<String, Object>> existing = new HashMap<>();
-        for (IMarker marker : plan.file().findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO))
-        {
-            Map<String, Object> attributes = marker.getAttributes();
-            existing.put(marker.getId(), attributes != null ? attributes : Map.of());
-        }
-        return MarkerChanges.between(existing, plan.wanted());
     }
 
     private static void log(CoreException e)
@@ -522,6 +631,11 @@ public final class MarkerProjector implements ProjectIssuesListener
         int size()
         {
             return Math.max(1, wanted.size());
+        }
+
+        MarkerChanges changes() throws CoreException
+        {
+            return MarkerChanges.between(MarkerChanges.present(file), wanted);
         }
     }
 }

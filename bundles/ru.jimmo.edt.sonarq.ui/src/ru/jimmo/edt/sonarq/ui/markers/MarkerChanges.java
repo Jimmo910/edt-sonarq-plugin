@@ -15,6 +15,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IMarker;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
+
 /**
  * What has to be done to turn the markers of one file into the wanted ones. A marker of the same issue is changed
  * instead of being deleted and created again, one that is right already is not mentioned.
@@ -66,6 +71,44 @@ public record MarkerChanges(List<Map<String, Object>> created, Map<Long, Map<Str
         }
         List<Long> deleted = byKey.values().stream().flatMap(Collection::stream).toList();
         return new MarkerChanges(created, updated, deleted);
+    }
+
+    /**
+     * @param file the file, not {@code null}
+     * @return the attributes of its present markers of SonarQube issues by marker id, never {@code null}
+     * @throws CoreException when the markers cannot be read, for example because one was deleted meanwhile
+     */
+    static Map<Long, Map<String, Object>> present(IFile file) throws CoreException
+    {
+        Map<Long, Map<String, Object>> present = new HashMap<>();
+        for (IMarker marker : file.findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO))
+        {
+            Map<String, Object> attributes = marker.getAttributes();
+            present.put(marker.getId(), attributes != null ? attributes : Map.of());
+        }
+        return present;
+    }
+
+    /**
+     * Writes the changes. Must run in a workspace operation.
+     *
+     * @param file the file the markers belong to, not {@code null}
+     * @throws CoreException when a marker cannot be written
+     */
+    void apply(IFile file) throws CoreException
+    {
+        for (long id : deleted)
+        {
+            file.getMarker(id).delete();
+        }
+        for (Map.Entry<Long, Map<String, Object>> marker : updated.entrySet())
+        {
+            file.getMarker(marker.getKey()).setAttributes(marker.getValue());
+        }
+        for (Map<String, Object> attributes : created)
+        {
+            file.createMarker(IssueMarkers.MARKER_TYPE, attributes);
+        }
     }
 
     /**

@@ -19,12 +19,16 @@ import org.eclipse.ui.IWorkbenchPartReference;
 import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.texteditor.ITextEditor;
 
+import ru.jimmo.edt.sonarq.ui.markers.UnsavedFiles;
+
 /**
  * Watches the editors of all workbench windows and keeps {@link OpenEditors} up to date. Must be used in the UI
  * thread.
  *
  * <p>A page of a multi-page editor creates its text editor when it is shown for the first time, so the active page
  * is looked at whenever a part or a page is activated.
+ *
+ * <p>A failure here is logged and never reaches the workbench or the editor.
  */
 public final class WorkbenchEditors implements IWindowListener, IPartListener2
 {
@@ -35,6 +39,8 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     private final OpenEditors editors;
 
     private final QuickAssistInstaller quickAssist = new QuickAssistInstaller();
+
+    private final UnsavedFilesTracker unsaved;
 
     /** One listener object for all multi-page editors; adding it twice has no effect. */
     private final IPageChangedListener pageListener = event ->
@@ -49,6 +55,7 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     {
         this.workbench = workbench;
         this.editors = editors;
+        unsaved = new UnsavedFilesTracker(editors, UnsavedFiles.getInstance());
     }
 
     /**
@@ -61,7 +68,7 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         if (instance == null)
         {
             instance = new WorkbenchEditors(workbench, OpenEditors.getInstance());
-            instance.install();
+            guarded(instance::install);
         }
     }
 
@@ -70,13 +77,26 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     {
         if (instance != null)
         {
-            instance.uninstall();
+            guarded(instance::uninstall);
             instance = null;
+        }
+    }
+
+    private static void guarded(Runnable action)
+    {
+        try
+        {
+            action.run();
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            FailureLog.log(WorkbenchEditors.class, e);
         }
     }
 
     private void install()
     {
+        editors.addListener(unsaved);
         editors.addListener(quickAssist);
         workbench.addWindowListener(this);
         for (IWorkbenchWindow window : workbench.getWorkbenchWindows())
@@ -102,6 +122,8 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
                 }
             }
         }
+        // The unsaved changes do not end with this plug-in.
+        editors.removeListener(unsaved);
         editors.clear();
         editors.removeListener(quickAssist);
     }
@@ -109,10 +131,14 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     /** Looks for the text editor the part shows now. */
     private void look(IWorkbenchPart part)
     {
-        if (!(part instanceof IEditorPart))
+        if (part instanceof IEditorPart)
         {
-            return;
+            guarded(() -> lookAtEditor(part));
         }
+    }
+
+    private void lookAtEditor(IWorkbenchPart part)
+    {
         if (part instanceof IPageChangeProvider provider)
         {
             provider.addPageChangedListener(pageListener);
@@ -194,7 +220,7 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         IWorkbenchPart part = reference.getPart(false);
         if (part != null)
         {
-            editors.closed(part);
+            guarded(() -> editors.closed(part));
         }
     }
 }
