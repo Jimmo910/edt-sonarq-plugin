@@ -98,6 +98,8 @@ public class ProjectSessionLiveTest
     {
         kit.repository.write(SessionKit.A, MORE);
         kit.sonar.beforeBranches = kit.session::cancelRefresh;
+        // Here the request goes on after the cancellation; it must not leave a profile in the cache.
+        kit.sonar.statuses.put("/api/qualityprofiles/search", 500);
         kit.activate();
         EngineStatus engine = kit.session.state().engine();
         assertEquals(EngineStatus.Kind.READY, engine.kind());
@@ -107,6 +109,7 @@ public class ProjectSessionLiveTest
         kit.sonar.beforeBranches = () ->
         {
         };
+        kit.sonar.statuses.clear();
         kit.session.refresh();
         kit.scheduler.run();
         assertFalse("now they are", kit.session.state().engine().localRules());

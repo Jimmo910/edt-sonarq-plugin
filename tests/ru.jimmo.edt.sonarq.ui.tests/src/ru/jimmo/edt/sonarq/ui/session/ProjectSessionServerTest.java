@@ -60,6 +60,9 @@ public class ProjectSessionServerTest
         List<ListState> states = new ArrayList<>();
         kit.session.addListener((state, issues) -> states.add(state.list()));
         kit.activate();
+        // In one thread the first load is over before the issues of the new binding arrive and a state is published.
+        kit.session.refresh();
+        kit.scheduler.run();
 
         SessionState state = kit.session.state();
         assertEquals(BindingState.Kind.BOUND, state.binding().kind());
