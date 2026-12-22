@@ -31,6 +31,7 @@ import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.IResourceDelta;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences.IPreferenceChangeListener;
 import org.eclipse.core.runtime.preferences.InstanceScope;
@@ -51,7 +52,8 @@ import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
  *
  * <p>A session begins when a view shows its project ({@link #show}) or one of its modules is opened in an editor.
  * Nothing begins within the first seconds after the start of EDT. Then projects with a stored binding get theirs, but
- * only with the issues loaded last time, for the markers; editors that were open count as opened now.
+ * only with the issues loaded last time, for the markers; editors that were open count as opened now. So do projects
+ * with a stored binding that are opened, imported or bound later.
  *
  * <p>Another HEAD is looked for when a window of EDT is activated, which is what happens after a command in a
  * terminal or another git client; when JGit reports changed references, as after every operation of EGit; before every
@@ -79,6 +81,9 @@ public final class SessionManager implements EditorFeed.Target
 
     /** Where a project keeps the settings of this plug-in, the binding among them. */
     private static final String PROJECT_SETTINGS = SonarqPlugin.PLUGIN_ID + ".prefs"; //$NON-NLS-1$
+
+    private static final IPath PROJECT_SETTINGS_FILE =
+        IPath.fromPortableString(".settings/" + PROJECT_SETTINGS); //$NON-NLS-1$
 
     /** The beginning of the natures EDT gives to configurations, extensions and external objects. */
     private static final String NATURES = "com._1c.g5.v8.dt."; //$NON-NLS-1$
@@ -111,6 +116,9 @@ public final class SessionManager implements EditorFeed.Target
     private SessionScheduler.Timer settingsTimer;
 
     private boolean closed;
+
+    /** Whether the start of EDT is over, so that projects with a stored binding get their sessions. */
+    private boolean restored;
 
     private ListenerHandle references;
 
@@ -275,7 +283,12 @@ public final class SessionManager implements EditorFeed.Target
         {
             settingsTimer.cancel();
         }
-        settingsTimer = scheduler.schedule(() -> all().forEach(ProjectSession::settingsChanged), SETTINGS_PAUSE);
+        settingsTimer = scheduler.schedule(() ->
+        {
+            all().forEach(ProjectSession::settingsChanged);
+            // Markers may be wanted only now, and another server may have other bindings.
+            openBound(List.of(ResourcesPlugin.getWorkspace().getRoot().getProjects()));
+        }, SETTINGS_PAUSE);
     }
 
     void headMayHaveChanged()
@@ -295,15 +308,35 @@ public final class SessionManager implements EditorFeed.Target
     /** Shows the issues loaded last time for all projects with a stored binding, if markers are wanted. */
     void restore()
     {
+        synchronized (this)
+        {
+            restored = true;
+        }
+        openBound(List.of(ResourcesPlugin.getWorkspace().getRoot().getProjects()));
+    }
+
+    /**
+     * Begins the sessions of the projects with a stored binding, if markers are wanted. Does nothing during the start
+     * of EDT. Reads files, so it must not be called in the middle of a workspace operation.
+     */
+    private void openBound(List<IProject> projects)
+    {
+        synchronized (this)
+        {
+            if (!restored || closed)
+            {
+                return;
+            }
+        }
         if (!Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
             PreferenceConstants.PREF_SHOW_MARKERS, true, null))
         {
             return;
         }
         ProjectBindingStore bindings = new ProjectBindingStore();
-        for (IProject project : ResourcesPlugin.getWorkspace().getRoot().getProjects())
+        for (IProject project : projects)
         {
-            if (project.isAccessible() && bindings.load(project).isConfigured())
+            if (project.isAccessible() && find(project).isEmpty() && bindings.load(project).isConfigured())
             {
                 open(project);
             }
@@ -505,6 +538,7 @@ public final class SessionManager implements EditorFeed.Target
             }
             return;
         }
+        List<IProject> appeared = new ArrayList<>();
         for (IResourceDelta delta : event.getDelta().getAffectedChildren())
         {
             if (!(delta.getResource() instanceof IProject project))
@@ -513,7 +547,12 @@ public final class SessionManager implements EditorFeed.Target
             }
             if (project.isAccessible())
             {
-                find(project).ifPresent(session -> pass(delta, session));
+                Optional<ProjectSession> session = find(project);
+                session.ifPresent(known -> pass(delta, known));
+                if (session.isEmpty() && mayBeBoundNow(delta))
+                {
+                    appeared.add(project);
+                }
             }
             else
             {
@@ -521,6 +560,18 @@ public final class SessionManager implements EditorFeed.Target
                 close(project);
             }
         }
+        if (!appeared.isEmpty())
+        {
+            scheduler.execute(() -> openBound(appeared));
+        }
+    }
+
+    /** Tells whether a project was opened or imported, became one of 1C, or got its binding, perhaps through git. */
+    private static boolean mayBeBoundNow(IResourceDelta delta)
+    {
+        return delta.getKind() == IResourceDelta.ADDED
+            || (delta.getFlags() & (IResourceDelta.OPEN | IResourceDelta.DESCRIPTION)) != 0
+            || delta.findMember(PROJECT_SETTINGS_FILE) != null;
     }
 
     /** Collects the changed modules and metadata; must be quick, because a save waits for it. */

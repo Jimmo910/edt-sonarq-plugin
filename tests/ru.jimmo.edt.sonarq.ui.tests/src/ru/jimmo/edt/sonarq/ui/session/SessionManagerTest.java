@@ -152,6 +152,62 @@ public class SessionManagerTest
     }
 
     @Test
+    public void aBoundProjectOpenedLaterGetsASessionThatRefreshesItself() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        project.close(null);
+        manager.restore();
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isEmpty());
+
+        kit.host.setRefresh(60_000);
+        project.open(null);
+        kit.scheduler.run();
+        ProjectSession session = manager.find(project).orElseThrow();
+        assertEquals(ListState.Kind.EMPTY, session.state().list().kind());
+        assertTrue("nothing is asked at once", kit.sonar.http.requests().isEmpty());
+        kit.scheduler.advance(60_000);
+        assertEquals(ListState.Kind.LOADED, session.state().list().kind());
+        FakeServer.await("the markers", () -> keys(module).equals(Set.of("a2")));
+    }
+
+    @Test
+    public void aBoundProjectImportedLaterGetsASession() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        IProjectDescription description = project.getDescription();
+        project.delete(false, true, null);
+        manager.restore();
+        kit.scheduler.run();
+        project.create(description, null);
+        project.open(null);
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isPresent());
+    }
+
+    @Test
+    public void aProjectThatIsBoundLaterGetsASession() throws Exception
+    {
+        manager.restore();
+        project.touch(null);
+        kit.scheduler.run();
+        assertTrue("not bound", manager.find(project).isEmpty());
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isPresent());
+    }
+
+    @Test
+    public void duringTheStartNoSessionBegins() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        project.close(null);
+        project.open(null);
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isEmpty());
+    }
+
+    @Test
     public void aProjectOfAnotherKindGetsNoSession()
     {
         suitable = false;
