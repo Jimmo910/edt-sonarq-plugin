@@ -35,7 +35,13 @@ list. The view shows the project of the module you work in and loads the list by
 
 **In the editor** SonarQube issues have a teal underline and a hover titled "SonarQube", so they are not mistaken for
 checks of EDT. **In the Problems view** they are warnings and infos, never errors, and do not count as errors of the
-project. The Configuration Problems view of EDT does not show them.
+project.
+
+**In the Configuration Problems view of EDT** SonarQube issues appear when you switch that on in the settings; it is
+off by default. The text and the check code column say "SonarQube". Only issues whose line is known for sure are
+shown. When EDT checks a module again, they disappear for a moment and come back by themselves. The plugin removes them
+when you switch the setting off. Do so before you uninstall the plugin; otherwise the entries stay until EDT checks
+these modules again.
 
 To suppress a false positive, choose Suppress in the context menu or in the hover. The plugin puts the comments
 `// BSLLS:<Rule>-off` and `// BSLLS:<Rule>-on` around the code. Both BSL Language Server and the BSL plugin for
@@ -98,7 +104,7 @@ full check to subsystems and to the lines that differ from the base branch.
 |---|---|
 | **Connection** | The address of the server, the token, a connection test, the work without a server |
 | **Live analysis** | The switch; under more options the engine version, your own engine file and the memory for the full check |
-| **Show issues** | In the editor, in the Problems view, how often to refresh the list (every 15 minutes by default) |
+| **Show issues** | In the editor, in the Problems and Configuration Problems views, how often to refresh the list (every 15 minutes by default) |
 | **Running an analysis** | How to analyse a branch: a local sonar-scanner or the address of a CI pipeline |
 
 **Project properties** > **SonarQube** tells which project of the server is used. Usually nothing has to be entered
