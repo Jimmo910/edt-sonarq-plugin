@@ -13,7 +13,10 @@ import org.eclipse.core.runtime.preferences.IEclipsePreferences.IPreferenceChang
 import org.eclipse.core.runtime.preferences.IEclipsePreferences.PreferenceChangeEvent;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.ui.IStartup;
+import org.eclipse.ui.IWorkbench;
+import org.eclipse.ui.PlatformUI;
 
+import ru.jimmo.edt.sonarq.ui.editors.WorkbenchEditors;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkerSynchronizer;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.sync.AutoSyncScheduler;
@@ -54,6 +57,11 @@ public final class SonarqStartup implements IStartup
         AutoSyncScheduler.applyPreferences();
         listener = SonarqStartup::onPreferenceChange;
         InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID).addPreferenceChangeListener(listener);
+        if (PlatformUI.isWorkbenchRunning())
+        {
+            IWorkbench workbench = PlatformUI.getWorkbench();
+            workbench.getDisplay().asyncExec(() -> WorkbenchEditors.start(workbench));
+        }
     }
 
     /**
@@ -87,6 +95,10 @@ public final class SonarqStartup implements IStartup
             listener = null;
         }
         AutoSyncScheduler.stop();
+        if (PlatformUI.isWorkbenchRunning() && !PlatformUI.getWorkbench().getDisplay().isDisposed())
+        {
+            PlatformUI.getWorkbench().getDisplay().asyncExec(WorkbenchEditors::stop);
+        }
     }
 
     private static void onPreferenceChange(PreferenceChangeEvent event)

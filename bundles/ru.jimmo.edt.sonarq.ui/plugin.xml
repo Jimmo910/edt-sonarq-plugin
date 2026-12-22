@@ -40,10 +40,78 @@
       <attribute name="ruleKey"/>
       <attribute name="sonarSeverity"/>
       <attribute name="issueKey"/>
+      <attribute name="issueMessage"/>
+      <attribute name="issueOrigin"/>
+      <attribute name="lineAnchor"/>
    </extension>
    <extension point="org.eclipse.ui.ide.markerResolution">
       <markerResolutionGenerator markerType="ru.jimmo.edt.sonarq.ui.issue"
             class="ru.jimmo.edt.sonarq.ui.suppress.SuppressMarkerResolutionGenerator">
       </markerResolutionGenerator>
+   </extension>
+   <!-- The marker severity is 1 for blocker and critical issues and 0 for all others, see IssueMarkers.
+        The super type is "task", because the hover on the ruler of the module editor shows tasks, while the problem
+        hover over the text does not. With "info" the latter could show an issue instead of a problem of EDT. -->
+   <extension point="org.eclipse.ui.editors.annotationTypes">
+      <type name="ru.jimmo.edt.sonarq.ui.importantIssue" super="org.eclipse.ui.workbench.texteditor.task"
+            markerType="ru.jimmo.edt.sonarq.ui.issue" markerSeverity="1"/>
+      <type name="ru.jimmo.edt.sonarq.ui.otherIssue" super="org.eclipse.ui.workbench.texteditor.task"
+            markerType="ru.jimmo.edt.sonarq.ui.issue" markerSeverity="0"/>
+   </extension>
+   <extension point="org.eclipse.ui.editors.markerAnnotationSpecification">
+      <specification annotationType="ru.jimmo.edt.sonarq.ui.importantIssue"
+            label="%importantIssueName"
+            icon="icons/issue.png"
+            includeOnPreferencePage="true"
+            presentationLayer="4"
+            contributesToHeader="false"
+            colorPreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.color"
+            colorPreferenceValue="0,137,123"
+            textPreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.text"
+            textPreferenceValue="true"
+            textStylePreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.textStyle"
+            textStylePreferenceValue="SQUIGGLES"
+            highlightPreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.highlight"
+            highlightPreferenceValue="false"
+            overviewRulerPreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.overviewRuler"
+            overviewRulerPreferenceValue="true"
+            verticalRulerPreferenceKey="ru.jimmo.edt.sonarq.ui.importantIssue.verticalRuler"
+            verticalRulerPreferenceValue="true"
+            isGoToNextNavigationTargetKey="ru.jimmo.edt.sonarq.ui.importantIssue.goToNext"
+            isGoToNextNavigationTarget="true"
+            isGoToPreviousNavigationTargetKey="ru.jimmo.edt.sonarq.ui.importantIssue.goToPrevious"
+            isGoToPreviousNavigationTarget="true"
+            showInNextPrevDropdownToolbarActionKey="ru.jimmo.edt.sonarq.ui.importantIssue.showInNextPrevious"
+            showInNextPrevDropdownToolbarAction="true"/>
+      <specification annotationType="ru.jimmo.edt.sonarq.ui.otherIssue"
+            label="%otherIssueName"
+            icon="icons/issueother.png"
+            includeOnPreferencePage="true"
+            presentationLayer="3"
+            contributesToHeader="false"
+            colorPreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.color"
+            colorPreferenceValue="77,182,172"
+            textPreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.text"
+            textPreferenceValue="true"
+            textStylePreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.textStyle"
+            textStylePreferenceValue="SQUIGGLES"
+            highlightPreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.highlight"
+            highlightPreferenceValue="false"
+            overviewRulerPreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.overviewRuler"
+            overviewRulerPreferenceValue="true"
+            verticalRulerPreferenceKey="ru.jimmo.edt.sonarq.ui.otherIssue.verticalRuler"
+            verticalRulerPreferenceValue="true"
+            isGoToNextNavigationTargetKey="ru.jimmo.edt.sonarq.ui.otherIssue.goToNext"
+            isGoToNextNavigationTarget="true"
+            isGoToPreviousNavigationTargetKey="ru.jimmo.edt.sonarq.ui.otherIssue.goToPrevious"
+            isGoToPreviousNavigationTarget="true"
+            showInNextPrevDropdownToolbarActionKey="ru.jimmo.edt.sonarq.ui.otherIssue.showInNextPrevious"
+            showInNextPrevDropdownToolbarAction="true"/>
+   </extension>
+   <!-- Provided by EDT; without it the extension is ignored. The hovers of EDT have the priorities 5 and 7.
+        The first hover that has something for the place is shown. -->
+   <extension point="com._1c.g5.v8.dt.lcore.ui.hovers">
+      <hover language="com._1c.g5.v8.dt.bsl.Bsl" priority="10"
+            class="ru.jimmo.edt.sonarq.ui.editors.SonarTextHover"/>
    </extension>
 </plugin>

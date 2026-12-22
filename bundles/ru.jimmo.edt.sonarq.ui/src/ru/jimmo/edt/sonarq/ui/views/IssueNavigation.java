@@ -8,7 +8,6 @@ package ru.jimmo.edt.sonarq.ui.views;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Platform;
@@ -20,6 +19,7 @@ import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 
+import ru.jimmo.edt.sonarq.ui.editors.TextEditors;
 import ru.jimmo.edt.sonarq.ui.resources.WorkspaceFiles;
 
 /** Opens the module editor at the issue line. */
@@ -89,7 +89,7 @@ public final class IssueNavigation
 
     private static void revealLine(IEditorPart editor, int line)
     {
-        ITextEditor textEditor = Adapters.adapt(editor, ITextEditor.class);
+        ITextEditor textEditor = TextEditors.of(editor);
         if (textEditor == null || line <= 0)
         {
             return;

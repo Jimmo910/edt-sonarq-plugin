@@ -6,10 +6,16 @@
 
 package ru.jimmo.edt.sonarq.ui.markers;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IMarker;
@@ -19,8 +25,11 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.IWorkspaceRunnable;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.IDocument;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
+import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
 import ru.jimmo.edt.sonarq.ui.resources.WorkspaceFiles;
 import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
 
@@ -30,6 +39,22 @@ import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
  */
 public final class IssueMarkerSynchronizer
 {
+    private final WaitingIssues waiting;
+
+    /** Creates a synchronizer that respects the unsaved changes in the editors of the workbench. */
+    public IssueMarkerSynchronizer()
+    {
+        this(WaitingIssues.INSTANCE);
+    }
+
+    /**
+     * @param waiting takes the issues of files with unsaved changes, not {@code null}
+     */
+    IssueMarkerSynchronizer(WaitingIssues waiting)
+    {
+        this.waiting = waiting;
+    }
+
     /**
      * Replaces all issue markers on the given project with markers derived from the given entries.
      *
@@ -72,6 +97,9 @@ public final class IssueMarkerSynchronizer
      * released the rule (see {@link MarkerStateVersion} for what the fence protects against). A superseded run
      * deletes and creates nothing.
      *
+     * <p>The markers of a file with unsaved changes stay as they are and follow the edits. Its entries are written
+     * once it is saved, and are in neither count of the result.
+     *
      * @param project the EDT project whose markers are replaced, not {@code null}
      * @param entries the issue entries to materialize as markers, not {@code null}
      * @param stillCurrent tells whether the entries are still the project's current issue state; evaluated
@@ -93,10 +121,21 @@ public final class IssueMarkerSynchronizer
                 abandoned[0] = true;
                 return;
             }
-            project.deleteMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_INFINITE);
+            Map<IFile, WaitingIssues.Waiting> unsaved = new HashMap<>();
+            waiting.unsaved().of(project).forEach(file -> unsaved.put(file,
+                new WaitingIssues.Waiting(new ArrayList<>(), file.getModificationStamp())));
+            deleteMarkers(project, unsaved.keySet());
+            RecentTexts texts = new RecentTexts();
             for (IssueEntry entry : entries)
             {
-                switch (createMarker(project, entry))
+                WaitingIssues.Waiting later = entry.relativePath() != null && !unsaved.isEmpty()
+                    ? unsaved.get(project.getFile(entry.relativePath())) : null;
+                if (later != null)
+                {
+                    later.entries().add(entry);
+                    continue;
+                }
+                switch (createMarker(project, entry, texts))
                 {
                     case CREATED -> created[0]++;
                     case MISSING_FILE -> missingFile[0]++;
@@ -106,9 +145,79 @@ public final class IssueMarkerSynchronizer
                     }
                 }
             }
+            waiting.replace(project, unsaved);
         };
         project.getWorkspace().run(runnable, project, IWorkspace.AVOID_UPDATE, null);
         return abandoned[0] ? MarkerSyncResult.superseded() : new MarkerSyncResult(created[0], missingFile[0]);
+    }
+
+    /**
+     * Writes the markers of a file that had unsaved changes during the last synchronization. Does nothing when it
+     * has some again.
+     *
+     * <p>If the text was changed, an issue is only put on a line that carries its anchor. Otherwise its present
+     * marker, which followed the edits, stays, and an issue without one is shown without a line.
+     *
+     * @param file the file, not {@code null}
+     * @throws CoreException when the workspace operation fails
+     */
+    void syncWaiting(IFile file) throws CoreException
+    {
+        file.getWorkspace().run(monitor ->
+        {
+            WaitingIssues.Waiting issues = waiting.get(file);
+            if (issues == null || waiting.unsaved().contains(file))
+            {
+                return;
+            }
+            FileText text = file.exists() ? FileText.read(file) : null;
+            if (text == null)
+            {
+                // The present markers stay until the next synchronization.
+                return;
+            }
+            waiting.remove(file);
+            boolean sameText = text.stamp() == issues.stamp();
+            IDocument document = new Document(text.text());
+            TextOffsets offsets = TextOffsets.of(text.text());
+            Map<Long, Map<String, Object>> present = MarkerChanges.present(file);
+            List<Map<String, Object>> wanted = new ArrayList<>();
+            for (IssueEntry entry : issues.entries())
+            {
+                SonarIssue issue = entry.issue();
+                wanted.add(sameText || issue.line() <= 0
+                    ? IssueMarkers.attributesOf(issue, null, rangeOf(issue, () -> offsets))
+                    : attributesIn(document, offsets, issue, present.values()));
+            }
+            MarkerChanges.between(present, wanted).apply(file);
+        }, file.getProject(), IWorkspace.AVOID_UPDATE, null);
+    }
+
+    /** Finds the place of an issue in a text that was changed since the analysis. */
+    private static Map<String, Object> attributesIn(IDocument document, TextOffsets offsets, SonarIssue issue,
+        Collection<Map<String, Object>> present)
+    {
+        int line = LineAnchor.resolveLine(document, issue.line(), issue.lineAnchor());
+        if (LineAnchor.isResolved(line))
+        {
+            SonarIssue moved = issue.withLine(line);
+            return IssueMarkers.attributesOf(moved, null, rangeOf(moved, () -> offsets));
+        }
+        return present.stream()
+            .filter(attributes -> issue.key().equals(attributes.get(IssueMarkers.ATTR_ISSUE_KEY))).findFirst()
+            .orElseGet(() -> IssueMarkers.attributesOf(issue.movedTo(0, null, LineAnchor.NONE), null, null));
+    }
+
+    private static void deleteMarkers(IProject project, Set<IFile> except) throws CoreException
+    {
+        if (except.isEmpty())
+        {
+            project.deleteMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_INFINITE);
+            return;
+        }
+        IMarker[] markers = project.findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_INFINITE);
+        project.getWorkspace().deleteMarkers(Arrays.stream(markers)
+            .filter(marker -> !except.contains(marker.getResource())).toArray(IMarker[]::new));
     }
 
     /**
@@ -122,13 +231,16 @@ public final class IssueMarkerSynchronizer
      */
     public void clearAll() throws CoreException
     {
-        ResourcesPlugin.getWorkspace().run(
-            monitor -> ResourcesPlugin.getWorkspace().getRoot()
-                .deleteMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_INFINITE),
-            ResourcesPlugin.getWorkspace().getRoot(), IWorkspace.AVOID_UPDATE, null);
+        ResourcesPlugin.getWorkspace().run(monitor ->
+        {
+            waiting.clear();
+            ResourcesPlugin.getWorkspace().getRoot()
+                .deleteMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_INFINITE);
+        }, ResourcesPlugin.getWorkspace().getRoot(), IWorkspace.AVOID_UPDATE, null);
     }
 
-    private static MarkerOutcome createMarker(IProject project, IssueEntry entry) throws CoreException
+    private static MarkerOutcome createMarker(IProject project, IssueEntry entry, RecentTexts texts)
+        throws CoreException
     {
         String relativePath = entry.relativePath();
         if (relativePath == null)
@@ -141,20 +253,54 @@ public final class IssueMarkerSynchronizer
             return MarkerOutcome.MISSING_FILE;
         }
         SonarIssue issue = entry.issue();
-        Map<String, Object> attributes = new HashMap<>();
-        attributes.put(IMarker.MESSAGE, "[" + issue.ruleKey() + "] " + issue.message()); //$NON-NLS-1$ //$NON-NLS-2$
-        attributes.put(IMarker.SEVERITY, IssueMarkers.toMarkerSeverity(issue.severity()));
-        if (issue.line() > 0)
-        {
-            attributes.put(IMarker.LINE_NUMBER, issue.line());
-        }
-        attributes.put(IssueMarkers.ATTR_RULE_KEY, issue.ruleKey());
-        attributes.put(IssueMarkers.ATTR_SONAR_SEVERITY, issue.severity().name());
-        attributes.put(IssueMarkers.ATTR_ISSUE_KEY, issue.key());
-        attributes.put(IssueMarkers.ATTR_LINE_ANCHOR, issue.lineAnchor());
         IMarker marker = file.createMarker(IssueMarkers.MARKER_TYPE);
-        marker.setAttributes(attributes);
+        marker.setAttributes(IssueMarkers.attributesOf(issue, null, rangeOf(issue, () -> texts.of(file))));
         return MarkerOutcome.CREATED;
+    }
+
+    /**
+     * Finds the characters to underline.
+     *
+     * @return the characters, or {@code null} when the saved text does not have the line the issue is anchored to
+     */
+    private static TextOffsets.CharRange rangeOf(SonarIssue issue, Supplier<TextOffsets> text)
+    {
+        if (issue.line() <= 0 || issue.lineAnchor().isEmpty())
+        {
+            return null;
+        }
+        TextOffsets offsets = text.get();
+        if (issue.line() > offsets.lines()
+            || !LineAnchor.matches(issue.lineAnchor(), offsets.line(issue.line())))
+        {
+            return null;
+        }
+        return offsets.locate(issue.line(), issue.range()).orElse(null);
+    }
+
+    /** The texts read last. The entries of one file mostly follow each other. */
+    private static final class RecentTexts
+    {
+        private static final int LIMIT = 16;
+
+        private final Map<IFile, TextOffsets> texts = new LinkedHashMap<>(LIMIT, 0.75f, true);
+
+        TextOffsets of(IFile file)
+        {
+            TextOffsets known = texts.get(file);
+            if (known != null)
+            {
+                return known;
+            }
+            FileText read = FileText.read(file);
+            TextOffsets offsets = TextOffsets.of(read != null ? read.text() : ""); //$NON-NLS-1$
+            texts.put(file, offsets);
+            if (texts.size() > LIMIT)
+            {
+                texts.remove(texts.keySet().iterator().next());
+            }
+            return offsets;
+        }
     }
 
     /** The outcome of a single {@link #createMarker} call. */

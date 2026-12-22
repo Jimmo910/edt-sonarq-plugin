@@ -316,8 +316,9 @@ The **Editor markers** group on the preference page:
 
 - **Show issues in the standard Problems view** (on by default) — issues go into the standard
   **Eclipse Problems** view and show up as underlines in the editor. Severity mapping:
-  BLOCKER/CRITICAL → errors, MAJOR → warnings, everything else → info. Turn the checkbox off to
-  see issues only in the plugin's own view.
+  BLOCKER/CRITICAL → warnings, everything else → info. Issues never become errors, so they do
+  not count as errors of the project. The message starts with the severity: "SonarQube,
+  critical: …". Turn the checkbox off to see issues only in the plugin's own view.
 - **Refresh automatically in background** + **Interval (minutes)** — periodic background
   refresh of issues and markers even while the view is closed (server mode only).
 
