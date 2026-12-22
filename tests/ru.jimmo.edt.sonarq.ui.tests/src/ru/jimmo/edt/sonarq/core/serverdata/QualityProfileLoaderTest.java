@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -23,11 +24,15 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
+import ru.jimmo.edt.sonarq.core.live.LiveConfigurations;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 
 /** Tests for {@link QualityProfileLoader}. */
 public class QualityProfileLoaderTest
 {
     private static final String RULES = "/api/rules/search";
+
+    private static final String RULE = LiveConfigurations.RULE_PREFIX + "Typo";
 
     private StubProject project;
 
@@ -68,11 +73,14 @@ public class QualityProfileLoaderTest
     {
         String rules = switch (number)
         {
-            case "1" -> "{\"key\":\"bsl:A\"},{\"key\":\"bsl:B\"}";
+            case "1" -> "{\"key\":\"" + RULE + "\"},{\"key\":\"bsl:B\"}";
             case "2" -> "{\"key\":\"bsl:C\"}";
             default -> "";
         };
-        return "{\"total\":" + total + ",\"p\":" + number + ",\"rules\":[" + rules + "],\"actives\":{}}";
+        String actives = "1".equals(number)
+            ? "\"" + RULE + "\":[{\"qProfile\":\"P1\",\"severity\":\"MINOR\",\"params\":[]}]" : "";
+        return "{\"total\":" + total + ",\"p\":" + number + ",\"rules\":[" + rules + "],\"actives\":{" + actives
+            + "}}";
     }
 
     private Optional<QualityProfile> load() throws SonarServerException
@@ -85,6 +93,14 @@ public class QualityProfileLoaderTest
     {
         assertEquals(Optional.of(new QualityProfile("P1", "Trade", "2026-01-01", List.of(page("1"), page("2")))),
             load());
+    }
+
+    @Test
+    public void theLiveEngineUnderstandsThePages() throws Exception
+    {
+        QualityProfile profile = load().orElseThrow();
+        assertEquals(Map.of(RULE, SonarSeverity.MINOR),
+            LiveConfigurations.fromProfile(profile.pages(), profile.key(), "ru").severities());
     }
 
     @Test
