@@ -114,7 +114,7 @@ public final class ServerIssuesLoader
         catch (SonarServerException e)
         {
             Interruption.rethrow(e);
-            return LoadedLayer.failed(scope, e.getKind());
+            return LoadedLayer.failed(scope, e);
         }
     }
 }

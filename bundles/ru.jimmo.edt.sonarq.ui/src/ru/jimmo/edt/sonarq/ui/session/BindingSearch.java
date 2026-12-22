@@ -120,7 +120,7 @@ final class BindingSearch
             {
                 retry.restart(backoff.failed());
             }
-            results.accept(before.failed(kind));
+            results.accept(before.failed(kind, ServerLists.noteOf(failure).subject()));
         });
     }
 

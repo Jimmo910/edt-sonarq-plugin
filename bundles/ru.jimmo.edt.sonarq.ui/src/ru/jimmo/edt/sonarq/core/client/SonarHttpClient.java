@@ -42,6 +42,9 @@ import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.ResultPage;
+import ru.jimmo.edt.sonarq.core.net.ConnectionException;
+import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.core.net.Redirects;
 
 /**
  * {@link ISonarServerClient} implementation on top of {@link java.net.http.HttpClient}.
@@ -86,6 +89,7 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
     private final SonarConnection connection;
     private final HttpClient http;
     private final Duration callLimit;
+
     private volatile boolean useBasicAuth;
     private volatile boolean closed;
 
@@ -96,7 +100,19 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     public SonarHttpClient(SonarConnection connection)
     {
-        this(connection, Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(CALL_LIMIT_FACTOR));
+        this(connection, Network.current());
+    }
+
+    /**
+     * Creates a client for the given connection and network settings that may not be saved yet.
+     *
+     * @param connection the connection settings, not {@code null}
+     * @param network sets up the connections, not {@code null}
+     */
+    public SonarHttpClient(SonarConnection connection, Network network)
+    {
+        this(connection, network,
+            Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(CALL_LIMIT_FACTOR));
     }
 
     /**
@@ -107,8 +123,13 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     SonarHttpClient(SonarConnection connection, Duration callLimit)
     {
+        this(connection, Network.current(), callLimit);
+    }
+
+    private SonarHttpClient(SonarConnection connection, Network network, Duration callLimit)
+    {
         this.connection = connection;
-        this.http = newHttpClient(connection);
+        this.http = newHttpClient(connection, network);
         this.callLimit = callLimit;
     }
 
@@ -128,14 +149,12 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      * instance field.
      *
      * @param connection the connection settings, not {@code null}
+     * @param network sets up the connections, not {@code null}
      * @return the configured client, never {@code null}
      */
-    static HttpClient newHttpClient(SonarConnection connection)
+    static HttpClient newHttpClient(SonarConnection connection, Network network)
     {
-        return HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(connection.timeoutSeconds()))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+        return network.newHttpClient(Duration.ofSeconds(connection.timeoutSeconds()), HttpClient.Redirect.NORMAL);
     }
 
     /**
@@ -597,7 +616,8 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
                 "Redirect to a malformed address: " + withoutSecrets(uri), null); //$NON-NLS-1$
         }
         String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-        return new SonarServerException(kindOf(cause),
+        ConnectionException known = ConnectionException.in(cause);
+        return SonarServerException.about(kindOf(cause), known != null ? known.subject() : "", //$NON-NLS-1$
             SecretScrubber.scrub(detail) + ": " + withoutSecrets(uri), cause); //$NON-NLS-1$
     }
 
@@ -612,6 +632,11 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     static FailureKind kindOf(Throwable failure)
     {
+        ConnectionException known = ConnectionException.in(failure);
+        if (known != null)
+        {
+            return known.kind();
+        }
         if (hasCause(failure, HttpTimeoutException.class))
         {
             return FailureKind.TIMEOUT;
@@ -668,27 +693,13 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         Optional<HttpResponse<String>> hop = Optional.of(response);
         while (hop.isPresent())
         {
-            if (leftOrigin(requested, hop.get().uri()))
+            if (Redirects.leaveOrigin(requested, hop.get().uri()))
             {
                 return true;
             }
             hop = hop.get().previousResponse();
         }
         return false;
-    }
-
-    /**
-     * Tells whether the JDK client drops the {@code Authorization} header on a redirect. It compares the
-     * authorities as text, so an added default port or another letter case is enough.
-     *
-     * @param requested the requested address, not {@code null}
-     * @param answered the address redirected to, not {@code null}
-     * @return {@code true} if the scheme or the raw authority differs
-     */
-    static boolean leftOrigin(URI requested, URI answered)
-    {
-        return !requested.getScheme().equalsIgnoreCase(answered.getScheme())
-            || !requested.getRawAuthority().equals(answered.getRawAuthority());
     }
 
     /**

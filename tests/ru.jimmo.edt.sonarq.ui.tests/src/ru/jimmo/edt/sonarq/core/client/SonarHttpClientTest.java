@@ -14,9 +14,11 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient.Redirect;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -27,6 +29,7 @@ import org.junit.Test;
 import com.sun.net.httpserver.HttpServer;
 
 import ru.jimmo.edt.sonarq.core.model.CeTask;
+import ru.jimmo.edt.sonarq.core.net.Network;
 
 /** Tests for {@link SonarHttpClient} against an in-process HTTP server. */
 public class SonarHttpClientTest
@@ -190,7 +193,17 @@ public class SonarHttpClientTest
     public void redirectPolicyIsNormalSoHttpsIsNeverDowngraded()
     {
         assertEquals(Redirect.NORMAL,
-            SonarHttpClient.newHttpClient(SonarConnection.of(baseUrl + "/", "t", 10)).followRedirects());
+            SonarHttpClient.newHttpClient(SonarConnection.of(baseUrl + "/", "t", 10), Network.direct())
+                .followRedirects());
+    }
+
+    /** A direct connection may take as long as the user has allowed. */
+    @Test
+    public void theConfiguredTimeIsNotCutForTheConnection()
+    {
+        assertEquals(Optional.of(Duration.ofSeconds(10)),
+            SonarHttpClient.newHttpClient(SonarConnection.of(baseUrl + "/", "t", 10), Network.direct())
+                .connectTimeout());
     }
 
     @Test

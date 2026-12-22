@@ -12,6 +12,7 @@ import java.util.Objects;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.RequestCancellation.ServerWork;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
@@ -68,7 +69,7 @@ final class HotspotLoader
                 case UNAUTHORIZED, FORBIDDEN, NOT_FOUND -> null;
                 default -> Completeness.PARTIAL;
             };
-            return new LoadedList(List.of(), 0, completeness, e.getKind(), true);
+            return new LoadedList(List.of(), 0, completeness, e.getKind(), FailureNote.of(e), true);
         }
         int reachable = Math.min(first.total(), IServerDataClient.MAX_RESULTS);
         List<ServerWork<IssueSearchPage>> requests = new ArrayList<>();
@@ -85,6 +86,6 @@ final class HotspotLoader
         PageCollector collector = new PageCollector();
         pages.forEach(collector::add);
         return collector.finish(first.total(), first.total() > reachable, PageCollector.agree(pages),
-            rest.failure() != null ? rest.failure().getKind() : null, requests.isEmpty());
+            rest.failure(), requests.isEmpty());
     }
 }

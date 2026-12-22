@@ -7,9 +7,11 @@
 package ru.jimmo.edt.sonarq.core.serverdata;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
@@ -23,9 +25,11 @@ import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
  * @param mergeRequests the merge requests, not {@code null}
  * @param problem what is not known, or {@code null} when everything is
  * @param failure the failure behind the problem, or {@code null} when no request failed
+ * @param note what is known about that failure, not {@code null}
  */
 public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> branches,
-    List<MergeRequestInfo> mergeRequests, UnknownScopeReason problem, FailureKind failure)
+    List<MergeRequestInfo> mergeRequests, UnknownScopeReason problem, FailureKind failure,
+    FailureNote note)
 {
     private static final Set<String> EDITIONS_WITH_BRANCHES =
         Set.of("developer", "enterprise", "datacenter"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -37,6 +41,22 @@ public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> bra
     {
         branches = List.copyOf(branches);
         mergeRequests = List.copyOf(mergeRequests);
+        Objects.requireNonNull(note);
+    }
+
+    /**
+     * Capabilities about whose failure, if there was one, nothing more is known.
+     *
+     * @param branchesSupported whether the edition analyses branches and merge requests
+     * @param branches the branches, not {@code null}
+     * @param mergeRequests the merge requests, not {@code null}
+     * @param problem what is not known, or {@code null}
+     * @param failure the failure behind the problem, or {@code null}
+     */
+    public ServerCapabilities(boolean branchesSupported, List<BranchInfo> branches,
+        List<MergeRequestInfo> mergeRequests, UnknownScopeReason problem, FailureKind failure)
+    {
+        this(branchesSupported, branches, mergeRequests, problem, failure, FailureNote.NONE);
     }
 
     /**
@@ -104,6 +124,7 @@ public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> bra
         throws SonarServerException
     {
         Interruption.rethrow(failure);
-        return new ServerCapabilities(false, List.of(), List.of(), problem, failure.getKind());
+        return new ServerCapabilities(false, List.of(), List.of(), problem, failure.getKind(),
+            FailureNote.of(failure));
     }
 }

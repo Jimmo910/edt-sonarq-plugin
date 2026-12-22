@@ -14,6 +14,7 @@ import java.util.Optional;
 import org.eclipse.core.runtime.Platform;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
@@ -380,6 +381,7 @@ final class ServerLists
     {
         if (resolution instanceof ScopeResolution.Unknown)
         {
+            current.scopeNote = capabilities.note();
             use(scope.with(capabilities, resolution));
             return;
         }
@@ -455,11 +457,11 @@ final class ServerLists
         {
             if (failure != null)
             {
-                failed(ended, kindOf(failure), failure.getMessage());
+                failed(ended, kindOf(failure), noteOf(failure));
             }
             else if (loaded == null)
             {
-                failed(ended, scope.failure(), null);
+                failed(ended, scope.failure(), ended.scopeNote);
             }
             else
             {
@@ -505,7 +507,13 @@ final class ServerLists
         Platform.getLog(ServerLists.class).error(failure.getMessage(), failure);
     }
 
-    private void failed(Run ended, FailureKind kind, String detail)
+    static FailureNote noteOf(Exception failure)
+    {
+        return failure instanceof SonarServerException server ? FailureNote.of(server)
+            : new FailureNote("", Objects.requireNonNullElse(failure.getMessage(), "")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private void failed(Run ended, FailureKind kind, FailureNote note)
     {
         if (ended.baseline != null)
         {
@@ -513,7 +521,7 @@ final class ServerLists
             context.issues().failRefresh(ended.mergeRequest);
         }
         profileFailed();
-        list = ListState.finished(kind, true, detail);
+        list = ListState.finished(kind, true, note);
         planRetry(kind);
     }
 
@@ -526,7 +534,8 @@ final class ServerLists
             if (!loaded.baseline().isLoaded() && !sameBranch)
             {
                 // The issues of a merge request alone must not stand beside those of another branch.
-                failed(ended, Objects.requireNonNullElse(loaded.baseline().failure(), FailureKind.OTHER), null);
+                failed(ended, Objects.requireNonNullElse(loaded.baseline().failure(), FailureKind.OTHER),
+                    loaded.baseline().note());
                 return;
             }
             if (loaded.mergeRequest() != null && !loaded.mergeRequest().isLoaded())
@@ -537,7 +546,7 @@ final class ServerLists
         }
         boolean baselineTaken = accept(ended.cache, Layer.BASELINE, ended.baseline, loaded.baseline());
         boolean mergeRequestTaken = true;
-        FailureKind failure = loaded.baseline().failure();
+        LoadedLayer failed = loaded.baseline();
         if (loaded.mergeRequest() == null)
         {
             dropMergeRequest();
@@ -545,9 +554,11 @@ final class ServerLists
         else
         {
             mergeRequestTaken = accept(ended.cache, Layer.MERGE_REQUEST, ended.mergeRequest, loaded.mergeRequest());
-            failure = failure != null ? failure : loaded.mergeRequest().failure();
+            failed = failed.failure() != null ? failed : loaded.mergeRequest();
         }
-        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken, null);
+        FailureKind failure = failed.failure();
+        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken,
+            failed.note());
         planRetry(failure);
         listener.layersChanged(Map.copyOf(layers));
         if (ended.next != null)
@@ -638,9 +649,12 @@ final class ServerLists
         return switch (failure)
         {
             case UNKNOWN_HOST, CONNECTION_REFUSED, TIMEOUT, TLS, NETWORK, RATE_LIMITED, SERVER_ERROR, NOT_SONARQUBE,
-                OTHER -> true;
+                PROXY_UNREACHABLE, PROXY_REFUSED, PROXY_SETTINGS, CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED,
+                CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> true;
+            // A wrong password that is sent again and again may lock the account.
             case INVALID_URL, URL_WITH_CREDENTIALS, INVALID_TOKEN, INTERRUPTED, REDIRECTED, UNAUTHORIZED, FORBIDDEN,
-                NOT_FOUND, REJECTED -> false;
+                NOT_FOUND, REJECTED, PROXY_AUTHENTICATION, PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_SOCKS,
+                PROXY_ADDRESS -> false;
         };
     }
 
@@ -715,6 +729,9 @@ final class ServerLists
         private RefreshTicket baseline;
 
         private RefreshTicket mergeRequest;
+
+        /** Why the scope is not known. */
+        private FailureNote scopeNote = FailureNote.NONE;
 
         /** The scope to use together with the lists, {@code null} when it is in use already. */
         private ScopeState next;

@@ -21,8 +21,34 @@ public enum FailureKind
     CONNECTION_REFUSED,
     /** The server stayed silent for the configured timeout, or the whole call took too long. */
     TIMEOUT,
-    /** No secure connection could be established, typically because of an untrusted certificate. */
+    /** No secure connection could be established, for a reason other than the certificate kinds below. */
     TLS,
+    /** The proxy cannot be found, refuses connections or does not answer. */
+    PROXY_UNREACHABLE,
+    /** The proxy wants a user name and a password (HTTP 407), or does not accept the ones of the settings. */
+    PROXY_AUTHENTICATION,
+    /** The proxy wants the password, but Java is not allowed to send it for an https address. */
+    PROXY_PASSWORD_BLOCKED,
+    /** The proxy offers only ways to log in that the client does not know, for example NTLM. */
+    PROXY_SCHEME,
+    /** The proxy answers, but does not connect to the server. */
+    PROXY_REFUSED,
+    /** The settings name a SOCKS proxy, which the client cannot use. */
+    PROXY_SOCKS,
+    /** The proxy host of the settings carries a user name or a password, which would leak with the address. */
+    PROXY_ADDRESS,
+    /** The proxy settings cannot be read, so it is not known whether a direct connection is allowed. */
+    PROXY_SETTINGS,
+    /** The certificate of the server comes from an issuer nobody here trusts. */
+    CERTIFICATE_ISSUER,
+    /** The certificate of the server has expired. */
+    CERTIFICATE_EXPIRED,
+    /** The certificate of the server is not valid yet, or the clock of this computer is wrong. */
+    CERTIFICATE_NOT_YET_VALID,
+    /** The certificate is for other host names than the one in the address. */
+    CERTIFICATE_HOST,
+    /** The issuer is not trusted, and the certificate file of the settings cannot be read. */
+    CERTIFICATE_FILE,
     /** The connection broke while the request was running. */
     NETWORK,
     /** The calling thread was interrupted. */

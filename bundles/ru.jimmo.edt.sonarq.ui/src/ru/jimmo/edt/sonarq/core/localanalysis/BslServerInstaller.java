@@ -36,6 +36,7 @@ import com.github._1c_syntax.utils.downloader.DownloadProgressListener;
 import com.github._1c_syntax.utils.downloader.GitHubReleaseClient;
 
 import ru.jimmo.edt.sonarq.core.analysis.DownloadFunction;
+import ru.jimmo.edt.sonarq.core.net.Network;
 import ru.jimmo.edt.sonarq.ui.Messages;
 
 /**
@@ -451,10 +452,7 @@ public final class BslServerInstaller
     private static Path ensureManagedInstall(Path installDir, DownloadFunction download, BslUpdateChannel channel,
         IProgressMonitor monitor) throws IOException
     {
-        HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+        HttpClient httpClient = Network.current().newHttpClient(CONNECT_TIMEOUT, HttpClient.Redirect.NORMAL);
         try
         {
             BslLanguageServerDownloader downloader =

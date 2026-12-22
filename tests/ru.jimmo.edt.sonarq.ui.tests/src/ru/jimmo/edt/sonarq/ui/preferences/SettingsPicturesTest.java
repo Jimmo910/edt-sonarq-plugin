@@ -39,8 +39,9 @@ import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 /** Draws the settings pages, see {@link Pictures}, and checks what depends on the widgets. Needs a display. */
 public class SettingsPicturesTest
 {
-    private static final SettingsValues VALUES = new SettingsValues("https://sonar.example.com", false, 30, true,
-        BslUpdateChannel.STABLE, "", 4, true, true, true, 15, AnalysisLaunchMode.LOCAL_AUTO, "", "", "");
+    private static final SettingsValues VALUES = new SettingsValues("https://sonar.example.com", false, 30,
+        "/etc/ssl/company-ca.crt", true, BslUpdateChannel.STABLE, "", 4, true, true, true, 15,
+        AnalysisLaunchMode.LOCAL_AUTO, "", "", "");
 
     private RussianTexts russian;
 
@@ -80,6 +81,8 @@ public class SettingsPicturesTest
         form.show(VALUES);
         form.token().load("secret", VALUES.address());
         form.showEngine("Скачан движок версии 1.0.7", true);
+        form.showCertificate(VALUES.certificateFile(),
+            "Сертификат \"Example Company Root CA\", действует до 14 мая 2031 г.");
         return form;
     }
 
@@ -142,8 +145,8 @@ public class SettingsPicturesTest
     public void settingsWithoutAServer() throws IOException
     {
         SettingsForm form = form();
-        SettingsValues alone = new SettingsValues("", true, 30, true, BslUpdateChannel.FIXED, "/opt/bsl", 8, false,
-            false, false, 5, AnalysisLaunchMode.CI_TRIGGER, "", "https://ci.example.com", "-X");
+        SettingsValues alone = new SettingsValues("", true, 30, "", true, BslUpdateChannel.FIXED, "/opt/bsl", 8,
+            false, false, false, 5, AnalysisLaunchMode.CI_TRIGGER, "", "https://ci.example.com", "-X");
         form.show(alone);
         assertEquals(alone, form.values());
         form.showEngineDetails();
@@ -188,6 +191,18 @@ public class SettingsPicturesTest
 
         @Override
         public void ciAddressChanged()
+        {
+            // Not needed here.
+        }
+
+        @Override
+        public void browseCertificate()
+        {
+            // Not needed here.
+        }
+
+        @Override
+        public void certificateChanged()
         {
             // Not needed here.
         }

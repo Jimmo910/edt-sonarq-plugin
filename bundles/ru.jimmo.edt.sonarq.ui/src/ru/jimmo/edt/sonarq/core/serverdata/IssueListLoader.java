@@ -93,8 +93,7 @@ final class IssueListLoader
         boolean singleRequest = planned.size() == 1 && root.lastPage() == 1;
         PageCollector collector = new PageCollector();
         root.collect(collector);
-        return collector.finish(root.total(), root.isCapped(), root.agrees(),
-            failure != null ? failure.getKind() : null, singleRequest);
+        return collector.finish(root.total(), root.isCapped(), root.agrees(), failure, singleRequest);
     }
 
     /** Reads first pages, level by level, until every part fits or cannot be split. */

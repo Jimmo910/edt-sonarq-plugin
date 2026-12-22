@@ -313,6 +313,34 @@ public class ProjectSessionServerTest
         assertEquals(FailureKind.SERVER_ERROR, kit.session.state().list().failure());
     }
 
+    /** Both fail in the same way, so the kind alone does not tell which request the details are about. */
+    @Test
+    public void eachSessionKeepsTheDetailsOfItsOwnFailure() throws Exception
+    {
+        try (SessionKit other = new SessionKit("other-project", kit))
+        {
+            kit.sonar.beforeIssues = ProjectSessionServerTest::dropConnection;
+            other.sonar.beforeBranches = ProjectSessionServerTest::dropConnection;
+            kit.session.activate();
+            other.session.activate();
+            kit.scheduler.run();
+
+            ListState issues = kit.session.state().list();
+            ListState branches = other.session.state().list();
+            assertEquals(FailureKind.NETWORK, issues.failure());
+            assertEquals(FailureKind.NETWORK, branches.failure());
+            assertTrue(issues.detail(), issues.detail().contains(kit.sonar.http.url() + SEARCH));
+            assertTrue(branches.detail(),
+                branches.detail().contains(other.sonar.http.url() + "/api/project_branches/list"));
+        }
+    }
+
+    /** The test server closes the connection without an answer. */
+    private static void dropConnection()
+    {
+        throw new IllegalStateException("no answer");
+    }
+
     @Test
     public void withDeniedCapabilitiesTheLastListStaysAndLiveAnalysisGoesOn() throws Exception
     {

@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -494,8 +495,36 @@ public class AnalysisJob extends Job
     {
         Path workDir = request.stateLocation().resolve(SCANNERWORK_DIR).resolve(request.project().getName());
         Files.createDirectories(workDir);
-        ScannerLaunch launch = scannerLaunch(executable, target, workDir);
+        OptionalInt exit;
+        try (ScannerLaunch launch = scannerLaunch(executable, target, workDir))
+        {
+            exit = runProcess(launch, monitor);
+        }
+        if (exit.isEmpty())
+        {
+            return Status.CANCEL_STATUS;
+        }
+        if (exit.getAsInt() != 0)
+        {
+            report(NLS.bind(Messages.Analysis_ScannerFailed, Integer.valueOf(exit.getAsInt())));
+            return Status.OK_STATUS;
+        }
+        return awaitServerProcessing(workDir, monitor);
+    }
 
+    /**
+     * Runs an assembled scanner. When this returns or throws, the process has ended or was told to.
+     *
+     * <p>Package-private for the headless test fragment.
+     *
+     * @param launch the invocation, not {@code null}
+     * @param monitor the progress monitor, not {@code null}
+     * @return the exit code, empty when the job was cancelled
+     * @throws IOException if the process cannot be started
+     * @throws InterruptedException if the job thread is interrupted while waiting for the process
+     */
+    OptionalInt runProcess(ScannerLaunch launch, IProgressMonitor monitor) throws IOException, InterruptedException
+    {
         ProcessBuilder builder = new ProcessBuilder(launch.command());
         builder.environment().putAll(launch.environment());
         builder.directory(launch.directory().toFile());
@@ -515,7 +544,7 @@ public class AnalysisJob extends Job
                 {
                     Processes.terminate(process);
                     join(pump);
-                    return Status.CANCEL_STATUS;
+                    return OptionalInt.empty();
                 }
             }
         }
@@ -527,13 +556,7 @@ public class AnalysisJob extends Job
             throw e;
         }
         join(pump);
-        int exit = process.exitValue();
-        if (exit != 0)
-        {
-            report(NLS.bind(Messages.Analysis_ScannerFailed, Integer.valueOf(exit)));
-            return Status.OK_STATUS;
-        }
-        return awaitServerProcessing(workDir, monitor);
+        return OptionalInt.of(process.exitValue());
     }
 
     /**
@@ -562,8 +585,9 @@ public class AnalysisJob extends Job
      * @param target the confirmed target, not {@code null}
      * @param workDir the scanner working directory, not {@code null}
      * @return the launch, never {@code null}
+     * @throws IOException if the proxy settings cannot be used
      */
-    ScannerLaunch scannerLaunch(Path executable, AnalysisTarget target, Path workDir)
+    ScannerLaunch scannerLaunch(Path executable, AnalysisTarget target, Path workDir) throws IOException
     {
         SourceRoot root = resolveSourceRoot();
         // The branch is named even when it is the main one: the scanner then never picks the target itself.

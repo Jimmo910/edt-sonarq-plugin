@@ -20,6 +20,7 @@ import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
+import ru.jimmo.edt.sonarq.core.net.Network;
 import ru.jimmo.edt.sonarq.ui.Messages;
 
 /** Tests for {@link ConnectionCheck}. */
@@ -47,7 +48,8 @@ public class ConnectionCheckTest
 
     private static ConnectionCheck.Outcome check(String url, String token, int timeoutSeconds)
     {
-        return ConnectionCheck.run(SonarConnection.of(url, token, timeoutSeconds), new NullProgressMonitor());
+        return ConnectionCheck.run(SonarConnection.of(url, token, timeoutSeconds), Network.direct(),
+            new NullProgressMonitor());
     }
 
     private static void assertFailed(String reason, ConnectionCheck.Outcome outcome)

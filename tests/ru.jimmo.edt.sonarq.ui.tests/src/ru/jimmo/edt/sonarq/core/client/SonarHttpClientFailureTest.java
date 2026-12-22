@@ -42,6 +42,8 @@ import org.junit.Test;
 
 import com.sun.net.httpserver.HttpHandler;
 
+import ru.jimmo.edt.sonarq.core.net.Redirects;
+
 /** Tests how {@link SonarHttpClient} behaves when the server, the network or the settings are bad. */
 public class SonarHttpClientFailureTest
 {
@@ -399,7 +401,7 @@ public class SonarHttpClientFailureTest
             target.respond("/sonar", 401, "");
             SonarServerException e = failureOf(client(server.url(), 10));
             assertEquals(FailureKind.REDIRECTED, e.getKind());
-            assertEquals(target.url() + "/sonar", e.getRedirectTarget());
+            assertEquals(target.url() + "/sonar", e.getSubject());
             assertEquals("the token must not be offered to the other server", 1, target.requests().size());
         }
     }
@@ -432,15 +434,15 @@ public class SonarHttpClientFailureTest
     }
 
     @Test
-    public void originComparisonFollowsTheJdkRuleForDroppingTheToken()
+    public void originComparisonFollowsTheRuleForDroppingTheToken()
     {
         URI base = URI.create("http://sonar.example.com/api");
-        assertFalse(SonarHttpClient.leftOrigin(base, URI.create("HTTP://sonar.example.com/other")));
-        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://sonar.example.com:80/api")));
-        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://SONAR.example.com/api")));
-        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("https://sonar.example.com/api")));
-        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://other.example.com/api")));
-        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://sonar.example.com:9000/api")));
+        assertFalse(Redirects.leaveOrigin(base, URI.create("HTTP://sonar.example.com/other")));
+        assertTrue(Redirects.leaveOrigin(base, URI.create("http://sonar.example.com:80/api")));
+        assertTrue(Redirects.leaveOrigin(base, URI.create("http://SONAR.example.com/api")));
+        assertTrue(Redirects.leaveOrigin(base, URI.create("https://sonar.example.com/api")));
+        assertTrue(Redirects.leaveOrigin(base, URI.create("http://other.example.com/api")));
+        assertTrue(Redirects.leaveOrigin(base, URI.create("http://sonar.example.com:9000/api")));
         assertEquals("https://sonar.example.com/ctx", SonarHttpClient.redirectBaseUrl(
             URI.create("https://sonar.example.com/ctx/api/x?q=1"), "/api/x?q=1"));
         assertEquals("https://sso.example.com", SonarHttpClient.redirectBaseUrl(
@@ -497,7 +499,7 @@ public class SonarHttpClientFailureTest
         }
     }
 
-    /** The JDK drops the token at the first redirect and does not restore it when the next one leads back. */
+    /** The token is dropped at the first redirect and is not restored when the next one leads back. */
     @Test
     public void tokenValidationNoticesARedirectThroughAnotherServer() throws Exception
     {

@@ -22,6 +22,7 @@ public class PreferenceInitializer extends AbstractPreferenceInitializer
         IEclipsePreferences node = DefaultScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID);
         node.put(PreferenceConstants.PREF_SERVER_URL, ""); //$NON-NLS-1$
         node.putInt(PreferenceConstants.PREF_TIMEOUT_SECONDS, PreferenceConstants.DEFAULT_TIMEOUT_SECONDS);
+        node.put(PreferenceConstants.PREF_CERTIFICATE_FILE, ""); //$NON-NLS-1$
         node.putBoolean(PreferenceConstants.PREF_WITHOUT_SERVER, false);
         node.put(PreferenceConstants.PREF_BSL_LS_PATH, ""); //$NON-NLS-1$
         node.put(PreferenceConstants.PREF_LAUNCH_MODE, AnalysisLaunchMode.LOCAL_AUTO.name());
