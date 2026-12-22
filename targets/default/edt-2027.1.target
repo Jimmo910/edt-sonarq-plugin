@@ -40,7 +40,7 @@
 </location>
 
 <!-- EDT (also supplies the Eclipse 4.38 platform, JUnit 4.13.2, gson, jgit, SCR and SPI-Fly this
-     plugin needs, so no separate Eclipse/Orbit locations are required — verified against the
+     plugin needs, so only a few bundles come from the Eclipse repository below — verified against the
      2027.1 p2 metadata on 2026-12-22) -->
 <location followRepositoryReferences="false" includeAllPlatforms="true" includeConfigurePhase="false" includeMode="slicer" includeSource="true" type="InstallableUnit">
 <repository id="dt_repository" location="https://edt.1c.ru/downloads/releases/ruby/2027.1/"/>
@@ -51,6 +51,15 @@
      in slicer mode it is not pulled transitively, so the provider and its Batik backend are listed here. -->
 <unit id="org.eclipse.swt.svg" version="3.131.0.v20251009-2047"/>
 <unit id="org.eclipse.orbit.maven.org.apache.batik.feature.group" version="4.38.0"/>
+</location>
+
+<!-- What the EDT bundles behind the Configuration Problems view require and the EDT repository lacks. The versions are
+     those EDT itself ships. -->
+<location followRepositoryReferences="false" includeAllPlatforms="true" includeConfigurePhase="false" includeMode="slicer" includeSource="true" type="InstallableUnit">
+<repository id="eclipse_repository" location="https://download.eclipse.org/eclipse/updates/4.38/R-4.38-202512010920/"/>
+<unit id="org.eclipse.jdt.annotation" version="2.4.100.v20251017-1955"/>
+<unit id="org.eclipse.equinox.http.service.api" version="1.2.102.v20250520-0629"/>
+<unit id="org.osgi.service.http.whiteboard" version="1.1.1.202109301733"/>
 </location>
 
 </locations>
