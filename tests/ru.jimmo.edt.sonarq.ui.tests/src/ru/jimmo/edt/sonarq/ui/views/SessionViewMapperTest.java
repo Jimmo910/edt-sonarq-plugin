@@ -298,6 +298,15 @@ public class SessionViewMapperTest
     }
 
     @Test
+    public void localRulesInPlaceOfThoseOfTheServerAreNamed()
+    {
+        LiveStatus status =
+            live(new EngineStatus(EngineStatus.Kind.READY, null, null, null, "", 0, 0, true));
+        assertEquals(LiveStatus.Kind.READY, status.kind());
+        assertEquals("Правила с сервера не загружены, проверяем по локальным настройкам", status.note());
+    }
+
+    @Test
     public void leftOutModulesAreCounted()
     {
         SessionState good = SessionSamples.good();

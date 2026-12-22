@@ -74,6 +74,18 @@ public final class QualityProfileLoader
      */
     public Optional<QualityProfile> cached(String projectKey)
     {
+        return cached(cache, projectKey);
+    }
+
+    /**
+     * Returns the profile loaded last, without a connection.
+     *
+     * @param cache where the profile is kept, not {@code null}
+     * @param projectKey the project key, not {@code null}
+     * @return the profile, empty when none was loaded
+     */
+    public static Optional<QualityProfile> cached(ServerDataCache cache, String projectKey)
+    {
         return cache.profile(projectKey).flatMap(QualityProfileLoader::read);
     }
 

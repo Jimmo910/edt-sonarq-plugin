@@ -252,6 +252,62 @@ public class ProjectSessionServerTest
         assertTrue(kit.session.state().scope().candidates().isEmpty());
     }
 
+    /** Lets the user choose the branch "next", whose only issue is "n3", and records what is published on the way. */
+    private List<String> chooseNext()
+    {
+        kit.sonar.branches.add("next");
+        kit.sonar.put("next", new Issue("n3", SessionKit.A, 3));
+        kit.activate();
+        List<String> published = new ArrayList<>();
+        kit.session.addListener((state, issues) -> published.add(state.scope().scope().branch() + ' '
+            + issues.files().get(SessionKit.A).issues().getFirst().id().value()));
+        kit.session.chooseScope(kit.session.state().serverProject(),
+            new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        return published;
+    }
+
+    @Test
+    public void theBranchAndItsIssuesAreShownTogether()
+    {
+        List<String> published = chooseNext();
+        kit.scheduler.run();
+        assertEquals(List.of("next n3"), published.stream().distinct().filter(text -> !text.equals("main a2")).toList());
+        assertEquals("next n3", published.getLast());
+        assertEquals("next", kit.session.state().scope().choice().value());
+    }
+
+    @Test
+    public void aCancelledChangeOfTheBranchLeavesTheEarlierOneWithItsList()
+    {
+        chooseNext();
+        kit.sonar.beforeIssues = kit.session::cancelRefresh;
+        kit.scheduler.run();
+        SessionState state = kit.session.state();
+        assertEquals("main", state.scope().scope().branch());
+        assertNull(state.scope().choice());
+        assertFalse(state.list().isLoading());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+
+        kit.sonar.beforeIssues = () ->
+        {
+        };
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("a refresh does not bring back the cancelled choice", "main",
+            kit.session.state().scope().scope().branch());
+    }
+
+    @Test
+    public void aBranchThatCannotBeLoadedDoesNotReplaceTheShownOne()
+    {
+        chooseNext();
+        kit.sonar.statuses.put(SEARCH, 500);
+        kit.scheduler.run();
+        assertEquals("main", kit.session.state().scope().scope().branch());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertEquals(FailureKind.SERVER_ERROR, kit.session.state().list().failure());
+    }
+
     @Test
     public void withDeniedCapabilitiesTheLastListStaysAndLiveAnalysisGoesOn() throws Exception
     {

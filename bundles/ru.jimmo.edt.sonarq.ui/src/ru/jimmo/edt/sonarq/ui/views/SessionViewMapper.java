@@ -253,22 +253,31 @@ public final class SessionViewMapper
                 case DISABLED -> LiveStatus.DISABLED;
                 case NOT_BOUND -> LiveStatus.OFF;
                 // It starts by itself with the first change.
-                case NO_CHANGES -> ready(changes);
+                case NO_CHANGES -> ready(engine, changes);
                 case OTHER_PROJECT -> new LiveStatus(LiveStatus.Kind.OFF, IssuesMessages.Live_OtherProject);
             };
             case INSTALLING -> new LiveStatus(LiveStatus.Kind.PREPARING, installing(engine));
             case PREPARING -> engine.failure() == null ? LiveStatus.PREPARING
                 : new LiveStatus(LiveStatus.Kind.PREPARING,
                     IssuesMessages.format(IssuesMessages.Live_Restarting, reason(engine.failure().reason())));
-            case READY -> ready(changes);
+            case READY -> ready(engine, changes);
             case FAILED -> LiveStatus.failed(problem(engine));
         };
     }
 
-    private static LiveStatus ready(ChangesState changes)
+    private static LiveStatus ready(EngineStatus engine, ChangesState changes)
     {
-        return changes.leftOut() <= 0 ? LiveStatus.READY : new LiveStatus(LiveStatus.Kind.READY,
-            IssuesMessages.format(IssuesMessages.Live_LeftOut, changes.analysed(), changes.modules()));
+        List<String> notes = new ArrayList<>();
+        if (engine.localRules())
+        {
+            notes.add(IssuesMessages.Live_LocalRules);
+        }
+        if (changes.leftOut() > 0)
+        {
+            notes.add(IssuesMessages.format(IssuesMessages.Live_LeftOut, changes.analysed(), changes.modules()));
+        }
+        return notes.isEmpty() ? LiveStatus.READY
+            : new LiveStatus(LiveStatus.Kind.READY, String.join(". ", notes)); //$NON-NLS-1$
     }
 
     private static String installing(EngineStatus engine)

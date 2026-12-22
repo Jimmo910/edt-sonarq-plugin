@@ -10,8 +10,8 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * The state of the live analysis of the changed modules.
  *
  * @param kind the state, not {@code null}
- * @param note one sentence for the user, or {@code null}: why it failed or does not run, what is being prepared, or how
- *     many of the changed modules are analysed when there are too many
+ * @param note a text for the user, or {@code null}: why it failed or does not run, what is being prepared, or why a
+ *     working analysis says less than usual, for example because there are too many changed modules
  */
 public record LiveStatus(Kind kind, String note)
 {

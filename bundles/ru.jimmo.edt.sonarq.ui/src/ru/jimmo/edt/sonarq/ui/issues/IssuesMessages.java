@@ -142,6 +142,7 @@ public final class IssuesMessages extends NLS
     public static String Live_Installing;
     public static String Live_InstallingStart;
     public static String Live_LeftOut;
+    public static String Live_LocalRules;
     public static String Live_OtherProject;
     public static String Live_Restarting;
     public static String Origin_Check;

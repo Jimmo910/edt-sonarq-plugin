@@ -63,7 +63,7 @@ final class PagePresenter
         boolean live = input.live().kind() == LiveStatus.Kind.READY;
         if (live && input.live().note() != null)
         {
-            // Some modules are left out.
+            // Some modules are left out, or the rules are not those of the server.
             return false;
         }
         // There is nothing to analyse in a deleted module.

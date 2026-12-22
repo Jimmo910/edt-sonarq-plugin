@@ -137,6 +137,9 @@ public final class ProjectSession
 
     private boolean publishing;
 
+    /** How many changes of the issues have to arrive in {@link #snapshot} before the state is published. */
+    private int awaitedIssues;
+
     /**
      * Creates a session that does nothing until {@link #start} is called.
      *
@@ -269,7 +272,7 @@ public final class ProjectSession
     {
         post(() ->
         {
-            lists.cancel();
+            lists.cancelLoad();
             check.cancel();
         });
     }
@@ -755,6 +758,7 @@ public final class ProjectSession
         {
             scan.request();
         }
+        awaitIssues();
     }
 
     private void updatePermissions()
@@ -857,6 +861,7 @@ public final class ProjectSession
             lists.checkoutChanged(head.branch());
             check.checkoutChanged();
             modules.restart();
+            awaitIssues();
             if (!active)
             {
                 lists.showCached();
@@ -901,6 +906,7 @@ public final class ProjectSession
     private void setLayers(Map<Layer, OldTexts> layers)
     {
         modules.setLayers(layers);
+        awaitIssues();
     }
 
     private void workChanged()
@@ -920,6 +926,20 @@ public final class ProjectSession
         });
     }
 
+    /**
+     * Publishes nothing until the issues changed by the running task are in {@link #snapshot}. They come by way of the
+     * other lane, and until then the issues of one branch or project would stand beside the name of another.
+     */
+    private void awaitIssues()
+    {
+        awaitedIssues++;
+        issuesLane.execute(() -> lane.execute(() ->
+        {
+            awaitedIssues--;
+            stateChanged();
+        }));
+    }
+
     /** Publishes once for all changes of the running task. */
     private void stateChanged()
     {
@@ -933,6 +953,10 @@ public final class ProjectSession
     private void publish()
     {
         publishing = false;
+        if (awaitedIssues > 0)
+        {
+            return;
+        }
         SessionState state = new SessionState(host.name(),
             surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(),
             binding.kind() == BindingState.Kind.WITHOUT_SERVER ? check.list() : lists.list(), modules.state(),
