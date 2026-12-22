@@ -205,7 +205,7 @@ public class AnalysisJobTest
     }
 
     /** A job with a scripted git branch and a scanner that only records what it was asked to upload. */
-    private final class RecordingJob extends AnalysisJob
+    private class RecordingJob extends AnalysisJob
     {
         RecordingJob(AnalysisRequest request)
         {
