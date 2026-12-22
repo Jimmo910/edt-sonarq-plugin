@@ -40,7 +40,7 @@ import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 public class SettingsPicturesTest
 {
     private static final SettingsValues VALUES = new SettingsValues("https://sonar.example.com", false, 30, true,
-        BslUpdateChannel.STABLE, "", 4, true, true, true, 15, AnalysisLaunchMode.LOCAL_AUTO, "", "", "");
+        BslUpdateChannel.STABLE, "", 4, true, true, true, true, 15, AnalysisLaunchMode.LOCAL_AUTO, "", "", "");
 
     private RussianTexts russian;
 
@@ -143,8 +143,9 @@ public class SettingsPicturesTest
     {
         SettingsForm form = form();
         SettingsValues alone = new SettingsValues("", true, 30, true, BslUpdateChannel.FIXED, "/opt/bsl", 8, false,
-            false, false, 5, AnalysisLaunchMode.CI_TRIGGER, "", "https://ci.example.com", "-X");
+            false, false, false, 5, AnalysisLaunchMode.CI_TRIGGER, "", "https://ci.example.com", "-X");
         form.show(alone);
+        form.refuseEdtProblems();
         assertEquals(alone, form.values());
         form.showEngineDetails();
         shoot("63-settings-without-server", 620, 760);

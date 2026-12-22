@@ -13,7 +13,7 @@ import java.util.Deque;
 import java.util.List;
 
 /** Runs everything in the thread of the test, when the test says so, with a clock that only the test moves. */
-final class ManualScheduler implements SessionScheduler
+public final class ManualScheduler implements SessionScheduler
 {
     private static final int TOO_MANY = 100_000;
 
@@ -49,13 +49,13 @@ final class ManualScheduler implements SessionScheduler
     }
 
     /** Runs all tasks, and the timers that are due now, until nothing is left. */
-    void run()
+    public void run()
     {
         advance(0);
     }
 
     /** Moves the clock, running every timer at its time. A running task may call it too: then others overtake it. */
-    void advance(long millis)
+    public void advance(long millis)
     {
         long end = now() + millis;
         runTasks();
@@ -72,7 +72,7 @@ final class ManualScheduler implements SessionScheduler
         }
     }
 
-    synchronized int timers()
+    public synchronized int timers()
     {
         return timers.size();
     }
