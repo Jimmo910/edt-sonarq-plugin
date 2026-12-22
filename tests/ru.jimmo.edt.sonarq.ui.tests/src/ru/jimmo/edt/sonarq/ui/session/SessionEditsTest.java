@@ -86,6 +86,52 @@ public class SessionEditsTest
     }
 
     @Test
+    public void theOriginOfAFileMovedBeforeItsFirstEditIsKnown()
+    {
+        edits.gitTold(NOTHING, Set.of());
+        edits.changedOnDisk(move("a.bsl", "b.bsl"));
+        edits.changedOnDisk(move("b.bsl", "c.bsl"));
+        assertEquals("a move alone is no edit", Map.of(), edits.all());
+        edits.saved("c.bsl");
+        edits.gitTold(NO_GIT, Set.of());
+        assertEquals(new LocalChange("c.bsl", Kind.RENAMED, "a.bsl"), edits.all().get("c.bsl"));
+    }
+
+    @Test
+    public void theOriginGitToldIsKnownAfterItFails()
+    {
+        LocalChange renamed = new LocalChange("b.bsl", Kind.RENAMED, "a.bsl");
+        LocalChange early = new LocalChange("d.bsl", Kind.RENAMED, "c.bsl");
+        edits.saved("d.bsl");
+        edits.gitTold(new LocalChanges(null, "abc", Map.of("b.bsl", renamed, "d.bsl", early)), Set.of());
+        edits.saved("b.bsl");
+        edits.gitTold(NO_GIT, Set.of());
+        assertEquals(Map.of("b.bsl", renamed, "d.bsl", early), edits.all());
+    }
+
+    @Test
+    public void originsAreForgottenAfterACheckoutADeletionAndAnAnswerOfGit()
+    {
+        edits.changedOnDisk(move("a.bsl", "b.bsl"));
+        edits.checkoutChanged();
+        edits.saved("b.bsl");
+        edits.changedOnDisk(move("c.bsl", "d.bsl"));
+        edits.gitTold(NOTHING, Set.of());
+        edits.saved("d.bsl");
+        edits.changedOnDisk(move("e.bsl", "f.bsl"));
+        edits.changedOnDisk(FileChanges.deleted("f.bsl"));
+        edits.saved("f.bsl");
+        edits.changedOnDisk(move("g.bsl", "h.bsl"));
+        edits.gitTold(NOTHING, Set.of("g.bsl", "h.bsl"));
+        edits.saved("h.bsl");
+        for (String path : Set.of("b.bsl", "d.bsl", "f.bsl"))
+        {
+            assertEquals(new LocalChange(path, Kind.MODIFIED, path), edits.all().get(path));
+        }
+        assertEquals("git may have missed it", "g.bsl", edits.all().get("h.bsl").oldPath());
+    }
+
+    @Test
     public void aRenameOnlyGitNoticedIsFollowedToo()
     {
         edits.saved("a.bsl");

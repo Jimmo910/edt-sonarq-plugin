@@ -518,6 +518,24 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aModuleMovedBeforeItsFirstEditKeepsItsIssuesWhenGitFails() throws Exception
+    {
+        kit.activate();
+        String moved = "src/CommonModules/Moved/Module.bsl";
+        kit.repository.write(moved, SessionKit.TEXT);
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(new FileChanges(Set.of(), Set.of(), Map.of(moved, SessionKit.A), true));
+        kit.scan();
+        kit.session.editorChanged(moved, SessionKit.TEXT, false);
+        kit.edit(moved, MORE);
+        kit.session.editorChanged(moved, MORE, false);
+        kit.save(moved, MORE);
+        loseGit();
+        assertEquals(Set.of(moved), edited());
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(moved));
+    }
+
+    @Test
     public void withoutGitAnyNumberOfModulesIsShownAndTheRestIsCounted() throws Exception
     {
         kit.create(kit.scheduler, 2);
