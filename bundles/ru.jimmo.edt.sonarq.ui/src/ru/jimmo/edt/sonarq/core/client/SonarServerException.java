@@ -20,7 +20,7 @@ public class SonarServerException extends Exception
 
     private final int statusCode;
 
-    private final String redirectTarget;
+    private final String subject;
 
     /**
      * Creates an exception for an HTTP error response.
@@ -57,12 +57,12 @@ public class SonarServerException extends Exception
     }
 
     private SonarServerException(FailureKind kind, int statusCode, String message, Throwable cause,
-        String redirectTarget)
+        String subject)
     {
         super(describe(kind, statusCode, message, cause), cause);
         this.kind = kind;
         this.statusCode = statusCode;
-        this.redirectTarget = redirectTarget;
+        this.subject = subject;
     }
 
     /**
@@ -76,6 +76,20 @@ public class SonarServerException extends Exception
     static SonarServerException redirected(int statusCode, String redirectTarget, String message)
     {
         return new SonarServerException(FailureKind.REDIRECTED, statusCode, message, null, redirectTarget);
+    }
+
+    /**
+     * Creates an exception for a connection that failed because of the proxy or of the certificate.
+     *
+     * @param kind the failure kind, not {@code null}
+     * @param subject what the text for the user names, see {@link #getSubject()}, not {@code null}
+     * @param message the error message, not {@code null}
+     * @param cause the underlying failure, may be {@code null}
+     * @return the exception, never {@code null}
+     */
+    public static SonarServerException about(FailureKind kind, String subject, String message, Throwable cause)
+    {
+        return new SonarServerException(kind, 0, message, cause, subject);
     }
 
     /**
@@ -99,13 +113,14 @@ public class SonarServerException extends Exception
     }
 
     /**
-     * Returns the base URL the configured address redirects to.
+     * Returns what the text for the user names besides the kind: the base URL a redirect leads to, the proxy, or the
+     * issuer, the date or the hosts of a certificate.
      *
-     * @return the base URL, empty unless the kind is {@link FailureKind#REDIRECTED}
+     * @return the name, empty when there is none, never {@code null}
      */
-    public String getRedirectTarget()
+    public String getSubject()
     {
-        return redirectTarget;
+        return subject;
     }
 
     /** The JDK reports, for example, an unresolvable host by an exception with no message at all. */

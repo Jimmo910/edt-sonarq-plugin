@@ -25,10 +25,12 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -42,6 +44,8 @@ import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.ResultPage;
+import ru.jimmo.edt.sonarq.core.net.ConnectionException;
+import ru.jimmo.edt.sonarq.core.net.Network;
 
 /**
  * {@link ISonarServerClient} implementation on top of {@link java.net.http.HttpClient}.
@@ -86,6 +90,10 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
     private final SonarConnection connection;
     private final HttpClient http;
     private final Duration callLimit;
+
+    /** The last failure of each kind that came from the connection, see {@link SonarHttpClients#lastFailure}. */
+    private final Map<FailureKind, SonarServerException> connectionFailures = new ConcurrentHashMap<>();
+
     private volatile boolean useBasicAuth;
     private volatile boolean closed;
 
@@ -96,7 +104,19 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     public SonarHttpClient(SonarConnection connection)
     {
-        this(connection, Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(CALL_LIMIT_FACTOR));
+        this(connection, Network.current());
+    }
+
+    /**
+     * Creates a client for the given connection and network settings that may not be saved yet.
+     *
+     * @param connection the connection settings, not {@code null}
+     * @param network sets up the connections, not {@code null}
+     */
+    public SonarHttpClient(SonarConnection connection, Network network)
+    {
+        this(connection, network,
+            Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(CALL_LIMIT_FACTOR));
     }
 
     /**
@@ -107,8 +127,13 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     SonarHttpClient(SonarConnection connection, Duration callLimit)
     {
+        this(connection, Network.current(), callLimit);
+    }
+
+    private SonarHttpClient(SonarConnection connection, Network network, Duration callLimit)
+    {
         this.connection = connection;
-        this.http = newHttpClient(connection);
+        this.http = newHttpClient(connection, network);
         this.callLimit = callLimit;
     }
 
@@ -124,18 +149,20 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      * refuses to downgrade an {@code https} URL to plain {@code http}, so a redirect can never silently move
      * the request - and its {@code Authorization: Bearer <token>} header - onto an unencrypted connection.
      *
+     * <p>The time for the connection is a little shorter than the timeout of the request, so that a silent proxy
+     * is reported as such and not as a silent server.
+     *
      * <p>Package-private so the headless test fragment can assert the policy without reaching into the
      * instance field.
      *
      * @param connection the connection settings, not {@code null}
+     * @param network sets up the connections, not {@code null}
      * @return the configured client, never {@code null}
      */
-    static HttpClient newHttpClient(SonarConnection connection)
+    static HttpClient newHttpClient(SonarConnection connection, Network network)
     {
-        return HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(connection.timeoutSeconds()))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+        return network.newHttpClient(Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(3).dividedBy(4),
+            HttpClient.Redirect.NORMAL);
     }
 
     /**
@@ -588,7 +615,25 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         return new SonarServerException(FailureKind.INTERRUPTED, "The request was interrupted", e); //$NON-NLS-1$
     }
 
-    private static SonarServerException transportFailure(URI uri, Throwable cause)
+    /**
+     * Returns the last failure of a kind, for those who only know the kind.
+     *
+     * @param kind the kind, not {@code null}
+     * @return the failure, or empty when no connection of this client has failed so
+     */
+    Optional<SonarServerException> lastFailure(FailureKind kind)
+    {
+        return Optional.ofNullable(connectionFailures.get(kind));
+    }
+
+    private SonarServerException transportFailure(URI uri, Throwable cause)
+    {
+        SonarServerException failure = describe(uri, cause);
+        connectionFailures.put(failure.getKind(), failure);
+        return failure;
+    }
+
+    private static SonarServerException describe(URI uri, Throwable cause)
     {
         if (hasCause(cause, URISyntaxException.class))
         {
@@ -597,7 +642,8 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
                 "Redirect to a malformed address: " + withoutSecrets(uri), null); //$NON-NLS-1$
         }
         String detail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-        return new SonarServerException(kindOf(cause),
+        ConnectionException known = ConnectionException.in(cause);
+        return SonarServerException.about(kindOf(cause), known != null ? known.subject() : "", //$NON-NLS-1$
             SecretScrubber.scrub(detail) + ": " + withoutSecrets(uri), cause); //$NON-NLS-1$
     }
 
@@ -612,6 +658,11 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
      */
     static FailureKind kindOf(Throwable failure)
     {
+        ConnectionException known = ConnectionException.in(failure);
+        if (known != null)
+        {
+            return known.kind();
+        }
         if (hasCause(failure, HttpTimeoutException.class))
         {
             return FailureKind.TIMEOUT;

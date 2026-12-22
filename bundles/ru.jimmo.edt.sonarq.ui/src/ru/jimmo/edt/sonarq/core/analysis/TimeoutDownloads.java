@@ -8,29 +8,26 @@ package ru.jimmo.edt.sonarq.core.analysis;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URL;
-import java.net.URLConnection;
+
+import ru.jimmo.edt.sonarq.core.net.ConnectionException;
+import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 
 /**
  * Opens an HTTP(S) download stream with bounded connect and read timeouts.
  *
  * <p>Used as the {@link DownloadFunction} for the managed analyzer downloads (the SonarScanner CLI and the
- * BSL Language Server distribution). A bare {@code URL.openStream()} inherits the JVM default of no
- * timeout, so a stalled connection or a server that accepts the connection but never sends data would hang
- * the download forever, with cancellation only observable between archive entries. Bounding both phases
- * lets a wedged download fail with an {@link IOException} instead.
+ * BSL Language Server distribution). Those who report a failed download show its message, so a problem with the proxy
+ * or the certificate is explained in it in the language of the user.
  */
 public final class TimeoutDownloads
 {
-    private static final int CONNECT_TIMEOUT_MILLIS = 30_000;
-    private static final int READ_TIMEOUT_MILLIS = 60_000;
-
     private TimeoutDownloads()
     {
     }
 
     /**
-     * Opens a stream over the given URL with connect and read timeouts applied.
+     * Opens a stream over the given URL, see {@link Network#open(String)}.
      *
      * @param url the download URL, not {@code null}
      * @return the response body stream, never {@code null}
@@ -38,9 +35,13 @@ public final class TimeoutDownloads
      */
     public static InputStream open(String url) throws IOException
     {
-        URLConnection connection = new URL(url).openConnection();
-        connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
-        connection.setReadTimeout(READ_TIMEOUT_MILLIS);
-        return connection.getInputStream();
+        try
+        {
+            return Network.current().open(url);
+        }
+        catch (ConnectionException e)
+        {
+            throw ServerFailureMessages.inWords(e);
+        }
     }
 }

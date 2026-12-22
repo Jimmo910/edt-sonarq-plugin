@@ -17,6 +17,7 @@ import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
+import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.serverdata.LoadedIssues;
 import ru.jimmo.edt.sonarq.core.serverdata.LoadedLayer;
@@ -505,6 +506,13 @@ final class ServerLists
         Platform.getLog(ServerLists.class).error(failure.getMessage(), failure);
     }
 
+    /** What the client remembers about a failure of the connection, for the details dialog. */
+    private static String lastDetail(FailureKind kind)
+    {
+        return kind == null ? null
+            : SonarHttpClients.lastFailure(kind).map(SonarServerException::getMessage).orElse(null);
+    }
+
     private void failed(Run ended, FailureKind kind, String detail)
     {
         if (ended.baseline != null)
@@ -513,7 +521,7 @@ final class ServerLists
             context.issues().failRefresh(ended.mergeRequest);
         }
         profileFailed();
-        list = ListState.finished(kind, true, detail);
+        list = ListState.finished(kind, true, detail != null ? detail : lastDetail(kind));
         planRetry(kind);
     }
 
@@ -547,7 +555,8 @@ final class ServerLists
             mergeRequestTaken = accept(ended.cache, Layer.MERGE_REQUEST, ended.mergeRequest, loaded.mergeRequest());
             failure = failure != null ? failure : loaded.mergeRequest().failure();
         }
-        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken, null);
+        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken,
+            lastDetail(failure));
         planRetry(failure);
         listener.layersChanged(Map.copyOf(layers));
         if (ended.next != null)
@@ -638,9 +647,11 @@ final class ServerLists
         return switch (failure)
         {
             case UNKNOWN_HOST, CONNECTION_REFUSED, TIMEOUT, TLS, NETWORK, RATE_LIMITED, SERVER_ERROR, NOT_SONARQUBE,
-                OTHER -> true;
+                PROXY_UNREACHABLE, PROXY_REFUSED, CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED,
+                CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> true;
+            // A wrong password that is sent again and again may lock the account.
             case INVALID_URL, URL_WITH_CREDENTIALS, INVALID_TOKEN, INTERRUPTED, REDIRECTED, UNAUTHORIZED, FORBIDDEN,
-                NOT_FOUND, REJECTED -> false;
+                NOT_FOUND, REJECTED, PROXY_AUTHENTICATION, PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_SOCKS -> false;
         };
     }
 

@@ -166,10 +166,12 @@ public final class SessionViewMapper
     {
         ConnectionStatus.Kind kind = switch (failure)
         {
-            case UNKNOWN_HOST, CONNECTION_REFUSED, TIMEOUT, NETWORK -> ConnectionStatus.Kind.UNREACHABLE;
+            case UNKNOWN_HOST, CONNECTION_REFUSED, TIMEOUT, NETWORK, PROXY_UNREACHABLE, PROXY_AUTHENTICATION,
+                PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_REFUSED, PROXY_SOCKS -> ConnectionStatus.Kind.UNREACHABLE;
             case INVALID_TOKEN, UNAUTHORIZED -> ConnectionStatus.Kind.DENIED;
             case INVALID_URL, URL_WITH_CREDENTIALS, TLS, INTERRUPTED, REDIRECTED, FORBIDDEN, NOT_FOUND, RATE_LIMITED,
-                REJECTED, SERVER_ERROR, NOT_SONARQUBE, OTHER -> ConnectionStatus.Kind.FAILED;
+                REJECTED, SERVER_ERROR, NOT_SONARQUBE, CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED,
+                CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> ConnectionStatus.Kind.FAILED;
         };
         return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure));
     }

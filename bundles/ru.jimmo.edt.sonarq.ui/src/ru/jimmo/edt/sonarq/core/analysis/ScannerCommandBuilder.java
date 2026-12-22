@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
+import ru.jimmo.edt.sonarq.core.net.Network;
 
 /** Assembles the SonarScanner CLI command line and environment for an analysis run. */
 public final class ScannerCommandBuilder
@@ -35,7 +36,8 @@ public final class ScannerCommandBuilder
      * Builds the scanner invocation.
      *
      * <p>The authentication token is passed only through the {@code SONAR_TOKEN} environment
-     * variable and never appears on the command line.
+     * variable and never appears on the command line. The same goes for the proxy with its password and
+     * the additional certificates. May take time, because the proxy settings are read.
      *
      * @param scannerExecutable the scanner executable, not {@code null}
      * @param connection the server connection providing host URL and token, not {@code null}
@@ -66,6 +68,10 @@ public final class ScannerCommandBuilder
         Map<String, String> environment = new LinkedHashMap<>();
         environment.put("SONAR_TOKEN", connection.token()); //$NON-NLS-1$
         environment.put("JAVA_HOME", System.getProperty("java.home")); //$NON-NLS-1$ //$NON-NLS-2$
+        // Beside the working directory: the scanner empties that one.
+        Path storeFolder = workDir.resolveSibling(""); //$NON-NLS-1$
+        environment.putAll(Network.current().scannerEnvironment(connection.baseUrl(), storeFolder, System.getenv(),
+            extraArgs == null ? "" : extraArgs)); //$NON-NLS-1$
 
         return new ScannerLaunch(command, environment, baseDir);
     }

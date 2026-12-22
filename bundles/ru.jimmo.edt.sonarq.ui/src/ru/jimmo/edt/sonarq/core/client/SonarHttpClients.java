@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.core.client;
 
+import java.util.Optional;
+
 /**
  * Hands out the shared {@link SonarHttpClient} of a connection configuration, so a client - and the JDK
  * {@link java.net.http.HttpClient} with the selector thread and connection pool it owns - is created once per
@@ -51,6 +53,18 @@ public final class SonarHttpClients
         currentConnection = connection;
         currentClient = new SonarHttpClient(connection);
         return currentClient;
+    }
+
+    /**
+     * Returns the last connection failure of a kind of the shared client. The states of the sessions keep only the
+     * kind; this has the names for the text, for example the issuer of a certificate.
+     *
+     * @param kind the kind, not {@code null}
+     * @return the failure, or empty when it is not known
+     */
+    public static synchronized Optional<SonarServerException> lastFailure(FailureKind kind)
+    {
+        return currentClient == null ? Optional.empty() : currentClient.lastFailure(kind);
     }
 
     /**

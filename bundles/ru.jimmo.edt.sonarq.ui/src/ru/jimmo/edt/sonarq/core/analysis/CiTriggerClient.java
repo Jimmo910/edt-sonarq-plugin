@@ -15,6 +15,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
+import ru.jimmo.edt.sonarq.core.net.ConnectionException;
+import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
+
 /**
  * Triggers an external CI pipeline by sending an empty-body POST request to a webhook URL.
  *
@@ -47,9 +51,7 @@ public final class CiTriggerClient implements ICiTrigger
     public CiTriggerClient(int timeoutSeconds)
     {
         this.timeoutSeconds = timeoutSeconds;
-        this.http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(timeoutSeconds))
-            .build();
+        this.http = Network.current().newHttpClient(Duration.ofSeconds(timeoutSeconds), HttpClient.Redirect.NEVER);
     }
 
     /**
@@ -81,8 +83,14 @@ public final class CiTriggerClient implements ICiTrigger
         {
             requestBuilder.header(AUTHORIZATION_HEADER, secretHeader);
         }
-        HttpResponse<Void> response = http.send(requestBuilder.build(), HttpResponse.BodyHandlers.discarding());
-        return response.statusCode();
+        try
+        {
+            return http.send(requestBuilder.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
+        catch (ConnectionException e)
+        {
+            throw ServerFailureMessages.inWords(e);
+        }
     }
 
     /**
