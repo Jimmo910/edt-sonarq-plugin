@@ -72,6 +72,12 @@ public class OpenEditorsTest
             {
                 log.add("*" + document.file().getName());
             }
+
+            @Override
+            public void activated(EditorDocument document)
+            {
+                log.add("!" + document.file().getName());
+            }
         });
     }
 
@@ -157,6 +163,53 @@ public class OpenEditorsTest
         two.dirty = false;
         fire(IEditorPart.PROP_DIRTY);
         assertFalse(unsaved.contains(first));
+    }
+
+    @Test
+    public void theActiveModuleIsToldAlsoToALaterListener()
+    {
+        editors.activated(part, editor);
+        assertTrue("it was never shown", log.isEmpty());
+        shown.put(editor, new FakeEditor(first, ""));
+        editors.shown(part, editor);
+        editors.activated(part, editor);
+        assertEquals(List.of("+a.bsl", "!a.bsl"), log);
+
+        assertEquals(List.of("opened", "activated"), eventsOfANewListener());
+        editors.closed(part);
+        assertEquals(List.of(), eventsOfANewListener());
+    }
+
+    private List<String> eventsOfANewListener()
+    {
+        List<String> events = new ArrayList<>();
+        editors.addListener(new OpenEditors.Listener()
+        {
+            @Override
+            public void opened(EditorDocument document)
+            {
+                events.add("opened");
+            }
+
+            @Override
+            public void closed(EditorDocument document)
+            {
+                // Not of interest here.
+            }
+
+            @Override
+            public void dirtyChanged(EditorDocument document)
+            {
+                // Not of interest here.
+            }
+
+            @Override
+            public void activated(EditorDocument document)
+            {
+                events.add("activated");
+            }
+        });
+        return List.copyOf(events);
     }
 
     private void fire(int property)

@@ -35,6 +35,9 @@ public final class OpenEditors
     /** The text editors seen so far in every part of the workbench. */
     private final Map<Object, Map<ITextEditor, Entry>> parts = new IdentityHashMap<>();
 
+    /** The module the user worked in last, {@code null} when it is not open any more. */
+    private EditorDocument active;
+
     /**
      * @param documents gives the module an editor shows now, or {@code null}, not {@code null}
      */
@@ -52,7 +55,7 @@ public final class OpenEditors
     }
 
     /**
-     * Adds a listener and tells it about all modules open now.
+     * Adds a listener and tells it about all modules open now and the active one.
      *
      * @param listener the listener, not {@code null}
      */
@@ -60,6 +63,10 @@ public final class OpenEditors
     {
         listeners.add(listener);
         documents().forEach(listener::opened);
+        if (active != null)
+        {
+            listener.activated(active);
+        }
     }
 
     /**
@@ -100,6 +107,23 @@ public final class OpenEditors
     {
         parts.computeIfAbsent(part, key -> new HashMap<>())
             .computeIfAbsent(editor, Entry::new).refresh();
+    }
+
+    /**
+     * Records that the user works in a text editor now.
+     *
+     * @param part the part, not {@code null}
+     * @param editor the text editor recorded by {@link #shown}, not {@code null}
+     */
+    void activated(Object part, ITextEditor editor)
+    {
+        Entry entry = parts.getOrDefault(part, Map.of()).get(editor);
+        if (entry != null && entry.document != null)
+        {
+            EditorDocument module = entry.document;
+            active = module;
+            List.copyOf(listeners).forEach(listener -> listener.activated(module));
+        }
     }
 
     /**
@@ -146,6 +170,15 @@ public final class OpenEditors
          * @param editor the module that got unsaved changes or was saved, not {@code null}
          */
         void dirtyChanged(EditorDocument editor);
+
+        /**
+         * @param editor the module the user works in now, already opened, not {@code null}. Nobody tells when the user
+         *     leaves it for something that is not a module
+         */
+        default void activated(EditorDocument editor)
+        {
+            // Most listeners treat all open modules alike.
+        }
     }
 
     /** One text editor and the module it shows. */
@@ -188,6 +221,7 @@ public final class OpenEditors
             document = null;
             if (closed != null)
             {
+                active = closed.equals(active) ? null : active;
                 List.copyOf(listeners).forEach(listener -> listener.closed(closed));
             }
         }

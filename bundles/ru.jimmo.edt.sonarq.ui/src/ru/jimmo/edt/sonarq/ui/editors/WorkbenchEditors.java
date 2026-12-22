@@ -48,6 +48,7 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         if (event.getSource() instanceof IWorkbenchPart part)
         {
             look(part);
+            activate(part);
         }
     };
 
@@ -150,6 +151,22 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         }
     }
 
+    /** Tells that the user works in the text editor the part shows now, if it shows one. */
+    private void activate(IWorkbenchPart part)
+    {
+        if (part instanceof IEditorPart)
+        {
+            guarded(() ->
+            {
+                ITextEditor editor = TextEditors.of(part);
+                if (editor != null)
+                {
+                    editors.activated(part, editor);
+                }
+            });
+        }
+    }
+
     private void look(IWorkbenchPartReference reference)
     {
         IWorkbenchPart part = reference.getPart(false);
@@ -206,6 +223,11 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     public void partActivated(IWorkbenchPartReference reference)
     {
         look(reference);
+        IWorkbenchPart part = reference.getPart(false);
+        if (part != null)
+        {
+            activate(part);
+        }
     }
 
     @Override

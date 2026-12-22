@@ -94,6 +94,16 @@ public final class PreferenceConstants
     /** The default {@link #PREF_BSL_LS_UPDATE_CHANNEL} value. */
     public static final String DEFAULT_BSL_LS_UPDATE_CHANNEL = UPDATE_CHANNEL_STABLE;
 
+    /** The preference key controlling whether changed modules are analysed live. On by default. */
+    public static final String PREF_LIVE_ANALYSIS = "liveAnalysis"; //$NON-NLS-1$
+
+    /**
+     * The preference key that turns on the project sessions ({@code ru.jimmo.edt.sonarq.ui.session}): they then load
+     * the issues, analyse changed modules and write the markers instead of the automatic refresh. Read once at the
+     * start of the plug-in. Off by default and without a control in the settings, as long as no view shows them.
+     */
+    public static final String PREF_PROJECT_SESSIONS = "projectSessions"; //$NON-NLS-1$
+
     private PreferenceConstants()
     {
     }

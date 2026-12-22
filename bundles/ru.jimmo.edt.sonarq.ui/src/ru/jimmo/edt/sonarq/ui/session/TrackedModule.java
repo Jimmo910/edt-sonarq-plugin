@@ -1,0 +1,187 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import ru.jimmo.edt.sonarq.core.merge.AnalysedFile;
+import ru.jimmo.edt.sonarq.core.merge.LiveAnalysis;
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
+import ru.jimmo.edt.sonarq.core.merge.SourceText;
+import ru.jimmo.edt.sonarq.core.scope.LocalChange;
+import ru.jimmo.edt.sonarq.core.serverdata.AnalysedText;
+import ru.jimmo.edt.sonarq.core.state.Layer;
+import ru.jimmo.edt.sonarq.ui.session.LayerTexts.OldText;
+
+/** What {@link ChangedModules} knows about one changed or open module. Used on the lane of the session only. */
+final class TrackedModule
+{
+    final String path;
+
+    /** How the file was changed, {@code null} when it was not. */
+    LocalChange change;
+
+    boolean deleted;
+
+    /** Whether the module is analysed live. */
+    boolean live;
+
+    /** The current text, {@code null} until it is read. */
+    SourceText text;
+
+    /** Whether the saved text has to be read. */
+    boolean textWanted;
+
+    /** Whether something is being read for this module. */
+    boolean reading;
+
+    /** The changed lines of {@link #text}, {@code null} when they are not known. */
+    Set<Integer> lines;
+
+    /** Whether the changed lines of {@link #text} were asked for. */
+    boolean linesKnown;
+
+    /** The live result of {@link #text}, or of an older text, {@code null} when there is none. */
+    LiveAnalysis result;
+
+    /** Whether the engine could not analyse {@link #text}. */
+    boolean failed;
+
+    private final Map<Layer, Old> olds = new EnumMap<>(Layer.class);
+
+    TrackedModule(String path)
+    {
+        this.path = path;
+    }
+
+    Old old(Layer layer)
+    {
+        return olds.get(layer);
+    }
+
+    void put(Layer layer, Old old)
+    {
+        olds.put(layer, old);
+    }
+
+    void forgetOld()
+    {
+        olds.clear();
+    }
+
+    void forgetOld(Layer layer)
+    {
+        olds.remove(layer);
+    }
+
+    Iterable<Old> olds()
+    {
+        return olds.values();
+    }
+
+    void setText(SourceText newText)
+    {
+        text = newText;
+        textWanted = false;
+        lines = null;
+        linesKnown = false;
+        failed = false;
+    }
+
+    /** Forgets everything an engine said. */
+    void forgetResults()
+    {
+        result = null;
+        failed = false;
+        olds.values().forEach(old ->
+        {
+            old.analysis = null;
+            old.failed = false;
+        });
+    }
+
+    void forgetFailures()
+    {
+        failed = false;
+        olds.values().forEach(old -> old.failed = false);
+    }
+
+    /**
+     * @return whether the current text was analysed completely
+     */
+    boolean hasResult()
+    {
+        return text != null && result != null && result.text().sameLines(text);
+    }
+
+    /**
+     * @return whether the current text is still to be analysed
+     */
+    boolean needsResult()
+    {
+        return text != null && !failed && !hasResult();
+    }
+
+    /**
+     * @return whether an analysed text cannot be read, so that the changed lines are needed
+     */
+    boolean lacksOldText()
+    {
+        return olds.values().stream().anyMatch(old -> old.text.state() == AnalysedText.State.UNAVAILABLE);
+    }
+
+    /** The module as the analysis of one list saw it. */
+    static final class Old
+    {
+        /** The list it was read for. */
+        final LayerTexts source;
+
+        final OldText text;
+
+        LiveAnalysis analysis;
+
+        /** Whether the engine could not analyse it. */
+        boolean failed;
+
+        Old(LayerTexts source, OldText text)
+        {
+            this.source = Objects.requireNonNull(source);
+            this.text = Objects.requireNonNull(text);
+        }
+
+        boolean hasText(SourceText other)
+        {
+            return text.text() != null && text.text().sameLines(other);
+        }
+
+        boolean needsAnalysis()
+        {
+            return text.text() != null && analysis == null && !failed;
+        }
+
+        /**
+         * @param live whether the module is analysed live
+         * @return the file for the store, never {@code null}
+         */
+        AnalysedFile toAnalysed(boolean live)
+        {
+            String analysisId = source.analysisId();
+            return switch (text.state())
+            {
+                case ABSENT -> AnalysedFile.absent(text.path(), analysisId);
+                case UNAVAILABLE -> AnalysedFile.unavailable(text.path(), analysisId);
+                case PRESENT -> live && analysis != null
+                    ? AnalysedFile.analysed(text.path(), analysisId, analysis)
+                    : AnalysedFile.withText(text.path(), analysisId, text.text(),
+                        !live ? LiveState.NOT_ANALYSED : failed ? LiveState.FAILED : LiveState.PENDING);
+            };
+        }
+    }
+}

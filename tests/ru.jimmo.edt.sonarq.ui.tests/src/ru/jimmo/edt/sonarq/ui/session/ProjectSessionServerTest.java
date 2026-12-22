@@ -1,0 +1,391 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
+import ru.jimmo.edt.sonarq.core.binding.BindingConfidence;
+import ru.jimmo.edt.sonarq.core.binding.BindingEvidence;
+import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
+import ru.jimmo.edt.sonarq.core.binding.PrefixCheck;
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
+import ru.jimmo.edt.sonarq.core.serverdata.UnknownScopeReason;
+import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
+import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
+import ru.jimmo.edt.sonarq.ui.session.FakeSonar.Issue;
+import ru.jimmo.edt.sonarq.ui.session.FakeSonar.MergeRequest;
+import ru.jimmo.edt.sonarq.ui.settings.BindingResolution;
+
+/** Tests for the binding, the start and the refresh of a {@link ProjectSession}. */
+public class ProjectSessionServerTest
+{
+    private static final String SEARCH = "/api/issues/search";
+
+    private static final long RETRY = 60_000;
+
+    private SessionKit kit;
+
+    @Before
+    public void setUp() throws Exception
+    {
+        kit = new SessionKit();
+    }
+
+    @After
+    public void tearDown()
+    {
+        kit.close();
+    }
+
+    @Test
+    public void loadsTheListOfTheServer()
+    {
+        List<ListState> states = new ArrayList<>();
+        kit.session.addListener((state, issues) -> states.add(state.list()));
+        kit.activate();
+
+        SessionState state = kit.session.state();
+        assertEquals(BindingState.Kind.BOUND, state.binding().kind());
+        assertEquals(ListState.Kind.LOADED, state.list().kind());
+        assertEquals("main", state.scope().scope().branch());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertTrue("the progress is told", states.stream().anyMatch(ListState::isLoading));
+        assertFalse(state.list().isLoading());
+        assertTrue(state.changes().calculated());
+        assertEquals("nothing is changed", 0, state.changes().modules());
+        assertEquals(OffReason.NO_CHANGES, state.engine().offReason());
+        assertEquals("nothing to analyse, so nothing is installed", 0, kit.engines.installations);
+    }
+
+    @Test
+    public void aPassiveSessionShowsTheCachedListWithoutAskingTheServer()
+    {
+        kit.activate();
+        kit.end();
+        int before = kit.sonar.http.requests().size();
+        kit.create(kit.scheduler, ChangedModules.LIMIT);
+
+        kit.session.start();
+        kit.scheduler.run();
+
+        assertEquals(ListState.Kind.CACHED, kit.session.state().list().kind());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertEquals(before, kit.sonar.http.requests().size());
+        assertFalse("git is left alone", kit.session.state().changes().calculated());
+
+        kit.sonar.put("main", new Issue("new", SessionKit.A, 2));
+        kit.activate();
+        assertEquals("the refresh replaces the cache", ListState.Kind.LOADED, kit.session.state().list().kind());
+        assertEquals(List.of("new@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void startsOfflineWithTheCacheAndTriesAgainWithPauses()
+    {
+        kit.activate();
+        kit.end();
+        kit.sonar.statuses.put("*", 500);
+        kit.create(kit.scheduler, ChangedModules.LIMIT);
+        kit.activate();
+
+        SessionState state = kit.session.state();
+        assertEquals(ListState.Kind.STALE, state.list().kind());
+        assertEquals(FailureKind.SERVER_ERROR, state.list().failure());
+        assertEquals(UnknownScopeReason.EDITION_UNKNOWN, state.scope().problem());
+        assertEquals("the scope of the last time stays", "main", state.scope().scope().branch());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertTrue(kit.session.issues().baseline().stale());
+        assertTrue("the changes are known without the server", state.changes().calculated());
+
+        long asked = attempts();
+        kit.scheduler.advance(RETRY - 1);
+        assertEquals(asked, attempts());
+        kit.scheduler.advance(1);
+        assertEquals(asked + 1, attempts());
+        kit.scheduler.advance(RETRY);
+        assertEquals("the pause grows", asked + 1, attempts());
+
+        kit.sonar.statuses.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("a request of the user does not wait", ListState.Kind.LOADED,
+            kit.session.state().list().kind());
+        assertFalse(kit.session.issues().baseline().stale());
+    }
+
+    private long attempts()
+    {
+        return kit.sonar.requests("/api/navigation/global");
+    }
+
+    @Test
+    public void aRefusedTokenIsNotTriedAgain()
+    {
+        kit.sonar.statuses.put("*", 401);
+        kit.activate();
+        assertEquals(FailureKind.UNAUTHORIZED, kit.session.state().list().failure());
+        long asked = attempts();
+        kit.scheduler.advance(24 * 60 * RETRY);
+        assertEquals(asked, attempts());
+    }
+
+    @Test
+    public void refreshesByTheTimerOfTheSettings()
+    {
+        kit.host.setRefresh(15 * RETRY);
+        kit.activate();
+        long loads = kit.sonar.requests(SEARCH);
+        kit.scheduler.advance(15 * RETRY);
+        assertEquals(loads + 1, kit.sonar.requests(SEARCH));
+        kit.scheduler.advance(15 * RETRY);
+        assertEquals(loads + 2, kit.sonar.requests(SEARCH));
+
+        kit.host.setRefresh(0);
+        kit.session.settingsChanged();
+        kit.scheduler.advance(60 * RETRY);
+        assertEquals(loads + 2, kit.sonar.requests(SEARCH));
+    }
+
+    @Test
+    public void aSecondRequestJoinsTheRunningLoad()
+    {
+        kit.activate();
+        long loads = kit.sonar.requests(SEARCH);
+        kit.session.refresh();
+        kit.session.refresh();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals(loads + 1, kit.sonar.requests(SEARCH));
+    }
+
+    @Test
+    public void anotherBranchBringsItsListAndDropsLocalState() throws Exception
+    {
+        kit.sonar.branches.add("other");
+        kit.sonar.put("other", new Issue("o3", SessionKit.A, 3));
+        kit.activate();
+        kit.save(SessionKit.B, "changed\n");
+        kit.scan();
+        assertEquals(1, kit.session.state().changes().modules());
+
+        kit.repository.write(SessionKit.B, SessionKit.TEXT);
+        kit.repository.branch("other");
+        kit.session.headMayHaveChanged();
+        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+
+        assertEquals("other", kit.session.state().scope().scope().branch());
+        assertEquals(List.of("o3@3"), kit.shown(SessionKit.A));
+        assertEquals(List.of(), kit.shown(SessionKit.B));
+        assertEquals(0, kit.session.state().changes().modules());
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+    }
+
+    @Test
+    public void aCommitOnlyLooksForChangesAgain() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.A, "MARK();\n");
+        kit.scan();
+        long loads = kit.sonar.requests(SEARCH);
+        int engines = kit.engines.engines.size();
+
+        kit.repository.commit();
+        kit.session.headMayHaveChanged();
+        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+
+        assertEquals("the list may have changed too", loads + 1, kit.sonar.requests(SEARCH));
+        assertEquals("the module differs from the base still", 1, kit.session.state().changes().modules());
+        assertEquals("the results stay", engines, kit.engines.engines.size());
+        assertFalse(kit.file(SessionKit.A).stale());
+    }
+
+    @Test
+    public void theMergeRequestOfTheBranchIsAdded()
+    {
+        kit.sonar.mergeRequests.add(new MergeRequest("7", "feature", "main"));
+        kit.sonar.put("!7", new Issue("mr", SessionKit.C, 2));
+        kit.activate();
+
+        assertEquals("7", kit.session.state().scope().scope().mergeRequest().key());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertEquals(List.of("mr@2"), kit.shown(SessionKit.C));
+
+        kit.sonar.mergeRequests.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("a closed one disappears", List.of(), kit.shown(SessionKit.C));
+    }
+
+    @Test
+    public void theUserChoosesBetweenSeveralMergeRequests()
+    {
+        kit.sonar.branches.add("next");
+        kit.sonar.mergeRequests.add(new MergeRequest("7", "feature", "main"));
+        kit.sonar.mergeRequests.add(new MergeRequest("8", "feature", "next"));
+        kit.sonar.put("!8", new Issue("mr", SessionKit.C, 2));
+        kit.activate();
+        assertEquals(2, kit.session.state().scope().candidates().size());
+        assertNull(kit.session.state().scope().scope().mergeRequest());
+
+        kit.session.chooseScope(new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
+        kit.scheduler.run();
+
+        assertEquals("next", kit.session.state().scope().scope().branch());
+        assertEquals(List.of("mr@2"), kit.shown(SessionKit.C));
+        assertTrue(kit.session.state().scope().candidates().isEmpty());
+    }
+
+    @Test
+    public void withDeniedCapabilitiesTheLastListStaysAndLiveAnalysisGoesOn() throws Exception
+    {
+        kit.activate();
+        kit.sonar.statuses.put("/api/project_branches/list", 403);
+        kit.session.refresh();
+        kit.scheduler.run();
+
+        SessionState state = kit.session.state();
+        assertEquals(UnknownScopeReason.BRANCHES_UNAVAILABLE, state.scope().problem());
+        assertEquals(FailureKind.FORBIDDEN, state.list().failure());
+        assertEquals(ListState.Kind.STALE, state.list().kind());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+
+        kit.save(SessionKit.A, SessionKit.TEXT + "MARK(2);\n");
+        kit.scan();
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void aSureBindingIsUsedWithoutQuestions()
+    {
+        kit.unbound();
+        kit.host.found = new BindingResolution(BindingResolution.Source.FOUND,
+            new ProjectBinding(FakeSonar.KEY, "", ""), null);
+        kit.activate();
+        assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+
+        // The binding was not stored, as when its prefix cannot be verified yet.
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("it is not searched for again", 1, kit.host.searches);
+        assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
+    }
+
+    @Test
+    public void aProposalWaitsForTheUser() throws Exception
+    {
+        propose();
+        kit.activate();
+        BindingState binding = kit.session.state().binding();
+        assertEquals(BindingState.Kind.PROPOSED, binding.kind());
+        assertEquals(FakeSonar.KEY, binding.proposal().projectKey());
+        kit.save(SessionKit.A, "MARK();\n");
+        kit.scan();
+        assertEquals("the list is not loaded", 0, kit.sonar.requests(SEARCH));
+        assertEquals("nothing is downloaded", 0, kit.engines.installations);
+        assertEquals(OffReason.NOT_BOUND, kit.session.state().engine().offReason());
+
+        kit.session.confirmBinding();
+        kit.scheduler.run();
+        assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
+        assertEquals(FakeSonar.KEY, kit.host.binding.projectKey());
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+    }
+
+    private void propose()
+    {
+        kit.unbound();
+        BindingProposal proposal = new BindingProposal(BindingConfidence.LIKELY, BindingEvidence.NAME, FakeSonar.KEY,
+            "Trade", new PrefixCheck(PrefixCheck.Outcome.PASSED, "", 3, 3),
+            List.of(new BindingCandidate(FakeSonar.KEY, "Trade", true)), List.of("trade"));
+        kit.host.found = new BindingResolution(BindingResolution.Source.UNRESOLVED, kit.host.binding, proposal);
+    }
+
+    @Test
+    public void theUserMayChooseAnotherProject()
+    {
+        propose();
+        kit.activate();
+        kit.session.chooseBinding("other-key");
+        kit.scheduler.run();
+        assertEquals("other-key", kit.session.state().binding().binding().projectKey());
+    }
+
+    @Test
+    public void withoutAnAddressNothingIsAsked()
+    {
+        kit.unbound();
+        kit.host.setServerUrl(null);
+        kit.activate();
+        assertEquals(BindingState.Kind.NOT_CONFIGURED, kit.session.state().binding().kind());
+        assertEquals(0, kit.host.searches);
+        assertTrue(kit.sonar.http.requests().isEmpty());
+    }
+
+    @Test
+    public void worksWithoutAServerWhenTheUserWantsIt() throws Exception
+    {
+        propose();
+        kit.activate();
+        kit.save(SessionKit.A, SessionKit.TEXT + "MARK(2);\n");
+        kit.scan();
+
+        kit.session.workWithoutServer(true);
+        kit.scheduler.run();
+
+        SessionState state = kit.session.state();
+        assertEquals(BindingState.Kind.WITHOUT_SERVER, state.binding().kind());
+        assertEquals(EngineStatus.Kind.READY, state.engine().kind());
+        assertEquals("there is nothing to compare with", List.of("live@2", "live@4"), kit.shown(SessionKit.A));
+        assertEquals(0, kit.sonar.requests(SEARCH));
+
+        kit.session.workWithoutServer(false);
+        kit.scheduler.run();
+        assertEquals(BindingState.Kind.PROPOSED, kit.session.state().binding().kind());
+        assertEquals(0, kit.engines.running());
+    }
+
+    @Test
+    public void anotherBindingStartsFromTheBeginning()
+    {
+        kit.activate();
+        kit.host.binding = new ProjectBinding("another", "", "");
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        assertEquals("another", kit.session.state().binding().binding().projectKey());
+        assertNull("the issues of the other project are gone", kit.file(SessionKit.A));
+        assertNotNull(kit.session.state().scope().scope());
+    }
+
+    @Test
+    public void theOpenFileIsPartOfTheState()
+    {
+        kit.activate();
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        kit.session.editorActivated(SessionKit.A);
+        kit.scheduler.run();
+        assertEquals(SessionKit.A, kit.session.state().openFile());
+        kit.session.editorClosed(SessionKit.A);
+        kit.scheduler.run();
+        assertNull(kit.session.state().openFile());
+    }
+}

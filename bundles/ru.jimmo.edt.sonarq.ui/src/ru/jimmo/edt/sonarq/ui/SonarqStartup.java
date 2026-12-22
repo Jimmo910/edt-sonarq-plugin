@@ -18,6 +18,7 @@ import org.eclipse.ui.PlatformUI;
 
 import ru.jimmo.edt.sonarq.ui.editors.WorkbenchEditors;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkerSynchronizer;
+import ru.jimmo.edt.sonarq.ui.session.SessionManager;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.sync.AutoSyncScheduler;
 
@@ -60,7 +61,11 @@ public final class SonarqStartup implements IStartup
         if (PlatformUI.isWorkbenchRunning())
         {
             IWorkbench workbench = PlatformUI.getWorkbench();
-            workbench.getDisplay().asyncExec(() -> WorkbenchEditors.start(workbench));
+            workbench.getDisplay().asyncExec(() ->
+            {
+                WorkbenchEditors.start(workbench);
+                SessionManager.start(workbench);
+            });
         }
     }
 
@@ -95,6 +100,7 @@ public final class SonarqStartup implements IStartup
             listener = null;
         }
         AutoSyncScheduler.stop();
+        SessionManager.stop();
         if (PlatformUI.isWorkbenchRunning() && !PlatformUI.getWorkbench().getDisplay().isDisposed())
         {
             PlatformUI.getWorkbench().getDisplay().asyncExec(WorkbenchEditors::stop);

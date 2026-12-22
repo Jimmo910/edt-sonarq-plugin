@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.core.suppress;
 
+import java.util.List;
+
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
@@ -19,7 +21,9 @@ import org.eclipse.jface.text.TextUtilities;
  */
 public final class BslSuppression
 {
-    private static final String SERVER_RULE_PREFIX = "bsl:"; //$NON-NLS-1$
+    /** The repositories whose rules the engine evaluates, as prefixes of rule keys. */
+    private static final List<String> SERVER_RULE_PREFIXES =
+        List.of("bsl:", "bsl-language-server:"); //$NON-NLS-1$ //$NON-NLS-2$
     private static final String COMMENT_SLASHES = "//"; //$NON-NLS-1$
     private static final String SUPPRESSION_MARKER = "BSLLS:"; //$NON-NLS-1$
     private static final String COMMENT_PREFIX = COMMENT_SLASHES + " " + SUPPRESSION_MARKER; //$NON-NLS-1$
@@ -31,19 +35,25 @@ public final class BslSuppression
     }
 
     /**
-     * Strips a leading {@code bsl:} server-mode prefix from a rule key.
+     * Strips the repository of the engine's rules from a rule key.
      *
-     * <p>Server-mode issues carry a language-prefixed rule key (e.g. {@code bsl:LineLength}), while
-     * local-analysis-mode issues already carry the bare BSL Language Server diagnostic key (e.g.
-     * {@code LineLength}) - the suppression comment always needs the bare key, regardless of which mode
-     * reported the issue.
+     * <p>The server names a rule with its repository (e.g. {@code bsl-language-server:LineLength}), while
+     * local-analysis-mode issues carry the bare BSL Language Server diagnostic key (e.g. {@code LineLength}) - the
+     * suppression comment always needs the bare key, regardless of which mode reported the issue.
      *
-     * @param ruleKey the rule key, bare or {@code bsl:}-prefixed, not {@code null}
-     * @return the key without a leading {@code bsl:}; {@code ruleKey} unchanged if it has none
+     * @param ruleKey the rule key, bare or with a repository, not {@code null}
+     * @return the key without the repository; {@code ruleKey} unchanged if it has none or one of another tool
      */
     public static String bareRuleKey(String ruleKey)
     {
-        return ruleKey.startsWith(SERVER_RULE_PREFIX) ? ruleKey.substring(SERVER_RULE_PREFIX.length()) : ruleKey;
+        for (String prefix : SERVER_RULE_PREFIXES)
+        {
+            if (ruleKey.startsWith(prefix))
+            {
+                return ruleKey.substring(prefix.length());
+            }
+        }
+        return ruleKey;
     }
 
     /**

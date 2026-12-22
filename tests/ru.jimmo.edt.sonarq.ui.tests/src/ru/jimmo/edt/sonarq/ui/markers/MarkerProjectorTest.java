@@ -221,11 +221,29 @@ public class MarkerProjectorTest
         unsaved.update(file, true);
 
         project(IssueSamples.file("a.bsl", TEXT, IssueSamples.live("new", 2, TEXT)));
-        assertEquals("the issues belong to the saved text, not to the one in the editor", Set.of("old"), keys(file));
+        assertEquals("a new marker waits, that of an issue that is gone does not", Set.of(), keys(file));
 
         unsaved.update(file, false);
         await();
         assertEquals(Set.of("new"), keys(file));
+    }
+
+    @Test
+    public void markersOfIssuesThatStayAreNotTouchedInAnEditedFile() throws Exception
+    {
+        IFile file = create("a.bsl", TEXT);
+        project(IssueSamples.file("a.bsl", TEXT, IssueSamples.live("stays", 1, TEXT),
+            IssueSamples.live("suppressed", 2, TEXT)));
+        long stays = marker(file, "stays").getId();
+        unsaved.update(file, true);
+
+        FileIssues issues = IssueSamples.file("a.bsl", "\n" + TEXT, IssueSamples.live("stays", 2, "\n" + TEXT));
+        project(issues);
+
+        assertEquals(Set.of("stays"), keys(file));
+        assertEquals(stays, marker(file, "stays").getId());
+        assertEquals("the place in the saved text", 1, marker(file, "stays").getAttribute(IMarker.LINE_NUMBER, -1));
+        assertFalse(projector.isWritten("a.bsl", issues));
     }
 
     @Test

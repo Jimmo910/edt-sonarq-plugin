@@ -24,6 +24,8 @@ public class BslSuppressionTest
     public void bareRuleKeyStripsServerPrefix()
     {
         assertEquals("LineLength", BslSuppression.bareRuleKey("bsl:LineLength"));
+        assertEquals("LineLength", BslSuppression.bareRuleKey("bsl-language-server:LineLength"));
+        assertEquals("another:LineLength", BslSuppression.bareRuleKey("another:LineLength"));
         assertEquals("LineLength", BslSuppression.bareRuleKey("LineLength"));
     }
 
