@@ -48,8 +48,10 @@ import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.model.IssuesPage;
+import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
+import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
 /**
  * Tests for {@link AnalysisJob}.
@@ -58,7 +60,7 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * lifetime of review minor M2), the pre-flight checks that decide whether a scanner is launched at all, the
  * {@code report-task.txt} to Compute-Engine polling handover with its terminal outcomes, cancellation and
  * timeout, the source-root resolution, and the way failures reach the status line. Nothing here starts a
- * process or opens a socket: the scanner is never reached because the executable never resolves, the server
+ * process or opens a socket: the step that starts the scanner is replaced by one that records it, the server
  * is a fake client, and the CI transport is a fake trigger. The polling budget is injected so the timeout
  * path costs milliseconds instead of ten minutes.
  */
@@ -78,6 +80,13 @@ public class AnalysisJobTest
         private CeTask repeatedTask = new CeTask("IN_PROGRESS", "");
         private SonarServerException ceFailure;
         private final List<String> polledTaskIds = new ArrayList<>();
+        private String edition = "developer";
+        private SonarServerException editionFailure;
+        private List<BranchInfo> branches =
+            List.of(new BranchInfo("main", true), new BranchInfo("develop", false));
+        private SonarServerException branchesFailure;
+        private RuntimeException branchesRuntimeFailure;
+        private final List<String> listedProjects = new ArrayList<>();
 
         @Override
         public Set<String> serverLanguages() throws SonarServerException
@@ -111,15 +120,28 @@ public class AnalysisJobTest
         }
 
         @Override
-        public String serverEdition()
+        public String serverEdition() throws SonarServerException
         {
-            throw new UnsupportedOperationException();
+            if (editionFailure != null)
+            {
+                throw editionFailure;
+            }
+            return edition;
         }
 
         @Override
-        public List<BranchInfo> listBranches(String projectKey)
+        public List<BranchInfo> listBranches(String projectKey) throws SonarServerException
         {
-            throw new UnsupportedOperationException();
+            listedProjects.add(projectKey);
+            if (branchesRuntimeFailure != null)
+            {
+                throw branchesRuntimeFailure;
+            }
+            if (branchesFailure != null)
+            {
+                throw branchesFailure;
+            }
+            return branches;
         }
 
         @Override
@@ -142,6 +164,7 @@ public class AnalysisJobTest
         private IOException failure;
         private RuntimeException runtimeFailure;
         private boolean closed;
+        private boolean triggered;
         private String urlTemplate;
         private String branch;
         private String secretHeader;
@@ -149,6 +172,7 @@ public class AnalysisJobTest
         @Override
         public int trigger(String template, String branchName, String secret) throws IOException
         {
+            this.triggered = true;
             this.urlTemplate = template;
             this.branch = branchName;
             this.secretHeader = secret;
@@ -170,6 +194,47 @@ public class AnalysisJobTest
         }
     }
 
+    /** A job with a scripted git branch and a scanner that only records what it was asked to upload. */
+    private final class RecordingJob extends AnalysisJob
+    {
+        RecordingJob(AnalysisRequest request)
+        {
+            super(request, (target, cancelled) ->
+            {
+                questions.add(target);
+                whileAsking.run();
+                return agree;
+            }, successes::incrementAndGet, statuses::add, timeout ->
+            {
+                requestedTimeouts.add(Integer.valueOf(timeout));
+                return trigger;
+            }, FAST_POLLING);
+        }
+
+        @Override
+        String localBranch()
+        {
+            return gitBranch;
+        }
+
+        @Override
+        IStatus runProcessAndAwait(Path executable, AnalysisTarget target, IProgressMonitor monitor)
+        {
+            uploads.add(target);
+            commands.add(scannerLaunch(executable, target, stateLocation).command());
+            return Status.OK_STATUS;
+        }
+    }
+
+    private String gitBranch = "main";
+    private boolean agree = true;
+    private Runnable whileAsking = () ->
+    {
+        // Nothing happens while the question is on screen.
+    };
+    private final List<AnalysisTarget> questions = new ArrayList<>();
+    private final List<AnalysisTarget> uploads = new ArrayList<>();
+    private final List<List<String>> commands = new ArrayList<>();
     private IProject project;
     private Path stateLocation;
     private final List<String> statuses = Collections.synchronizedList(new ArrayList<>());
@@ -199,13 +264,10 @@ public class AnalysisJobTest
     private AnalysisJob job(AnalysisLaunchConfig config, ProjectBinding binding, String branch, String ciSecret)
     {
         AnalysisRequest request = new AnalysisRequest(project, binding,
-            SonarConnection.of("https://sonar.example.com", "squ_token", 42), config, branch, true, ciSecret,
-            stateLocation, client);
-        return new AnalysisJob(request, successes::incrementAndGet, statuses::add, timeout ->
-        {
-            requestedTimeouts.add(Integer.valueOf(timeout));
-            return trigger;
-        }, FAST_POLLING);
+            SonarConnection.of("https://sonar.example.com", "squ_token", 42), config, ciSecret, stateLocation,
+            client);
+        gitBranch = branch;
+        return new RecordingJob(request);
     }
 
     private AnalysisJob ciJob(String branch, String ciSecret)
@@ -216,7 +278,12 @@ public class AnalysisJobTest
 
     private AnalysisJob scannerJob(String scannerPath)
     {
-        return job(new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_PATH, scannerPath, "", ""), binding(), "main",
+        return scannerJob(scannerPath, "main");
+    }
+
+    private AnalysisJob scannerJob(String scannerPath, String branch)
+    {
+        return job(new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_PATH, scannerPath, "", ""), binding(), branch,
             "");
     }
 
@@ -262,12 +329,249 @@ public class AnalysisJobTest
         assertEquals(List.of(Integer.valueOf(42)), requestedTimeouts);
     }
 
+    /** A detached HEAD means the main branch, which has to be confirmed and passed on by name. */
     @Test
-    public void ciTriggerSubstitutesAnEmptyBranchWhenNoneWasRequested()
+    public void ciTriggerForAnUnknownLocalBranchAsksAndNamesTheMainBranch()
     {
         ciJob(null, "").run(new NullProgressMonitor());
 
-        assertEquals("", trigger.branch);
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null)), questions);
+        assertEquals("main", trigger.branch);
+    }
+
+    @Test
+    public void ciTriggerIsNotSentWhenTheUserDeclines()
+    {
+        agree = false;
+
+        assertSame(Status.CANCEL_STATUS, ciJob("main", "").run(new NullProgressMonitor()));
+
+        assertFalse(trigger.triggered);
+    }
+
+    @Test
+    public void ciTriggerIsRefusedWhenTheEditionIsUnknown()
+    {
+        client.edition = "";
+
+        ciJob("feature/x", "").run(new NullProgressMonitor());
+
+        assertFalse(trigger.triggered);
+        assertEquals(Messages.Analysis_Refused_EditionUnknown, lastStatus());
+    }
+
+    @Test
+    public void ciTriggerPassesTheLocalBranchToAServerWithoutBranches()
+    {
+        client.edition = "community";
+
+        ciJob("feature/x", "").run(new NullProgressMonitor());
+
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x")),
+            questions);
+        assertEquals("feature/x", trigger.branch);
+    }
+
+    /** An empty ref would make the CI server pick a branch itself. */
+    @Test
+    public void ciTriggerNeverSubstitutesAnEmptyBranchIntoTheUrl()
+    {
+        client.edition = "community";
+
+        job(new AnalysisLaunchConfig(AnalysisLaunchMode.CI_TRIGGER, "", CI_URL + "?ref={branch}", ""), binding(),
+            null, "").run(new NullProgressMonitor());
+
+        assertFalse(trigger.triggered);
+        assertTrue(questions.isEmpty());
+        assertEquals(Messages.Analysis_CiBranchUnknown, lastStatus());
+    }
+
+    // --- where the upload goes -----------------------------------------------------------------------
+
+    private AnalysisJob uploadJob(String branch)
+    {
+        return scannerJob(existingFile().toString(), branch);
+    }
+
+    private static String branchArgument(List<String> command)
+    {
+        return command.stream().filter(argument -> argument.startsWith("-Dsonar.branch.name=")).findFirst()
+            .orElse(null);
+    }
+
+    private void assertRefused(String message)
+    {
+        assertTrue("nothing may be uploaded", uploads.isEmpty());
+        assertTrue("there is no target to ask about", questions.isEmpty());
+        assertEquals(message, lastStatus());
+    }
+
+    /** The original defect: with nothing loaded in the view the branch name was dropped. */
+    @Test
+    public void aFeatureBranchIsAlwaysUploadedUnderItsOwnName()
+    {
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertEquals(List.of("proj"), client.listedProjects);
+        assertTrue("a new branch overwrites nothing", questions.isEmpty());
+        assertEquals("-Dsonar.branch.name=feature/x", branchArgument(commands.get(0)));
+    }
+
+    @Test
+    public void anExistingBranchIsUploadedUnderItsOwnNameAfterAQuestion()
+    {
+        uploadJob("develop").run(new NullProgressMonitor());
+
+        assertEquals(AnalysisTarget.Kind.EXISTING_BRANCH, questions.get(0).kind());
+        assertEquals("-Dsonar.branch.name=develop", branchArgument(commands.get(0)));
+    }
+
+    @Test
+    public void theMainBranchIsUploadedOnlyAfterAQuestion()
+    {
+        uploadJob("main").run(new NullProgressMonitor());
+
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", "main")), questions);
+        assertEquals(questions, uploads);
+    }
+
+    @Test
+    public void aDetachedHeadIsUploadedToMainOnlyAfterAQuestion()
+    {
+        uploadJob(null).run(new NullProgressMonitor());
+
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null)), questions);
+        assertEquals("-Dsonar.branch.name=main", branchArgument(commands.get(0)));
+    }
+
+    @Test
+    public void aServerWithoutBranchesGetsNoBranchNameAndAlwaysAQuestion()
+    {
+        client.edition = "community";
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x")),
+            questions);
+        assertNull(branchArgument(commands.get(0)));
+    }
+
+    @Test
+    public void decliningUploadsNothing()
+    {
+        agree = false;
+
+        assertSame(Status.CANCEL_STATUS, uploadJob("main").run(new NullProgressMonitor()));
+
+        assertEquals(1, questions.size());
+        assertTrue(uploads.isEmpty());
+    }
+
+    /** A job cancelled while the question is open must not act on a late "yes". */
+    @Test
+    public void cancellingWhileAskingUploadsNothing()
+    {
+        IProgressMonitor monitor = new NullProgressMonitor();
+        whileAsking = () -> monitor.setCanceled(true);
+
+        assertSame(Status.CANCEL_STATUS, uploadJob("main").run(monitor));
+
+        assertTrue(uploads.isEmpty());
+    }
+
+    @Test
+    public void switchingTheBranchWhileAskingRefusesTheUpload()
+    {
+        whileAsking = () -> gitBranch = "feature/other";
+
+        uploadJob("main").run(new NullProgressMonitor());
+
+        assertTrue(uploads.isEmpty());
+        assertEquals(Messages.Analysis_BranchChanged, lastStatus());
+    }
+
+    /** The client reports 401, 403 and 404 as an empty edition. */
+    @Test
+    public void anUnknownEditionRefusesTheUpload()
+    {
+        client.edition = "";
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_Refused_EditionUnknown);
+    }
+
+    /** The client reports 400 and 404 as an empty branch list. */
+    @Test
+    public void anEmptyBranchListRefusesTheUpload()
+    {
+        client.branches = List.of();
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(NLS.bind(Messages.Analysis_Refused_MainBranchUnknown, "proj"));
+    }
+
+    @Test
+    public void aFailedEditionRequestRefusesTheUpload()
+    {
+        client.editionFailure = new SonarServerException(500, "HTTP 500");
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed, "HTTP 500"));
+    }
+
+    @Test
+    public void aFailedBranchRequestRefusesTheUpload()
+    {
+        client.branchesFailure = new SonarServerException(403, "HTTP 403");
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed, "HTTP 403"));
+    }
+
+    @Test
+    public void anUnreadableBranchAnswerRefusesTheUpload()
+    {
+        client.branchesRuntimeFailure = new IllegalStateException("not JSON");
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed, "not JSON"));
+    }
+
+    @Test
+    public void extraArgumentsThatRedirectTheUploadRefuseIt()
+    {
+        job(new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_PATH, existingFile().toString(), "",
+            "-Dsonar.branch.name=main"), binding(), "feature/x", "").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_ExtraArgsTarget);
+    }
+
+    /** The branch fixed in the project properties wins over git. */
+    @Test
+    public void theFixedBranchOfTheProjectIsUsedInsteadOfGit()
+    {
+        AnalysisRequest request = new AnalysisRequest(project, new ProjectBinding("proj", "release/1", ""),
+            SonarConnection.of("https://sonar.example.com", "squ_token", 42),
+            new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
+
+        assertEquals("release/1", new AnalysisJob(request, (target, cancelled) -> false,
+            successes::incrementAndGet, statuses::add).localBranch());
+    }
+
+    /** A refresh must be able to run while the scanner does, but two scanner runs of a project must not. */
+    @Test
+    public void theAnalysisRuleConflictsOnlyWithAnotherAnalysisOfTheProject()
+    {
+        AnalysisJob job = uploadJob("main");
+
+        assertFalse(job.getRule().isConflicting(new ProjectAnalysisRule(project.getName())));
+        assertFalse(new ProjectAnalysisRule(project.getName()).isConflicting(job.getRule()));
+        assertTrue(job.getRule().isConflicting(uploadJob("main").getRule()));
     }
 
     @Test
@@ -434,12 +738,11 @@ public class AnalysisJobTest
         Path workDir = workDirWithTask("ceTaskId=" + TASK_ID + "\n");
         AnalysisRequest request = new AnalysisRequest(project, binding(),
             SonarConnection.of("https://sonar.example.com", "squ_token", 42),
-            new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "main", true, "", stateLocation,
-            client);
+            new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
         // A budget of 60 ms exercises the same code path as the production ten minutes, without spending them;
         // the reported figure is derived from the budget, so it reads as "within 0 min" here.
-        AnalysisJob shortBudget = new AnalysisJob(request, successes::incrementAndGet, statuses::add,
-            timeout -> trigger, new AnalysisJob.PollingBudget(60L, 5L));
+        AnalysisJob shortBudget = new AnalysisJob(request, (target, cancelled) -> true,
+            successes::incrementAndGet, statuses::add, timeout -> trigger, new AnalysisJob.PollingBudget(60L, 5L));
 
         IStatus result = shortBudget.awaitServerProcessing(workDir, new NullProgressMonitor());
 
@@ -470,9 +773,12 @@ public class AnalysisJobTest
         IProgressMonitor monitor = new NullProgressMonitor();
         monitor.setCanceled(true);
 
-        IStatus result = pollingJob().awaitServerProcessing(workDir, monitor);
+        AnalysisJob job = pollingJob();
+
+        IStatus result = job.awaitServerProcessing(workDir, monitor);
 
         assertSame(Status.CANCEL_STATUS, result);
+        assertTrue("the view must say that the server keeps processing the report", job.uploaded());
         assertTrue(client.polledTaskIds.isEmpty());
         assertEquals(0, successes.get());
     }

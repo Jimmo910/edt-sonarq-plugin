@@ -13,17 +13,20 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.osgi.util.NLS;
 import org.eclipse.ui.console.ConsolePlugin;
@@ -43,10 +46,13 @@ import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 import ru.jimmo.edt.sonarq.core.analysis.TimeoutDownloads;
 import ru.jimmo.edt.sonarq.core.analysis.Processes;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.mapping.GitBranchDetector;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
+import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
+import ru.jimmo.edt.sonarq.core.provider.AnalysisTargetException;
+import ru.jimmo.edt.sonarq.core.provider.AnalysisTargetResolver;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
-import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
 /**
  * Runs a SonarQube analysis for one project as a user-visible background job.
@@ -55,7 +61,11 @@ import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
  * external CI pipeline ({@link AnalysisLaunchMode#CI_TRIGGER}), or running the SonarScanner CLI
  * either from a managed download ({@link AnalysisLaunchMode#LOCAL_AUTO}) or a user-provided path
  * ({@link AnalysisLaunchMode#LOCAL_PATH}). All progress and failures are surfaced through the
- * {@code statusReporter}; the job never opens dialogs. On a successful scanner run the
+ * {@code statusReporter}.
+ *
+ * <p>Before anything is uploaded or triggered the job asks the server where the result would land (see
+ * {@link AnalysisTargetResolver}). When that cannot be established the run is refused, and when the result
+ * would overwrite existing data the {@link AnalysisConfirmation} decides. On a successful scanner run the
  * {@code onSuccess} callback is invoked from the job thread.
  */
 public class AnalysisJob extends Job
@@ -67,6 +77,7 @@ public class AnalysisJob extends Job
     private static final String GIT_DIR = ".git"; //$NON-NLS-1$
     private static final String DEFAULT_SOURCES = "src"; //$NON-NLS-1$
     private static final String SOURCES_SUFFIX = "/src"; //$NON-NLS-1$
+    private static final String BRANCH_PLACEHOLDER = "{branch}"; //$NON-NLS-1$
     private static final String TRAILING_SLASHES = "/+$"; //$NON-NLS-1$
 
     private static final int HTTP_OK_MIN = 200;
@@ -81,21 +92,25 @@ public class AnalysisJob extends Job
     private static final PollingBudget DEFAULT_POLLING = new PollingBudget(10L * MILLIS_PER_MINUTE, 3000L);
 
     private final AnalysisRequest request;
+    private final AnalysisConfirmation confirmation;
     private final Runnable onSuccess;
     private final Consumer<String> statusReporter;
     private final IntFunction<ICiTrigger> ciTriggerFactory;
     private final PollingBudget polling;
+    private volatile boolean uploaded;
 
     /**
      * Creates the job.
      *
      * @param request the launch inputs, not {@code null}
+     * @param confirmation asked in the job thread before existing server data is overwritten, not {@code null}
      * @param onSuccess invoked in the job thread only on a successful scanner-path run, not {@code null}
      * @param statusReporter receives user-facing status text; must be thread-safe, not {@code null}
      */
-    public AnalysisJob(AnalysisRequest request, Runnable onSuccess, Consumer<String> statusReporter)
+    public AnalysisJob(AnalysisRequest request, AnalysisConfirmation confirmation, Runnable onSuccess,
+        Consumer<String> statusReporter)
     {
-        this(request, onSuccess, statusReporter, CiTriggerClient::new, DEFAULT_POLLING);
+        this(request, confirmation, onSuccess, statusReporter, CiTriggerClient::new, DEFAULT_POLLING);
     }
 
     /**
@@ -103,27 +118,40 @@ public class AnalysisJob extends Job
      *
      * <p>Package-private: it exists so the headless test fragment can drive the CI trigger path against a
      * fake transport and exhaust the polling budget in milliseconds instead of ten minutes. Production code
-     * uses the three-argument constructor.
+     * uses the four-argument constructor.
      *
      * @param request the launch inputs, not {@code null}
+     * @param confirmation asked in the job thread before existing server data is overwritten, not {@code null}
      * @param onSuccess invoked in the job thread only on a successful scanner-path run, not {@code null}
      * @param statusReporter receives user-facing status text; must be thread-safe, not {@code null}
      * @param ciTriggerFactory builds the CI transport from the connection timeout, not {@code null}
      * @param polling the Compute Engine polling budget, not {@code null}
      */
-    AnalysisJob(AnalysisRequest request, Runnable onSuccess, Consumer<String> statusReporter,
-        IntFunction<ICiTrigger> ciTriggerFactory, PollingBudget polling)
+    AnalysisJob(AnalysisRequest request, AnalysisConfirmation confirmation, Runnable onSuccess,
+        Consumer<String> statusReporter, IntFunction<ICiTrigger> ciTriggerFactory, PollingBudget polling)
     {
         super(Messages.AnalysisJob_Name);
         this.request = request;
+        this.confirmation = confirmation;
         this.onSuccess = onSuccess;
         this.statusReporter = statusReporter;
         this.ciTriggerFactory = ciTriggerFactory;
         this.polling = polling;
         setUser(true);
-        // Serialize with the refresh job of the same project so a replacement run waits for the previous
-        // one to release instead of racing over the shared analyzer install and scannerwork directories.
-        setRule(new ProjectAnalysisRule(request.project().getName()));
+        // Two runs of one project would race over its scannerwork directory. A refresh does not touch it, so
+        // the rule must not conflict with a refresh: that would hold the refresh until the scanner is done.
+        setRule(new ScannerRule(request.project().getName()));
+    }
+
+    /**
+     * Tells whether the report has been handed to the server, which then processes it whatever happens to
+     * this job.
+     *
+     * @return {@code true} once the upload is complete
+     */
+    boolean uploaded()
+    {
+        return uploaded;
     }
 
     @Override
@@ -133,9 +161,13 @@ public class AnalysisJob extends Job
         {
             if (request.config().mode() == AnalysisLaunchMode.CI_TRIGGER)
             {
-                return runCiTrigger();
+                return runCiTrigger(monitor);
             }
             return runScanner(monitor);
+        }
+        catch (OperationCanceledException e)
+        {
+            return Status.CANCEL_STATUS;
         }
         catch (RuntimeException e)
         {
@@ -149,16 +181,100 @@ public class AnalysisJob extends Job
     }
 
     /**
-     * Triggers the configured CI pipeline; always returns OK, reporting the outcome via the status line.
+     * Asks the server where this analysis would land. Every failure to find out is reported and refuses the
+     * run; it never degrades to an upload without a branch name.
+     *
+     * @return the target, or {@code null} when the run was refused
+     */
+    private AnalysisTarget resolveTarget()
+    {
+        report(Messages.Analysis_CheckingTarget);
+        String projectKey = request.binding().projectKey();
+        try
+        {
+            return AnalysisTargetResolver.resolve(request.client(), projectKey, localBranch());
+        }
+        catch (AnalysisTargetException e)
+        {
+            report(AnalysisTargetMessages.refusal(e.reason(), projectKey));
+        }
+        catch (OperationCanceledException e)
+        {
+            throw e;
+        }
+        catch (SonarServerException | RuntimeException e)
+        {
+            // RuntimeException: the server answered with something that is not the expected JSON.
+            Platform.getLog(getClass()).warn(SecretScrubber.scrub(detail(e)));
+            report(NLS.bind(Messages.Analysis_Refused_RequestFailed, SecretScrubber.scrub(detail(e))));
+        }
+        return null;
+    }
+
+    /**
+     * Lets the user decide when the target already holds data.
+     *
+     * @param target the target, not {@code null}
+     * @param monitor the progress monitor, not {@code null}
+     * @throws OperationCanceledException if the user declined or the job was cancelled
+     */
+    private void confirm(AnalysisTarget target, IProgressMonitor monitor)
+    {
+        boolean agreed = !monitor.isCanceled()
+            && (!target.needsConfirmation() || confirmation.confirm(target, monitor::isCanceled));
+        if (!agreed || monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
+    /**
+     * Determines the branch being analyzed: the fixed one of the project, else the checked-out one.
+     *
+     * <p>Package-private so the headless test fragment can replace the git lookup.
+     *
+     * @return the branch, or {@code null} for a detached HEAD or a project outside git
+     */
+    String localBranch()
+    {
+        String fixed = request.binding().branchOverride();
+        if (!fixed.isEmpty())
+        {
+            return fixed;
+        }
+        IPath location = request.project().getLocation();
+        return location != null ? GitBranchDetector.detectBranch(location.toFile()).orElse(null) : null;
+    }
+
+    /**
+     * Triggers the configured CI pipeline, reporting the outcome via the status line.
+     *
+     * <p>Nothing is uploaded from here, but the pipeline analyzes the branch it is started for, so the same
+     * target check and confirmation apply. The branch passed on is the confirmed target; on a server without
+     * branches it is the local one.
      *
      * <p>The transport is closed on every path (try-with-resources): it owns a selector thread, and one
      * click on "Analyze" used to leak one (review minor M2).
      *
+     * @param monitor the progress monitor, not {@code null}
      * @return {@link Status#OK_STATUS}
+     * @throws OperationCanceledException if the user declined or the job was cancelled
      */
-    IStatus runCiTrigger()
+    private IStatus runCiTrigger(IProgressMonitor monitor)
     {
-        String branch = request.requestedBranch() != null ? request.requestedBranch() : ""; //$NON-NLS-1$
+        AnalysisTarget target = resolveTarget();
+        if (target == null)
+        {
+            return Status.OK_STATUS;
+        }
+        String branch = target.ciBranch() != null ? target.ciBranch() : ""; //$NON-NLS-1$
+        if (branch.isEmpty() && request.config().ciUrl().contains(BRANCH_PLACEHOLDER))
+        {
+            // An empty ref makes some CI servers build their default branch.
+            report(Messages.Analysis_CiBranchUnknown);
+            return Status.OK_STATUS;
+        }
+        confirm(target, monitor);
         try (ICiTrigger trigger = ciTriggerFactory.apply(request.connection().timeoutSeconds()))
         {
             int status = trigger.trigger(request.config().ciUrl(), branch, request.ciSecret());
@@ -205,6 +321,11 @@ public class AnalysisJob extends Job
      */
     private IStatus runScanner(IProgressMonitor monitor)
     {
+        if (ScannerCommandBuilder.overridesTarget(request.config().extraArgs()))
+        {
+            report(Messages.Analysis_ExtraArgsTarget);
+            return Status.OK_STATUS;
+        }
         Set<String> languages;
         try
         {
@@ -220,6 +341,13 @@ public class AnalysisJob extends Job
             report(Messages.Analysis_NoBslOnServer);
             return Status.OK_STATUS;
         }
+
+        AnalysisTarget target = resolveTarget();
+        if (target == null)
+        {
+            return Status.OK_STATUS;
+        }
+        confirm(target, monitor);
 
         Path executable;
         try
@@ -241,9 +369,16 @@ public class AnalysisJob extends Job
             return Status.OK_STATUS;
         }
 
+        if (!Objects.equals(target.localBranch(), localBranch()))
+        {
+            // The dialog and the scanner download take time; the sources on disk are another branch's now.
+            report(Messages.Analysis_BranchChanged);
+            return Status.OK_STATUS;
+        }
+        report(Messages.Analysis_ScannerRunning);
         try
         {
-            return runProcessAndAwait(executable, resolveSourceRoot(), monitor);
+            return runProcessAndAwait(executable, target, monitor);
         }
         catch (OperationCanceledException e)
         {
@@ -286,21 +421,22 @@ public class AnalysisJob extends Job
     /**
      * Launches the scanner process, streams its output to the console and awaits the server report.
      *
+     * <p>Package-private so the headless test fragment can observe that it is, or is not, reached without
+     * starting a process.
+     *
      * @param executable the scanner executable, not {@code null}
-     * @param root the base directory and sources path, not {@code null}
+     * @param target the confirmed target, not {@code null}
      * @param monitor the progress monitor, not {@code null}
      * @return the job status
      * @throws IOException if the process cannot be started or the work directory cannot be created
      * @throws InterruptedException if the job thread is interrupted while waiting for the process
      */
-    private IStatus runProcessAndAwait(Path executable, SourceRoot root, IProgressMonitor monitor)
+    IStatus runProcessAndAwait(Path executable, AnalysisTarget target, IProgressMonitor monitor)
         throws IOException, InterruptedException
     {
         Path workDir = request.stateLocation().resolve(SCANNERWORK_DIR).resolve(request.project().getName());
         Files.createDirectories(workDir);
-        ScannerLaunch launch = ScannerCommandBuilder.build(executable, request.connection(),
-            request.binding().projectKey(), request.branchesSupported() ? request.requestedBranch() : null,
-            root.baseDir(), root.sources(), workDir, request.config().extraArgs());
+        ScannerLaunch launch = scannerLaunch(executable, target, workDir);
 
         ProcessBuilder builder = new ProcessBuilder(launch.command());
         builder.environment().putAll(launch.environment());
@@ -343,6 +479,24 @@ public class AnalysisJob extends Job
     }
 
     /**
+     * Assembles the scanner invocation for a target.
+     *
+     * <p>Package-private for the headless test fragment.
+     *
+     * @param executable the scanner executable, not {@code null}
+     * @param target the confirmed target, not {@code null}
+     * @param workDir the scanner working directory, not {@code null}
+     * @return the launch, never {@code null}
+     */
+    ScannerLaunch scannerLaunch(Path executable, AnalysisTarget target, Path workDir)
+    {
+        SourceRoot root = resolveSourceRoot();
+        // The branch is named even when it is the main one: the scanner then never picks the target itself.
+        return ScannerCommandBuilder.build(executable, request.connection(), request.binding().projectKey(),
+            target.branch(), root.baseDir(), root.sources(), workDir, request.config().extraArgs());
+    }
+
+    /**
      * Polls the Compute Engine task produced by the scanner until it reaches a terminal state.
      *
      * <p>Polling is bounded by the {@link PollingBudget}; exhausting that budget is reported as a timeout
@@ -357,6 +511,7 @@ public class AnalysisJob extends Job
      */
     IStatus awaitServerProcessing(Path workDir, IProgressMonitor monitor)
     {
+        uploaded = true;
         Optional<String> taskId = ReportTaskParser.ceTaskId(workDir);
         if (taskId.isEmpty())
         {
@@ -565,6 +720,26 @@ public class AnalysisJob extends Job
     private void report(String text)
     {
         statusReporter.accept(text);
+    }
+
+    /**
+     * Serializes the analyses of one project, and nothing else.
+     *
+     * @param projectName the project name, not {@code null}
+     */
+    private record ScannerRule(String projectName) implements ISchedulingRule
+    {
+        @Override
+        public boolean contains(ISchedulingRule rule)
+        {
+            return equals(rule);
+        }
+
+        @Override
+        public boolean isConflicting(ISchedulingRule rule)
+        {
+            return equals(rule);
+        }
     }
 
     /**
