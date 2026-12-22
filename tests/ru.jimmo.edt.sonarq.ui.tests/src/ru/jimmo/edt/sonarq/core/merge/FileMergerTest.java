@@ -38,6 +38,8 @@ import java.util.Set;
 import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
+import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
 
@@ -107,6 +109,21 @@ public class FileMergerTest
             .baseline(layer(analysed(MODULE, live(MAGIC, 2), live(MAGIC, 8)), server("k1", MAGIC, 2),
                 server("k2", MAGIC, 8)))
             .current(suppressed, live(MAGIC, 10)).merge()));
+    }
+
+    @Test
+    public void suppressionMovedBetweenIdenticalLinesIsOneFixAndOneNewIssue()
+    {
+        List<String> twins = replace(MODULE, 8, "    Ставка = 5;");
+        List<String> secondSuppressed = insert(twins, 8, "    // BSLLS-off");
+        List<String> firstSuppressed = insert(twins, 2, "    // BSLLS:MagicNumber-off");
+        AnalysedFile analysed = analysed(secondSuppressed, live(MAGIC, 2));
+        MergeCase merge = new MergeCase().current(firstSuppressed, live(MAGIC, 9));
+
+        assertEquals("+MagicNumber@9 | fixed k1",
+            describe(merge.baseline(layer(analysed, server("k1", MAGIC, 2))).merge()));
+        assertEquals("the old issue is resolved on the server", "+MagicNumber@9",
+            describe(merge.baseline(layer(analysed)).merge()));
     }
 
     @Test
@@ -495,6 +512,27 @@ public class FileMergerTest
     }
 
     @Test
+    public void liveDiagnosticOnACopyOfTheLineIsNotTheServerIssue()
+    {
+        List<String> twins = replace(MODULE, 9, "    Ставка = 5;");
+
+        assertEquals("?MagicNumber@9 k1@?", describe(new MergeCase()
+            .baseline(layer(UNAVAILABLE, hashed("k1", MAGIC, 2, twins).withAnchor(text(twins).anchorAt(2))))
+            .current(twins, live(MAGIC, 9)).changedLines(9).merge()));
+        assertEquals("the reported line was rewritten, its copy is the only one now", "?MagicNumber@9 k1@?",
+            describe(new MergeCase().baseline(layer(UNAVAILABLE, hashed("k1", MAGIC, 2, twins)))
+                .current(replace(twins, 2, "    Ставка = Предел();"), live(MAGIC, 9)).changedLines(9).merge()));
+    }
+
+    @Test
+    public void rewritingAnUnchangedLineDoesNotShowItsFilteredDiagnostic()
+    {
+        assertEquals("?MagicNumber@9~", describe(new MergeCase().baseline(layer(UNAVAILABLE))
+            .current(replace(MODULE, 2, "    Ставка = (;"))
+            .live(LiveState.FAILED, analysis(MODULE, live(MAGIC, 2), live(MAGIC, 9))).changedLines(9).merge()));
+    }
+
+    @Test
     public void analysedTextOfAnotherRevisionIsNotTrusted()
     {
         List<String> other = insert(MODULE, 1, "// Другая версия");
@@ -520,6 +558,50 @@ public class FileMergerTest
             .baseline(layer(textOnly(MODULE, LiveState.FAILED), server("k1", MAGIC, 2), server("k2", MAGIC, 8)))
             .mergeRequest(layer(textOnly(MODULE, LiveState.FAILED), server("m2", MAGIC, 8)))
             .current(insert(MODULE, 1, "// Скидки")).merge()));
+    }
+
+    @Test
+    public void fixedIssuesOnIdenticalLinesOfTwoLayersAreCountedSeparately()
+    {
+        List<String> twins = replace(MODULE, 8, "    Ставка = 5;");
+        AnalysedFile analysed = analysed(twins, live(MAGIC, 2), live(MAGIC, 8));
+        List<String> current = replace(replace(twins, 2, "    Ставка = Первая();"), 8, "    Ставка = Вторая();");
+
+        assertEquals(" | fixed k1 m1", describe(new MergeCase()
+            .baseline(layer(analysed, server("k1", MAGIC, 2)))
+            .mergeRequest(layer(analysed, server("m1", MAGIC, 8)))
+            .current(current).live(LiveState.COMPLETE, analysis(current)).merge()));
+    }
+
+    @Test
+    public void fixedIssueOfBothLayersIsCountedOnce()
+    {
+        List<String> shifted = insert(MODULE, 1, "// Скидки");
+        List<String> rewritten = replace(MODULE, 2, "    Ставка = 7;");
+        List<String> fixed = replace(MODULE, 2, "    Ставка = Константа();");
+        MergeCase merge = new MergeCase()
+            .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
+            .current(fixed).live(LiveState.COMPLETE, analysis(fixed));
+
+        assertEquals("the line moved", " | fixed k1", describe(merge
+            .mergeRequest(layer(analysed(shifted, live(MAGIC, 3)), server("m1", MAGIC, 3))).merge()));
+        assertEquals("the line changed, the key did not", " | fixed k1", describe(merge
+            .mergeRequest(layer(analysed(rewritten, live(MAGIC, 2)), server("k1", MAGIC, 2))).merge()));
+    }
+
+    @Test
+    public void issuesOutsideTheProjectAreJoinedByTheirFile()
+    {
+        List<MergedIssue> merged = FileMerger.mergeWithoutFile(
+            List.of(outside("a", "other/A.bsl"), outside("b", "other/B.bsl")),
+            List.of(outside("mb", "other/B.bsl"), outside("ma", "other/A.bsl")), issue -> IssuePlace.OUTSIDE);
+
+        assertEquals("a@outside#ma b@outside#mb", describe(merged));
+    }
+
+    private static SonarIssue outside(String key, String path)
+    {
+        return new SonarIssue(key, MAGIC, SonarSeverity.MAJOR, SonarIssueType.CODE_SMELL, "demo:" + path, "Fix", 3);
     }
 
     @Test

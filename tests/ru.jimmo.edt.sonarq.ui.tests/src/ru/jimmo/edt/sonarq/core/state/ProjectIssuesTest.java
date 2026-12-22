@@ -208,6 +208,54 @@ public class ProjectIssuesTest
     }
 
     @Test
+    public void partialRefreshKeepsEarlierIssuesUntilACompleteOne()
+    {
+        load(Layer.BASELINE, result("main", "r1", Completeness.PARTIAL, issue("k1", A, 2), issue("k3", B, 2),
+            issue("p1", "", 0)));
+
+        assertEquals(Acceptance.ACCEPTED,
+            load(Layer.BASELINE, result("main", "r1", Completeness.PARTIAL, issue("k2", A, 2))));
+        assertEquals("k2@2* k1@2*~", shown(A));
+        assertEquals("k3@2*~", shown(B));
+        assertEquals("p1@project~", MergeCase.describe(issues.merged().withoutFile()));
+
+        load(Layer.BASELINE, complete(issue("k2", A, 2)));
+        assertEquals("k2@2*", shown(A));
+        assertNull(shown(B));
+        assertEquals(List.of(), issues.merged().withoutFile());
+    }
+
+    @Test
+    public void completeListThatTheProjectOutgrewIsReplacedByATruncatedOne()
+    {
+        ServerIssues truncated = result("main", "r2", Completeness.TRUNCATED, issue("k1", A, 2));
+        load(Layer.BASELINE, complete(issue("k1", A, 2), issue("k2", B, 2)));
+        assertEquals(Acceptance.KEPT_CURRENT, load(Layer.BASELINE, truncated));
+        assertEquals("nothing newer to gain", Acceptance.KEPT_CURRENT,
+            load(Layer.BASELINE, result("main", "r1", Completeness.TRUNCATED, issue("k1", A, 2))));
+
+        assertEquals(Acceptance.ACCEPTED, load(Layer.BASELINE, truncated));
+
+        assertEquals("k1@2*", shown(A));
+        assertEquals("k2@2*~", shown(B));
+        LayerStatus status = issues.merged().baseline();
+        assertEquals(Completeness.TRUNCATED, status.completeness());
+        assertEquals("r2", status.revision());
+        assertFalse(status.stale());
+    }
+
+    @Test
+    public void completeListStaleForAnotherReasonIsNotReplacedByATruncatedOne()
+    {
+        load(Layer.BASELINE, complete(issue("k1", A, 2)));
+        issues.failRefresh(issues.startRefresh(Layer.BASELINE));
+        load(Layer.BASELINE, result("main", "r2", Completeness.PARTIAL));
+
+        assertEquals(Acceptance.KEPT_CURRENT, load(Layer.BASELINE, result("main", "r2", Completeness.TRUNCATED)));
+        assertEquals("k1@2*", shown(A));
+    }
+
+    @Test
     public void resultOfAnotherBranchReplacesEvenACompleteOne()
     {
         load(Layer.BASELINE, complete(issue("k1", A, 2)));
@@ -285,6 +333,30 @@ public class ProjectIssuesTest
     }
 
     @Test
+    public void newRevisionMayContainTheLocalRename()
+    {
+        load(Layer.BASELINE, complete(issue("k1", A, 2)));
+        issues.fileDeleted(A);
+        FileTicket renamed = issues.textChanged(B, MergeCase.text(OLD), null);
+        issues.acceptAnalysed(renamed, Layer.BASELINE,
+            AnalysedFile.withText(A, "r1", MergeCase.text(OLD), LiveState.FAILED));
+        assertEquals("k1@2", shown(B));
+
+        load(Layer.BASELINE, result("main", "r2", Completeness.COMPLETE, issue("k1", A, 2)));
+        assertEquals("the server still has the old path", "k1@2*", shown(B));
+        assertEquals("", shown(A));
+
+        load(Layer.BASELINE, result("main", "r3", Completeness.COMPLETE, issue("k1", B, 2)));
+        assertEquals("the server has the new path", "k1@2*", shown(B));
+        assertEquals("", shown(A));
+
+        issues.acceptAnalysed(renamed, Layer.BASELINE,
+            AnalysedFile.withText(B, "r3", MergeCase.text(OLD), LiveState.FAILED));
+        assertEquals("k1@2", shown(B));
+        assertEquals("", shown(A));
+    }
+
+    @Test
     public void newFileAtTheOldPathOfARenamedFileKeepsItsOwnIssues()
     {
         load(Layer.BASELINE, complete(issue("k1", A, 2)));
@@ -297,6 +369,26 @@ public class ProjectIssuesTest
 
         assertEquals("k1@2", shown(B));
         assertEquals("+MagicNumber@2", shown(A));
+
+        load(Layer.BASELINE, result("main", "r2", Completeness.COMPLETE, issue("k1", A, 2)));
+        assertEquals("until the new mapping arrives", "k1@2*", shown(B));
+        assertEquals("+MagicNumber@2", shown(A));
+    }
+
+    @Test
+    public void failedAnalysisDoesNotShowDiagnosticsFilteredBefore()
+    {
+        List<String> broken = List.of("Процедура Первая(", "    Порог = 6;", "КонецПроцедуры");
+        load(Layer.BASELINE, complete());
+        FileTicket ticket = issues.textChanged(A, MergeCase.text(OLD), Set.of(3));
+        issues.acceptAnalysed(ticket, Layer.BASELINE, AnalysedFile.unavailable(A, "r1"));
+        issues.acceptLive(ticket,
+            MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2), MergeCase.live(MergeCase.SIZE, 3)));
+        assertEquals("?MethodSize@3", shown(A));
+
+        issues.failLive(issues.textChanged(A, MergeCase.text(broken), Set.of(1, 2, 3)));
+
+        assertEquals("?MethodSize@3~", shown(A));
     }
 
     @Test
@@ -370,6 +462,46 @@ public class ProjectIssuesTest
         queue.remove().run();
         assertEquals(1, versions.size());
         assertEquals(Set.of(A, B), queued.merged().files().keySet());
+    }
+
+    @Test
+    public void editDuringAMergeDoesNotMixTwoRevisions() throws InterruptedException
+    {
+        Queue<Runnable> queue = new ArrayDeque<>();
+        ProjectIssues queued = new ProjectIssues(queue::add);
+        queued.bind(new IssueMapping("demo", ""));
+        SourceText text = MergeCase.text(OLD);
+        queued.textChanged(A, text, null);
+        queued.acceptRefresh(queued.startRefresh(Layer.BASELINE), complete(issue("k1", A, 2)));
+        queue.remove().run();
+        List<String> published = new ArrayList<>();
+        queued.addListener((snapshot, changed) -> published.add(
+            snapshot.baseline().revision() + ' ' + MergeCase.describe(snapshot.files().get(A))));
+
+        queued.acceptRefresh(queued.startRefresh(Layer.BASELINE), result("main", "r2", Completeness.COMPLETE,
+            issue("k2", A, 2).withLocation(null, "hash of another line")));
+        Thread run = new Thread(queue.remove());
+        run.setDaemon(true);
+        // Looking for a line hash needs the monitor of the text, so the merge stops here.
+        synchronized (text)
+        {
+            run.start();
+            awaitBlocked(run);
+            queued.textChanged(A, MergeCase.text(SHIFTED), null);
+        }
+        run.join(10_000);
+
+        assertEquals(List.of("r2 k2@2*", "r2 k2@2*"), published);
+    }
+
+    private static void awaitBlocked(Thread thread) throws InterruptedException
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (thread.getState() != Thread.State.BLOCKED)
+        {
+            assertTrue("the merge did not stop", thread.isAlive() && System.nanoTime() < deadline);
+            Thread.sleep(1);
+        }
     }
 
     @Test
