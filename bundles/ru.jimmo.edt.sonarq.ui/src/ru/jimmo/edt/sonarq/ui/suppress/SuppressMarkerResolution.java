@@ -15,6 +15,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
 import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.widgets.Shell;
@@ -186,9 +187,12 @@ final class SuppressMarkerResolution implements IMarkerResolution2
      * @param codeLine the 1-based line the {@code -off}/{@code -on} comments were wrapped around
      * @throws CoreException when the workspace operation fails
      */
-    private static void renumberFileMarkers(IFile file, IMarker resolved, int codeLine) throws CoreException
+    static void renumberFileMarkers(IFile file, IMarker resolved, int codeLine) throws CoreException
     {
         long resolvedId = resolved.getId();
+        IDocument document = SuppressionApplier.currentDocument(file, activePage());
+        SuppressionOffsets offsets = document != null ? SuppressionOffsets.of(document, codeLine,
+            resolved.getAttribute(IssueMarkers.ATTR_RULE_KEY, "")) : null; //$NON-NLS-1$
         IWorkspaceRunnable runnable = monitor ->
         {
             for (IMarker sibling : file.findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO))
@@ -206,13 +210,26 @@ final class SuppressMarkerResolution implements IMarkerResolution2
                 int shifted = SuppressionLineShift.shiftedLine(line, codeLine);
                 if (shifted != line)
                 {
-                    sibling.setAttribute(IMarker.LINE_NUMBER, shifted);
+                    moveMarker(sibling, shifted, offsets);
                 }
             }
             // Last, so the loop above can still recognize it by id; a no-op if it is already gone.
             resolved.delete();
         };
         file.getWorkspace().run(runnable, file, IWorkspace.AVOID_UPDATE, null);
+    }
+
+    /**
+     * Moves a marker to another line together with its underlined characters. Without known offsets the marker
+     * keeps only the line, because wrong characters would be worse than none.
+     */
+    private static void moveMarker(IMarker marker, int line, SuppressionOffsets offsets) throws CoreException
+    {
+        int start = marker.getAttribute(IMarker.CHAR_START, -1);
+        int end = marker.getAttribute(IMarker.CHAR_END, -1);
+        boolean known = offsets != null && start >= 0 && end >= start;
+        marker.setAttributes(new String[] { IMarker.LINE_NUMBER, IMarker.CHAR_START, IMarker.CHAR_END },
+            new Object[] { line, known ? offsets.shift(start) : null, known ? offsets.shiftEnd(start, end) : null });
     }
 
     /**
@@ -254,7 +271,7 @@ final class SuppressMarkerResolution implements IMarkerResolution2
      * @param title the dialog title, not {@code null}
      * @param message the message to show, not {@code null}
      */
-    private static void openDialog(String title, String message)
+    static void openDialog(String title, String message)
     {
         if (!PlatformUI.isWorkbenchRunning() || PlatformUI.getWorkbench().getActiveWorkbenchWindow() == null)
         {

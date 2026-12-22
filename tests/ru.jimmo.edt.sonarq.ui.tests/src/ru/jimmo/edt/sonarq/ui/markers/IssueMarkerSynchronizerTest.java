@@ -14,7 +14,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -24,6 +28,7 @@ import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.jface.text.Document;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -31,7 +36,9 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
+import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
 
 /** Tests for {@link IssueMarkerSynchronizer}. */
@@ -43,6 +50,8 @@ public class IssueMarkerSynchronizerTest
     private IFile file;
     private IssueMarkerSynchronizer synchronizer;
 
+    private final UnsavedFiles unsaved = new UnsavedFiles();
+
     @Before
     public void setUp() throws CoreException
     {
@@ -52,6 +61,7 @@ public class IssueMarkerSynchronizerTest
             project.create(new NullProgressMonitor());
         }
         project.open(new NullProgressMonitor());
+        project.setDefaultCharset("UTF-8", new NullProgressMonitor());
         IFolder folder = project.getFolder("src");
         if (!folder.exists())
         {
@@ -63,7 +73,7 @@ public class IssueMarkerSynchronizerTest
             file.create(new ByteArrayInputStream("test".getBytes(StandardCharsets.UTF_8)), true,
                 new NullProgressMonitor());
         }
-        synchronizer = new IssueMarkerSynchronizer();
+        synchronizer = new IssueMarkerSynchronizer(new WaitingIssues(unsaved));
     }
 
     @After
@@ -79,8 +89,9 @@ public class IssueMarkerSynchronizerTest
             List.of(new IssueEntry(issue("k1", "bsl:Rule1", SonarSeverity.BLOCKER, 10), RELATIVE_PATH)));
 
         IMarker marker = onlyMarker();
-        assertEquals("[bsl:Rule1] boom", marker.getAttribute(IMarker.MESSAGE, ""));
-        assertEquals(IMarker.SEVERITY_ERROR, marker.getAttribute(IMarker.SEVERITY, -1));
+        assertEquals("SonarQube, " + Messages.IssueMarker_Blocker + ": boom [bsl:Rule1]",
+            marker.getAttribute(IMarker.MESSAGE, ""));
+        assertEquals(IMarker.SEVERITY_WARNING, marker.getAttribute(IMarker.SEVERITY, -1));
         assertEquals(10, marker.getAttribute(IMarker.LINE_NUMBER, -1));
         assertEquals("bsl:Rule1", marker.getAttribute(IssueMarkers.ATTR_RULE_KEY, ""));
         assertEquals("BLOCKER", marker.getAttribute(IssueMarkers.ATTR_SONAR_SEVERITY, ""));
@@ -103,19 +114,37 @@ public class IssueMarkerSynchronizerTest
     }
 
     @Test
-    public void criticalMapsToError() throws CoreException
+    public void underlinesTheAnchoredTextOnly() throws CoreException
     {
-        synchronizer.sync(project,
-            List.of(new IssueEntry(issue("k2", "bsl:Rule2", SonarSeverity.CRITICAL, 1), RELATIVE_PATH)));
-        assertEquals(IMarker.SEVERITY_ERROR, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        SonarIssue anchored = issue("k1b", "bsl:Rule1", SonarSeverity.MAJOR, 1).withAnchor(LineAnchor.of("test"));
+
+        synchronizer.sync(project, List.of(new IssueEntry(
+            anchored.withLocation(new TextRange(1, 1, 1, 3), null), RELATIVE_PATH)));
+        assertEquals(1, onlyMarker().getAttribute(IMarker.CHAR_START, -1));
+        assertEquals(3, onlyMarker().getAttribute(IMarker.CHAR_END, -1));
+
+        synchronizer.sync(project, List.of(new IssueEntry(anchored.withAnchor(LineAnchor.of("other")),
+            RELATIVE_PATH)));
+        assertEquals("the saved text is another one", -1, onlyMarker().getAttribute(IMarker.CHAR_START, -1));
+        assertEquals(1, onlyMarker().getAttribute(IMarker.LINE_NUMBER, -1));
     }
 
     @Test
-    public void majorMapsToWarning() throws CoreException
+    public void criticalMapsToWarning() throws CoreException
+    {
+        synchronizer.sync(project,
+            List.of(new IssueEntry(issue("k2", "bsl:Rule2", SonarSeverity.CRITICAL, 1), RELATIVE_PATH)));
+        assertEquals(IMarker.SEVERITY_WARNING, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+    }
+
+    @Test
+    public void majorMapsToInfoAndIsNamedInTheMessage() throws CoreException
     {
         synchronizer.sync(project,
             List.of(new IssueEntry(issue("k3", "bsl:Rule3", SonarSeverity.MAJOR, 1), RELATIVE_PATH)));
-        assertEquals(IMarker.SEVERITY_WARNING, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        assertEquals(IMarker.SEVERITY_INFO, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        assertEquals("SonarQube, " + Messages.IssueMarker_Major + ": boom [bsl:Rule3]",
+            onlyMarker().getAttribute(IMarker.MESSAGE, ""));
     }
 
     @Test
@@ -132,6 +161,66 @@ public class IssueMarkerSynchronizerTest
         synchronizer.sync(project,
             List.of(new IssueEntry(issue("k5", "bsl:Rule5", SonarSeverity.INFO, 1), RELATIVE_PATH)));
         assertEquals(IMarker.SEVERITY_INFO, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        assertEquals("SonarQube: boom [bsl:Rule5]", onlyMarker().getAttribute(IMarker.MESSAGE, ""));
+    }
+
+    @Test
+    public void markersOfAnUnsavedFileStayUntilItIsSaved() throws Exception
+    {
+        String text = "А = 1;\nБ = 2;\nВ = 3;\n";
+        file.setContents(bytes(text), true, false, null);
+        IFile other = project.getFile("src/Other.bsl");
+        other.create(bytes(text), true, null);
+        SonarIssue moved = anchored("moved", 1, text);
+        synchronizer.sync(project, List.of(new IssueEntry(moved, RELATIVE_PATH),
+            new IssueEntry(anchored("fixed", 3, text), RELATIVE_PATH),
+            new IssueEntry(anchored("gone", 1, text), "src/Other.bsl")));
+        Map<Long, Map<String, Object>> before = MarkerChanges.present(file);
+
+        unsaved.update(file, true);
+        synchronizer.sync(project, List.of(new IssueEntry(moved, RELATIVE_PATH),
+            new IssueEntry(anchored("new", 2, text), RELATIVE_PATH)));
+
+        assertEquals("offsets of the saved text would underline other code", before, MarkerChanges.present(file));
+        assertEquals(Map.of(), MarkerChanges.present(other));
+
+        String edited = "Новая = 0;\n" + text;
+        file.setContents(bytes(edited), true, false, null);
+        unsaved.update(file, false);
+        awaitKeys(Set.of("moved", "new"));
+
+        assertEquals("А = 1;", underlined("moved", edited));
+        assertEquals("Б = 2;", underlined("new", edited));
+    }
+
+    @Test
+    public void droppedChangesLetTheWaitingIssuesBeWrittenAsTheyAre() throws Exception
+    {
+        unsaved.update(file, true);
+        synchronizer.sync(project, List.of(
+            new IssueEntry(issue("k", "bsl:Rule", SonarSeverity.MAJOR, 1), RELATIVE_PATH)));
+        assertEquals(Map.of(), MarkerChanges.present(file));
+
+        unsaved.update(file, false);
+        awaitKeys(Set.of("k"));
+
+        assertEquals(1, onlyMarker().getAttribute(IMarker.LINE_NUMBER, -1));
+    }
+
+    @Test
+    public void anIssueWhoseLineIsGoneAfterTheSaveGetsNoLine() throws Exception
+    {
+        String text = "А = 1;\nБ = 2;\nВ = 3;\n";
+        file.setContents(bytes(text), true, false, null);
+        unsaved.update(file, true);
+        synchronizer.sync(project, List.of(new IssueEntry(anchored("k", 2, text), RELATIVE_PATH)));
+
+        file.setContents(bytes("А = 1;\nГ = 4;\nВ = 3;\n"), true, false, null);
+        unsaved.update(file, false);
+        awaitKeys(Set.of("k"));
+
+        assertEquals(-1, onlyMarker().getAttribute(IMarker.LINE_NUMBER, -1));
+        assertEquals(-1, onlyMarker().getAttribute(IMarker.CHAR_START, -1));
     }
 
     @Test
@@ -263,6 +352,37 @@ public class IssueMarkerSynchronizerTest
         IMarker[] markers = file.findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO);
         assertEquals(1, markers.length);
         return markers[0];
+    }
+
+    /** Waits for the job that writes the issues of a saved file. */
+    private void awaitKeys(Set<Object> keys) throws Exception
+    {
+        Set<Object> present = Set.of();
+        for (int attempt = 0; attempt < 500 && !keys.equals(present); attempt++)
+        {
+            Thread.sleep(20);
+            present = Arrays.stream(file.findMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO))
+                .map(marker -> (Object)marker.getAttribute(IssueMarkers.ATTR_ISSUE_KEY, ""))
+                .collect(Collectors.toSet());
+        }
+        assertEquals(keys, present);
+    }
+
+    private String underlined(String key, String text) throws CoreException
+    {
+        Map<String, Object> marker = MarkerChanges.present(file).values().stream()
+            .filter(attributes -> key.equals(attributes.get(IssueMarkers.ATTR_ISSUE_KEY))).findFirst().orElseThrow();
+        return text.substring((Integer)marker.get(IMarker.CHAR_START), (Integer)marker.get(IMarker.CHAR_END));
+    }
+
+    private static ByteArrayInputStream bytes(String text)
+    {
+        return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static SonarIssue anchored(String key, int line, String text)
+    {
+        return issue(key, "bsl:Rule", SonarSeverity.MAJOR, line).withAnchor(LineAnchor.of(new Document(text), line));
     }
 
     private static SonarIssue issue(String key, String ruleKey, SonarSeverity severity, int line)
