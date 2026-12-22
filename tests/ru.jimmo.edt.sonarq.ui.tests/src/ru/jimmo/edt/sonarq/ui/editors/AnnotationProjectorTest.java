@@ -173,6 +173,24 @@ public class AnnotationProjectorTest
     }
 
     @Test
+    public void aClosedEditorIsNotUsedWhileAnotherOneShowsTheFile()
+    {
+        FakeEditor second = editor.second();
+        projector.opened(editor);
+        projector.opened(second);
+        show(IssueSamples.file(PATH, TEXT, IssueSamples.live("a", 1, TEXT)));
+
+        projector.closed(editor);
+        editor.disposed = true;
+        second.addMarker("m", 0, 6);
+        assertEquals("the marker is hidden", 0, markers(second));
+
+        written = true;
+        projector.refresh(Set.of(PATH));
+        assertEquals("the markers take over", 1, markers(second));
+    }
+
+    @Test
     public void editorsOfOtherProjectsAreIgnored()
     {
         FakeEditor other = new FakeEditor(

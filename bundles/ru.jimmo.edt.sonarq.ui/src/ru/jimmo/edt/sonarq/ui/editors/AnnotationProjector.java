@@ -163,8 +163,16 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
     public void closed(EditorDocument editor)
     {
         OpenFile file = files.get(editor.model());
-        if (file == null || !file.editors.remove(editor) || !file.editors.isEmpty())
+        if (file == null || !file.editors.remove(editor))
         {
+            return;
+        }
+        if (!file.editors.isEmpty())
+        {
+            if (file.editor == editor)
+            {
+                file.editor = file.editors.iterator().next();
+            }
             return;
         }
         files.remove(editor.model());
@@ -377,8 +385,11 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
 
         private final IAnnotationModel model;
 
-        /** The first editor; all editors of the file have the same document, model and markers. */
-        private final EditorDocument editor;
+        /**
+         * One of the open editors; all of them have the same document, model and markers. Read from any thread. A
+         * closed editor is replaced, so that nothing holds it.
+         */
+        private volatile EditorDocument editor;
 
         private final Set<EditorDocument> editors = new HashSet<>();
 

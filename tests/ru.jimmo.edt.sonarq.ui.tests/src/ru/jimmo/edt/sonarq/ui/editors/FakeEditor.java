@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.ui.editors;
 
+import static org.junit.Assert.assertFalse;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -30,6 +32,9 @@ final class FakeEditor implements EditorDocument
     final Map<String, Position> markers = new LinkedHashMap<>();
 
     boolean dirty;
+
+    /** A disposed editor must not be used any more. */
+    boolean disposed;
 
     private final IFile file;
 
@@ -86,12 +91,14 @@ final class FakeEditor implements EditorDocument
     @Override
     public boolean isMarker(Annotation annotation)
     {
+        assertFalse("used after it was closed", disposed);
         return MARKER.equals(annotation.getType());
     }
 
     @Override
     public Map<Annotation, Position> createMarkerAnnotations()
     {
+        assertFalse("used after it was closed", disposed);
         Map<Annotation, Position> annotations = new LinkedHashMap<>();
         markers.forEach((text, position) -> annotations.put(new Annotation(MARKER, true, text),
             new Position(position.getOffset(), position.getLength())));
