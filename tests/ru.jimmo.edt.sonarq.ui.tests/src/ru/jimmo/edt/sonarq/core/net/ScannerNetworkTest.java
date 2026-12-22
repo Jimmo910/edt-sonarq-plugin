@@ -114,7 +114,8 @@ public class ScannerNetworkTest
     private ScannerLaunch launch(Path workDir) throws IOException
     {
         return ScannerCommandBuilder.build(Path.of("sonar-scanner"),
-            SonarConnection.of("https://sonar.example.com", "squ_t0ken", 30), "key", "main", folder, "src", workDir, null);
+            SonarConnection.of("https://sonar.example.com", "squ_t0ken", 30), "key", "main", folder, "src", workDir,
+            null);
     }
 
     /** Otherwise the password could go to another proxy than the one it belongs to. */
