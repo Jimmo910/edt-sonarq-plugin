@@ -60,6 +60,18 @@ final class GitWorkingTree
     }
 
     /**
+     * @param facts the working tree, not {@code null}
+     * @return the short name of the checked-out branch, or {@code null} for a detached HEAD
+     * @throws IOException when it cannot be read
+     */
+    static String currentBranch(RepositoryFacts facts) throws IOException
+    {
+        String content = Files.readString(facts.gitDir().resolve(Constants.HEAD)).trim();
+        String target = content.startsWith(SYMBOLIC) ? content.substring(SYMBOLIC.length()).trim() : ""; //$NON-NLS-1$
+        return target.startsWith(Constants.R_HEADS) ? target.substring(Constants.R_HEADS.length()) : null;
+    }
+
+    /**
      * Finds a branch, as the remote has it if possible: the local copy of a base branch is often outdated.
      *
      * @param repository the open repository, not {@code null}

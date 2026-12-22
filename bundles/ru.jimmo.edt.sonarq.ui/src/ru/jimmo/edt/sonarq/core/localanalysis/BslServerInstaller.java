@@ -523,6 +523,10 @@ public final class BslServerInstaller
                 announced[0] = true;
                 monitor.subTask(Messages.BslInstaller_Downloading);
             }
+            if (monitor instanceof DownloadProgress progress)
+            {
+                progress.downloaded(bytesRead, totalBytes);
+            }
         };
     }
 
