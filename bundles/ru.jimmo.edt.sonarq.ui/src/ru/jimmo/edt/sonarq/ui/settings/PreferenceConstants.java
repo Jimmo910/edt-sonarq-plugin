@@ -17,6 +17,9 @@ public final class PreferenceConstants
     /** The HTTP request timeout, in seconds, preference key. */
     public static final String PREF_TIMEOUT_SECONDS = "timeoutSeconds"; //$NON-NLS-1$
 
+    /** The preference key of the file with certificates that are trusted in addition; empty for none. */
+    public static final String PREF_CERTIFICATE_FILE = "certificateFile"; //$NON-NLS-1$
+
     /** The preference key telling that the user works without a server in the whole workspace. */
     public static final String PREF_WITHOUT_SERVER = "workWithoutServer"; //$NON-NLS-1$
 

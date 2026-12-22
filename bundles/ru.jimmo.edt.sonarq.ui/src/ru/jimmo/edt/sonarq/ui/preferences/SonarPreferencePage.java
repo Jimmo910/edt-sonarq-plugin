@@ -42,6 +42,7 @@ import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchConfig;
 import ru.jimmo.edt.sonarq.core.analysis.ProcessOutput;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
+import ru.jimmo.edt.sonarq.core.net.Network;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.session.SessionManager;
@@ -81,6 +82,10 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             form.showEngineDetails();
         }
         showEngine();
+        if (!values.certificateFile().isEmpty())
+        {
+            checkCertificate();
+        }
         return form.control();
     }
 
@@ -103,7 +108,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         AnalysisLaunchConfig launch = new AnalysisLaunchConfigFactory().create();
         return new SettingsValues(string(PreferenceConstants.PREF_SERVER_URL).trim(), new ServerlessWork().isForAll(),
             number(PreferenceConstants.PREF_TIMEOUT_SECONDS, PreferenceConstants.DEFAULT_TIMEOUT_SECONDS),
-            flag(PreferenceConstants.PREF_LIVE_ANALYSIS),
+            string(PreferenceConstants.PREF_CERTIFICATE_FILE).trim(), flag(PreferenceConstants.PREF_LIVE_ANALYSIS),
             PreferenceConstants.channelFromPreference(string(PreferenceConstants.PREF_BSL_LS_UPDATE_CHANNEL)),
             string(PreferenceConstants.PREF_BSL_LS_PATH).trim(),
             number(PreferenceConstants.PREF_BSL_LS_MAX_HEAP_GB, PreferenceConstants.DEFAULT_BSL_LS_MAX_HEAP_GB),
@@ -161,6 +166,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         node.put(PreferenceConstants.PREF_SERVER_URL, values.address());
         node.putBoolean(PreferenceConstants.PREF_WITHOUT_SERVER, values.withoutServer());
         node.putInt(PreferenceConstants.PREF_TIMEOUT_SECONDS, values.timeoutSeconds());
+        node.put(PreferenceConstants.PREF_CERTIFICATE_FILE, values.certificateFile());
         node.putBoolean(PreferenceConstants.PREF_LIVE_ANALYSIS, values.live());
         node.put(PreferenceConstants.PREF_BSL_LS_UPDATE_CHANNEL,
             PreferenceConstants.preferenceOf(values.channel()));
@@ -188,6 +194,21 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         form.showEngine(version.isPresent()
             ? NLS.bind(Messages.SonarPrefs_BslEngine_InstalledVersion, version.get())
             : Messages.PreferencePage_EngineNotInstalled, version.isPresent());
+    }
+
+    private void checkCertificate()
+    {
+        String file = form.certificateFile();
+        if (file.isEmpty())
+        {
+            form.showCertificate(file, ""); //$NON-NLS-1$
+            return;
+        }
+        inBackground(Messages.Settings_CertificateFile, _ ->
+        {
+            String text = CertificateCheck.describe(file);
+            inForm(() -> form.showCertificate(file, text));
+        });
     }
 
     private static boolean isFile(String path)
@@ -289,14 +310,42 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         }
 
         @Override
+        public void browseCertificate()
+        {
+            FileDialog dialog = new FileDialog(getShell(), SWT.OPEN);
+            dialog.setFilterExtensions(new String[] { "*.pem;*.crt;*.cer", "*.*" }); //$NON-NLS-1$ //$NON-NLS-2$
+            dialog.setFilterNames(
+                new String[] { Messages.Settings_CertificateFilter, Messages.PreferencePage_BslFilter_All });
+            String selected = dialog.open();
+            if (selected != null)
+            {
+                form.setCertificateFile(selected);
+                checkCertificate();
+            }
+        }
+
+        @Override
+        public void certificateChanged()
+        {
+            checkCertificate();
+        }
+
+        @Override
         public void testConnection()
         {
             SonarConnection connection = form.connection();
+            String certificateFile = form.certificateFile();
+            Network network = Network.current().withCertificateFile(certificateFile);
             form.showTestResult(Messages.RulePanel_Loading, null);
             inBackground(Messages.PreferencePage_TestConnection, monitor ->
             {
-                ConnectionCheck.Outcome outcome = ConnectionCheck.run(connection, monitor);
-                inForm(() -> form.showTestResult(connection, outcome.text(), outcome.details()));
+                ConnectionCheck.Outcome outcome = ConnectionCheck.run(connection, network, monitor);
+                inForm(() ->
+                {
+                    boolean current = certificateFile.equals(form.certificateFile());
+                    form.showTestResult(connection, current ? outcome.text() : "", //$NON-NLS-1$
+                        current ? outcome.details() : null);
+                });
             });
         }
 

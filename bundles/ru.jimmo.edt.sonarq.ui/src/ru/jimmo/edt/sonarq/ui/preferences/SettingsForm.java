@@ -56,6 +56,10 @@ final class SettingsForm
 
     private Spinner timeout;
 
+    private Text certificate;
+
+    private Label certificateStatus;
+
     private Button live;
 
     private ScrolledPage.Details engineDetails;
@@ -134,10 +138,28 @@ final class SettingsForm
             page.new Details(group, Messages.Settings_More, Messages.Settings_Less, 2).area();
         new Label(more, SWT.NONE).setText(Messages.PreferencePage_TimeoutSeconds);
         timeout = spinner(more, MIN_TIMEOUT, MAX_TIMEOUT);
+        createCertificate(more);
         button(more, Messages.StoredSecrets_Button, handler::showSecrets);
         Label secrets = new Label(more, SWT.WRAP);
         secrets.setText(Messages.StoredSecrets_ButtonHint);
         secrets.setLayoutData(filled());
+    }
+
+    /** Not switched off without a server: the engine is downloaded with it as well. */
+    private void createCertificate(Composite parent)
+    {
+        new Label(parent, SWT.NONE).setText(Messages.Settings_CertificateFile);
+        Composite row = new Composite(parent, SWT.NONE);
+        GridLayout layout = new GridLayout(2, false);
+        layout.marginWidth = 0;
+        layout.marginHeight = 0;
+        row.setLayout(layout);
+        row.setLayoutData(filled());
+        certificate = new Text(row, SWT.BORDER);
+        certificate.setLayoutData(filled());
+        certificate.addListener(SWT.FocusOut, _ -> handler.certificateChanged());
+        button(row, Messages.Settings_CertificateBrowse, handler::browseCertificate);
+        certificateStatus = ScrolledPage.hint(parent, Messages.Settings_CertificateHint);
     }
 
     private void createLive()
@@ -296,6 +318,7 @@ final class SettingsForm
         address.setText(values.address());
         withoutServer.setSelection(values.withoutServer());
         timeout.setSelection(values.timeoutSeconds());
+        certificate.setText(values.certificateFile());
         live.setSelection(values.live());
         channel.select(CHANNELS.indexOf(values.channel()));
         ownEngine.setSelection(!values.engine().isBlank());
@@ -318,7 +341,7 @@ final class SettingsForm
     SettingsValues values()
     {
         return new SettingsValues(address(), withoutServer.getSelection(), timeout.getSelection(),
-            live.getSelection(), CHANNELS.get(channel.getSelectionIndex()),
+            certificateFile(), live.getSelection(), CHANNELS.get(channel.getSelectionIndex()),
             ownEngine.getSelection() ? enginePath.getText().trim() : "", heap.getSelection(), //$NON-NLS-1$
             inEditor.getSelection(), inProblems.getSelection(), refresh.getSelection(),
             refreshMinutes.getSelection(), mode(), scannerPath.getText().trim(), ciAddress(),
@@ -348,6 +371,29 @@ final class SettingsForm
     int timeoutSeconds()
     {
         return timeout.getSelection();
+    }
+
+    String certificateFile()
+    {
+        return certificate.getText().trim();
+    }
+
+    void setCertificateFile(String path)
+    {
+        certificate.setText(path);
+    }
+
+    /**
+     * @param file the file the text is about; it is dropped when the user has entered another one meanwhile, not
+     *     {@code null}
+     * @param text what is in the file, not {@code null}
+     */
+    void showCertificate(String file, String text)
+    {
+        if (file.equals(certificateFile()))
+        {
+            show(certificateStatus, file.isEmpty() ? Messages.Settings_CertificateHint : text, null);
+        }
     }
 
     /** Whether the user wants an engine of his own, even if the path is still empty. */
@@ -463,6 +509,12 @@ final class SettingsForm
 
         /** The user has left the field with the address of the pipeline. */
         void ciAddressChanged();
+
+        /** Lets the user choose a certificate file. */
+        void browseCertificate();
+
+        /** The certificate file may be another one. */
+        void certificateChanged();
 
         /** Asks the server whether it accepts what is entered. */
         void testConnection();

@@ -14,6 +14,7 @@ import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.net.Network;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 
@@ -42,15 +43,16 @@ final class ConnectionCheck
      * 200 to any credentials.
      *
      * @param connection the settings to check, not {@code null}
+     * @param network the proxy and the certificates, also ones that are not saved yet, not {@code null}
      * @param monitor the monitor that aborts the check, not {@code null}
      * @return the outcome, never {@code null}; every failure is reported through it, none is thrown
      */
-    static Outcome run(SonarConnection connection, IProgressMonitor monitor)
+    static Outcome run(SonarConnection connection, Network network, IProgressMonitor monitor)
     {
         // A one-shot probe of settings the user has not saved yet, so it gets a client of its own (rather
         // than the shared one, which would be keyed to a half-typed URL) and closes it here instead of
         // leaving its selector thread to the garbage collector.
-        try (SonarHttpClient client = new SonarHttpClient(connection))
+        try (SonarHttpClient client = new SonarHttpClient(connection, network))
         {
             return RequestCancellation.callWith(monitor, () -> check(client, connection.token().isEmpty()));
         }
