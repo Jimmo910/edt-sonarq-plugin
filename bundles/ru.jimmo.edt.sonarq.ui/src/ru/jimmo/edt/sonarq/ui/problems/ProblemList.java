@@ -37,12 +37,13 @@ final class ProblemList
      */
     static boolean needsText(FileIssues issues)
     {
-        return issues.issues().stream().anyMatch(merged -> IssueMarkers.hasLine(merged.place()));
+        return issues.text() != null
+            && issues.issues().stream().anyMatch(merged -> merged.place() == IssuePlace.LINE);
     }
 
     /**
-     * Builds the problems of a module. Only issues whose line is proven for this very text are taken: a line is
-     * verified against the text the issues belong to, or the server's hash of the line fits.
+     * Builds the problems of a module. Only issues whose line the merge has verified against this very text are taken.
+     * A fitting hash of the line is not enough: another copy of the statement may have come to the reported line.
      *
      * @param issues the issues, not {@code null}
      * @param saved the saved text of the module, not {@code null}
@@ -51,30 +52,20 @@ final class ProblemList
     static List<EdtProblem> of(FileIssues issues, String saved)
     {
         SourceText text = SourceText.of(saved);
-        if (issues.text() != null && !issues.text().sameLines(text))
+        if (issues.text() == null || !issues.text().sameLines(text))
         {
             return List.of();
         }
         TextOffsets offsets = TextOffsets.of(saved);
         // The store complains about equal markers.
-        return issues.issues().stream().filter(merged -> isProven(merged, issues, text))
+        return issues.issues().stream().filter(merged -> isProven(merged, text))
             .map(merged -> problemOf(merged.issue(), offsets)).flatMap(Optional::stream).distinct().sorted(ORDER)
             .toList();
     }
 
-    private static boolean isProven(MergedIssue merged, FileIssues issues, SourceText text)
+    private static boolean isProven(MergedIssue merged, SourceText text)
     {
-        SonarIssue issue = merged.issue();
-        if (merged.stale() || !text.has(issue.line()))
-        {
-            return false;
-        }
-        if (merged.place() == IssuePlace.LINE && issues.text() != null)
-        {
-            return true;
-        }
-        return IssueMarkers.hasLine(merged.place()) && !issue.lineHash().isEmpty()
-            && issue.lineHash().equals(text.hash(issue.line()));
+        return merged.place() == IssuePlace.LINE && !merged.stale() && text.has(merged.issue().line());
     }
 
     private static Optional<EdtProblem> problemOf(SonarIssue issue, TextOffsets offsets)

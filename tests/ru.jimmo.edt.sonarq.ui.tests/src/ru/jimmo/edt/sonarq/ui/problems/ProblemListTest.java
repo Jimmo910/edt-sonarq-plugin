@@ -7,12 +7,14 @@
 package ru.jimmo.edt.sonarq.ui.problems;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssueId;
 import ru.jimmo.edt.sonarq.core.merge.IssueOrigin;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
@@ -60,14 +62,34 @@ public class ProblemListTest
     @Test
     public void onlyProvenLinesAreTaken()
     {
-        String hash = SourceText.of(TEXT).hash(2);
-        List<EdtProblem> problems = ProblemList.of(IssueSamples.file("a.bsl", null,
-            reported("fits", 2, hash, false), reported("moved", 3, hash, false), reported("no hash", 2, "", false),
-            reported("stale", 2, hash, true), reported("beyond", 99, hash, false),
+        List<EdtProblem> problems = ProblemList.of(IssueSamples.file("a.bsl", TEXT,
+            IssueSamples.issue("proven", SonarSeverity.MAJOR, IssuePlace.LINE, 2, null, null),
+            IssueSamples.issue("beyond", SonarSeverity.MAJOR, IssuePlace.LINE, 99, null, null),
+            reported("reported", 2, "", false),
             IssueSamples.issue("file", SonarSeverity.MAJOR, IssuePlace.FILE, 0, null, null),
             IssueSamples.issue("unknown", SonarSeverity.MAJOR, IssuePlace.UNKNOWN, 0, null, null)), TEXT);
         assertEquals(1, problems.size());
-        assertTrue(problems.get(0).message().contains("fits"));
+        assertTrue(problems.get(0).message().contains("proven"));
+    }
+
+    @Test
+    public void aFittingHashAloneProvesNothing()
+    {
+        // Two equal statements: the reported one has moved, and its copy is now on the reported line.
+        String text = "A = 1;\r\nB = 2;\r\nB = 2;\r\n";
+        FileIssues issues =
+            IssueSamples.file("a.bsl", text, reported("copy", 2, SourceText.of(text).hash(2), false));
+        assertEquals(List.of(), ProblemList.of(issues, text));
+        assertFalse(ProblemList.needsText(issues));
+    }
+
+    @Test
+    public void withoutTheTextOfTheIssuesNothingIsProven()
+    {
+        FileIssues issues = IssueSamples.file("a.bsl", null,
+            IssueSamples.issue("k", SonarSeverity.MAJOR, IssuePlace.LINE, 2, null, null));
+        assertEquals(List.of(), ProblemList.of(issues, TEXT));
+        assertFalse(ProblemList.needsText(issues));
     }
 
     @Test
