@@ -245,7 +245,7 @@ final class PagePane extends ScrolledComposite
 
         private int phase = 30;
 
-        private boolean moving;
+        private boolean scheduled;
 
         ThinProgress(Composite parent)
         {
@@ -266,6 +266,10 @@ final class PagePane extends ScrolledComposite
                     : size.x / 4;
                 int x = known ? 0 : (size.x + width) * phase / 100 - width;
                 event.gc.fillRoundRectangle(x, 0, width, size.y, size.y, size.y);
+                if (!known)
+                {
+                    schedule();
+                }
             });
         }
 
@@ -273,26 +277,32 @@ final class PagePane extends ScrolledComposite
         {
             progress = newProgress;
             redraw();
-            if (progress.total() <= 0 && !moving)
+        }
+
+        /** Every painting plans the next step, so a hidden bar stops and a shown one goes on. */
+        private void schedule()
+        {
+            if (!scheduled)
             {
-                moving = true;
+                scheduled = true;
                 getDisplay().timerExec(STEP_DELAY, this::move);
             }
         }
 
         private void move()
         {
-            if (isDisposed())
-            {
-                return;
-            }
-            moving = progress.total() <= 0;
-            if (moving)
+            scheduled = false;
+            if (!isDisposed())
             {
                 phase = (phase + 1) % 100;
                 redraw();
-                getDisplay().timerExec(STEP_DELAY, this::move);
             }
+        }
+
+        /** The position of the moving part, for tests. */
+        int phase()
+        {
+            return phase;
         }
     }
 }

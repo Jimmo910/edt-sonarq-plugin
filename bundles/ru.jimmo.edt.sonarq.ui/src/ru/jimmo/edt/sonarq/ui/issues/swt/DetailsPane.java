@@ -199,7 +199,37 @@ final class DetailsPane extends Composite
             int wanted = description.getCharCount() == 0 ? 0 : description.computeSize(width, SWT.DEFAULT).y;
             int height = Math.max(0, Math.min(wanted, room));
             description.setBounds(MARGIN, y, width, height);
+            if (height < wanted)
+            {
+                height = wholeLines(height);
+                description.setSize(width, height);
+            }
             buttons.setBounds(MARGIN, y + height + GAP + 2, width, buttonsHeight);
+        }
+
+        /** The height of the lines at the beginning of the text that fit completely. */
+        private int wholeLines(int room)
+        {
+            int fits = 0;
+            int cut = description.getCharCount();
+            while (fits < cut)
+            {
+                int middle = (fits + cut) / 2;
+                if (top(middle) + description.getLineHeight(middle) <= room)
+                {
+                    fits = middle + 1;
+                }
+                else
+                {
+                    cut = middle;
+                }
+            }
+            return fits == description.getCharCount() ? room : Math.min(room, Math.max(0, top(fits)));
+        }
+
+        private int top(int offset)
+        {
+            return description.getLocationAtOffset(offset).y + description.getTopPixel();
         }
 
         private int place(Label label, int y, int width, int gap)
