@@ -98,6 +98,16 @@ public final class Samples
         return issue(path, severity, message, line, rule, IssueOrigin.LIVE, IssuePlace.LINE, Novelty.NEW, false);
     }
 
+    /** Live issues of a module there is no list to compare with. */
+    public static List<MergedIssue> unverified(String path)
+    {
+        return List.of(
+            issue(path, SonarSeverity.CRITICAL, "Запрос выполняется в цикле", 12, "CreateQueryInCycle",
+                IssueOrigin.LIVE, IssuePlace.LINE, Novelty.UNVERIFIED, false),
+            issue(path, SonarSeverity.MINOR, "Перенесите выражение на новую строку", 31, "OneStatementPerLine",
+                IssueOrigin.LIVE, IssuePlace.LINE, Novelty.UNVERIFIED, false));
+    }
+
     /** Two issues of different modules with the same identity, as the live analysis gives them to equal code. */
     public static List<MergedIssue> twins()
     {

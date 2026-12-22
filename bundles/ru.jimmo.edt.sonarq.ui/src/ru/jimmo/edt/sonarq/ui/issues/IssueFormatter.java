@@ -143,7 +143,13 @@ final class IssueFormatter
         {
             return source == ListSource.CHECK ? OriginKind.CHECK : OriginKind.SERVER;
         }
-        return issue.novelty() == Novelty.UNVERIFIED ? OriginKind.UNVERIFIED : OriginKind.LIVE;
+        return isUnverified(issue, source) ? OriginKind.UNVERIFIED : OriginKind.LIVE;
+    }
+
+    /** Without a server there is nothing to verify a live issue with. */
+    private static boolean isUnverified(MergedIssue issue, ListSource source)
+    {
+        return issue.novelty() == Novelty.UNVERIFIED && (source == ListSource.SERVER || source == ListSource.NONE);
     }
 
     private static String originName(OriginKind origin)
@@ -234,7 +240,7 @@ final class IssueFormatter
         {
             return source == ListSource.CHECK ? IssuesMessages.Fact_Check : IssuesMessages.Fact_Server;
         }
-        if (issue.novelty() == Novelty.UNVERIFIED)
+        if (isUnverified(issue, source))
         {
             return IssuesMessages.Fact_Unverified;
         }

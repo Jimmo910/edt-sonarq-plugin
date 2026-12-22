@@ -100,6 +100,10 @@ final class EditorFeed implements OpenEditors.Listener
     public void dirtyChanged(EditorDocument editor)
     {
         OpenModule module = modules.get(editor.file());
+        if (module != null && module.isDirty())
+        {
+            module.edited = true;
+        }
         if (module != null && (!module.isDirty() || module.timer.isIdle()))
         {
             // Saved or restored; the first edit is followed by its own change of the document.
@@ -161,6 +165,9 @@ final class EditorFeed implements OpenEditors.Listener
 
         private long lastPassed;
 
+        /** Whether there are unsaved changes nobody was told of. */
+        private boolean edited;
+
         /** Whether the edit that is being made can only remove issues. */
         private boolean removing;
 
@@ -181,7 +188,14 @@ final class EditorFeed implements OpenEditors.Listener
             timer.cancel();
             quick = false;
             lastPassed = scheduler.now();
-            target.changed(file, document.get(), isDirty());
+            boolean unsaved = isDirty();
+            if (edited && !unsaved)
+            {
+                // Saved before the pause was over: without this nobody would know that the user changed it.
+                target.changed(file, document.get(), true);
+            }
+            edited = false;
+            target.changed(file, document.get(), unsaved);
         }
 
         void stop()

@@ -39,6 +39,9 @@ final class TrackedModule
     /** Whether the saved text has to be read. */
     boolean textWanted;
 
+    /** Whether the saved text could not be read, so that nothing is known about the module. */
+    boolean unreadable;
+
     /** Grows whenever the saved text may have changed, so that a text read before that is recognised. */
     int saves;
 
@@ -95,6 +98,14 @@ final class TrackedModule
         lines = null;
         linesBase = null;
         failed = false;
+        unreadable = false;
+    }
+
+    /** Forgets the text, because the saved one is another one now and cannot be read. */
+    void loseText()
+    {
+        setText(null);
+        unreadable = true;
     }
 
     /** Has the saved text read, also when an older one is being read now. */

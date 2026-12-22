@@ -167,6 +167,7 @@ public final class IssuesMessages extends NLS
     public static String Page_Connect_Text;
     public static String Page_Denied;
     public static String Page_Denied_Text;
+    public static String Page_EditedClean;
     public static String Page_Failed;
     public static String Page_FilterEmpty;
     public static String Page_FilterEmpty_Text;
@@ -187,6 +188,7 @@ public final class IssuesMessages extends NLS
     public static String Page_MineServerClean;
     public static String Page_MineUnknown;
     public static String Page_MineUnknown_Failed;
+    public static String Page_MineUnknown_Later;
     public static String Page_MineUnknown_NoBase;
     public static String Page_MineUnknown_NoCommits;
     public static String Page_MineUnknown_NoGit;
@@ -247,6 +249,8 @@ public final class IssuesMessages extends NLS
     public static String Root_Session;
     public static String Scope_Automatic;
     public static String Scope_Branch;
+    public static String Scope_Choose;
+    public static String Scope_Choose_Text;
     public static String Scope_MergeRequest;
     public static String Scope_MergeRequestShort;
     public static String Scope_Note_Dropped;
@@ -284,12 +288,14 @@ public final class IssuesMessages extends NLS
     public static String State_Preparing;
     public static String State_PreparingLong;
     public static String State_PreparingShort;
+    public static String State_Searching;
     public static String State_Server;
     public static String State_Stopping;
     public static String State_WithoutServer;
     public static String Status_CheckLimited;
     public static String Status_CheckTruncated;
     public static String Status_CheckUncovered;
+    public static String Status_EditedOnly;
     public static String Status_Fixed;
     public static String Status_FixedShort;
     public static String Status_Mine;
@@ -300,6 +306,7 @@ public final class IssuesMessages extends NLS
     public static String Status_NotComparedShort;
     public static String Status_NotFinished;
     public static String Status_Partial;
+    public static String Status_ProjectUnchecked;
     public static String Status_Shown;
     public static String Status_Truncated;
     public static String Status_Whole;

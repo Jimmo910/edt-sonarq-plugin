@@ -32,6 +32,9 @@ final class HeaderBar extends Composite
 
     private static final int VERTICAL = 5;
 
+    /** More branches than this are offered in a dialog with a filter. */
+    private static final int MAX_MENU = 15;
+
     private final IssuesActions actions;
 
     private final FlatButton project;
@@ -116,6 +119,15 @@ final class HeaderBar extends Composite
     private void dropScopes()
     {
         List<ScopeOption> scopes = input.scopes();
+        if (scopes.size() > MAX_MENU)
+        {
+            ScopeOption chosen = new ScopeChooser(getShell(), scopes, input.scope()).choose();
+            if (chosen != null && !chosen.equals(input.scope()))
+            {
+                actions.chooseScope(chosen.id());
+            }
+            return;
+        }
         Menus.drop(scope, scopes, ScopeOption::label, choice -> choice.equals(input.scope()),
             choice -> actions.chooseScope(choice.id()));
     }

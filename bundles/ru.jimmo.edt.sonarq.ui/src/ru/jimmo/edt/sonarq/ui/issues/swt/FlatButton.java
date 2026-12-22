@@ -70,6 +70,9 @@ final class FlatButton extends Canvas
 
     private boolean shortForm;
 
+    /** Whether not even the short text is shown. */
+    private boolean iconOnly;
+
     private boolean chosen;
 
     private boolean passive;
@@ -150,6 +153,18 @@ final class FlatButton extends Canvas
         redraw();
     }
 
+    /**
+     * @param value whether only the icon is shown, whatever the form is
+     */
+    void setIconOnly(boolean value)
+    {
+        if (iconOnly != value)
+        {
+            iconOnly = value;
+            redraw();
+        }
+    }
+
     void setChosen(boolean value)
     {
         if (chosen != value)
@@ -214,13 +229,24 @@ final class FlatButton extends Canvas
      */
     int widthOf(boolean brief)
     {
+        return widthOf(brief ? shortText : text, showsIcon(brief));
+    }
+
+    /**
+     * @return the width the button needs without any text
+     */
+    int iconWidth()
+    {
+        return widthOf("", true); //$NON-NLS-1$
+    }
+
+    private int widthOf(String shown, boolean withIcon)
+    {
         GC gc = new GC(this);
         try
         {
             gc.setFont(kind == Kind.TAB ? Fonts.bold(this) : getFont());
-            String shown = brief ? shortText : text;
             int width = shown.isEmpty() ? 0 : gc.textExtent(shown).x;
-            boolean withIcon = showsIcon(brief);
             width += withIcon ? ICON + (shown.isEmpty() ? 0 : GAP) : 0;
             width += kind == Kind.SELECTOR && !passive ? ARROW + GAP : 0;
             return width + 2 * padding(shown);
@@ -269,6 +295,10 @@ final class FlatButton extends Canvas
         paintSurface(gc, area, palette);
         String shown = shortForm || kind == Kind.SELECTOR && !shortText.isEmpty() && area.width < widthOf(false)
             ? shortText : text;
+        if (iconOnly)
+        {
+            shown = ""; //$NON-NLS-1$
+        }
         int padding = padding(shown);
         int left = padding;
         int right = area.width - padding;
@@ -279,7 +309,7 @@ final class FlatButton extends Canvas
             paintArrow(gc, right, area.height / 2);
             right -= GAP;
         }
-        if (showsIcon(shortForm))
+        if (iconOnly || showsIcon(shortForm))
         {
             paintIcon(gc, left, (area.height - ICON) / 2, palette);
             left += ICON + GAP;

@@ -6,7 +6,9 @@
 
 package ru.jimmo.edt.sonarq.ui.views;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
@@ -48,6 +50,11 @@ public final class SessionViewMapper
 
     private static final long MEGABYTE = 1_000_000;
 
+    /** By number; a key that is not a number comes last. */
+    private static final Comparator<MergeRequestInfo> NEWEST_FIRST =
+        Comparator.comparing(SessionViewMapper::number, Comparator.reverseOrder())
+            .thenComparing(MergeRequestInfo::key);
+
     private SessionViewMapper()
     {
     }
@@ -64,7 +71,8 @@ public final class SessionViewMapper
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
-            .withProgress(progress(list)).withUncovered(list.uncovered());
+            .withProgress(progress(list)).withUncovered(list.uncovered())
+            .withModules(state.changes().chosen(), state.changes().skipped());
         if (!state.scope().candidates().isEmpty())
         {
             input = input.withNotice(new BannerModel(IssuesMessages.Banner_ChooseRequest,
@@ -89,8 +97,13 @@ public final class SessionViewMapper
         {
             return input.withUnknownChanges(ChangesProblem.CALCULATING);
         }
-        return changes.problem() != null || !changes.scope().known()
-            ? input.withUnknownChanges(ChangesProblem.of(changes.problem())) : input.withChanges(changes.scope());
+        if (changes.problem() == null && changes.scope().known())
+        {
+            return input.withChanges(changes.scope());
+        }
+        ChangesProblem problem = ChangesProblem.of(changes.problem());
+        return changes.edited().isEmpty() ? input.withUnknownChanges(problem)
+            : input.withEditedOnly(changes.edited(), problem);
     }
 
     // The connection.
@@ -211,7 +224,10 @@ public final class SessionViewMapper
             request.title().isBlank() ? request.branch() : request.title());
     }
 
-    /** The merge requests of the local branch come first, because the user is asked to choose one of them. */
+    /**
+     * The merge requests of the local branch come first, because the user is asked to choose one of them, then the
+     * other ones, then the branches. The newest merge requests are above the older ones.
+     */
     private static List<ScopeOption> scopes(ScopeState state)
     {
         List<ScopeOption> options = new ArrayList<>();
@@ -219,12 +235,18 @@ public final class SessionViewMapper
         {
             options.add(ScopeOption.automatic(AUTOMATIC));
         }
-        state.candidates().forEach(request -> options.add(option(request)));
-        state.mergeRequests().stream().filter(request -> !state.candidates().contains(request))
+        state.candidates().stream().sorted(NEWEST_FIRST).forEach(request -> options.add(option(request)));
+        state.mergeRequests().stream().filter(request -> !state.candidates().contains(request)).sorted(NEWEST_FIRST)
             .forEach(request -> options.add(option(request)));
         state.branches().stream().map(BranchInfo::name)
             .forEach(name -> options.add(ScopeOption.branch(BRANCH + name, name)));
         return options;
+    }
+
+    private static BigInteger number(MergeRequestInfo request)
+    {
+        String key = request.key();
+        return key.matches("[0-9]+") ? new BigInteger(key) : BigInteger.ONE.negate(); //$NON-NLS-1$
     }
 
     /**

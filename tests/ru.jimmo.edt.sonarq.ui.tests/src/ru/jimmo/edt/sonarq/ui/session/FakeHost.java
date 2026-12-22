@@ -44,6 +44,9 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     /** How often each file was read. */
     final Map<String, Integer> reads = new ConcurrentHashMap<>();
 
+    /** The files that exist and cannot be read. */
+    final Set<String> unreadable = ConcurrentHashMap.newKeySet();
+
     /** Run once in the middle of a piece of background work: when a saved text, a text of the server or the settings
      * were read, or before a decision is stored. */
     final AtomicReference<Runnable> afterText = new AtomicReference<>();
@@ -158,7 +161,8 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         try
         {
             Path file = folder.resolve(path);
-            Optional<String> text = Files.exists(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+            Optional<String> text = Files.exists(file) && !unreadable.contains(path)
+                ? Optional.of(Files.readString(file)) : Optional.empty();
             reads.merge(path, 1, Integer::sum);
             runOnce(afterText);
             return text;

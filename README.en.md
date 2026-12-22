@@ -23,7 +23,7 @@ the modules you change are checked on your computer at once.
 
 The SonarQube Issues view has three tabs:
 
-- **My changes**: issues in the modules that differ from the base branch;
+- **My changes**: issues in the modules that differ from the base branch, new ones first;
 - **Open module**: issues in the module open in the editor;
 - **Whole project**: everything the last analysis found.
 
@@ -85,6 +85,8 @@ Choose "Check without a server" in the view or tick "Work without a server" in t
 modules are checked live, and the command "Check the whole project" in the view menu builds the full list. On a large
 configuration this takes several minutes and can be cancelled. You can go on working meanwhile: modules that change
 during the check are left out of the list and checked live.
+
+If the project is not in git, the My changes tab shows the modules you have changed since EDT was started.
 
 The rules for the work without a server are chosen under **Preferences** > **SonarQube** > **BSL Checks**. If the
 project has a `.bsl-language-server.json` file, that file is used instead. The properties of the project can limit the

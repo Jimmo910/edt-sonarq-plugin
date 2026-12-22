@@ -15,14 +15,15 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 /**
  * The rows of the list after filtering and grouping.
  *
- * @param grouping the grouping; with {@link Grouping#NONE} there is one group, and its title is not shown
+ * @param grouping the grouping, which decides about the columns
+ * @param flat whether there is only one group, and its title is not shown
  * @param groups the groups that have rows, not {@code null}
  * @param shown the number of all rows
  */
-public record IssueList(Grouping grouping, List<IssueGroup> groups, int shown)
+public record IssueList(Grouping grouping, boolean flat, List<IssueGroup> groups, int shown)
 {
     /** A list without rows. */
-    public static final IssueList EMPTY = new IssueList(Grouping.NONE, List.of(), 0);
+    public static final IssueList EMPTY = new IssueList(Grouping.NONE, true, List.of(), 0);
 
     /**
      * The place of a row.
@@ -63,7 +64,7 @@ public record IssueList(Grouping grouping, List<IssueGroup> groups, int shown)
     {
         List<IssueGroup> changed = new ArrayList<>(groups);
         changed.set(group, groups.get(group).withExpansion(expanded));
-        return new IssueList(grouping, changed, shown);
+        return new IssueList(grouping, flat, changed, shown);
     }
 
     /**

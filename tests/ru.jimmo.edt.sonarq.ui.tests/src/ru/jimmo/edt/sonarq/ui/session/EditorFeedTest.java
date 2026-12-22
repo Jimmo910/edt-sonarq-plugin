@@ -101,6 +101,18 @@ public class EditorFeedTest
     }
 
     @Test
+    public void aQuickSaveIsPassedAsAnEdit() throws Exception
+    {
+        feed.opened(editor);
+        type("1");
+        feed.dirtyChanged(editor);
+        log.clear();
+        editor.dirty = false;
+        feed.dirtyChanged(editor);
+        assertEquals(List.of("*a\nb\nc1", "a\nb\nc1"), log);
+    }
+
+    @Test
     public void suppressionsAndDeletedLinesDoNotWait() throws Exception
     {
         feed.opened(editor);

@@ -6,7 +6,9 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -25,7 +27,7 @@ import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
  * @param snapshot the issues, or {@code null} when nothing was loaded
  * @param openFile the project-relative path of the module in the active editor, or {@code null}
  * @param changes the files the user changed, not {@code null}
- * @param changesProblem why {@code changes} are unknown, not {@code null}
+ * @param changesProblem why {@code changes} are unknown, or known only for this session; not {@code null}
  * @param connection the state of the connection, not {@code null}
  * @param live the state of the live analysis, not {@code null}
  * @param progress the progress of the running refresh, or {@code null} when none is running
@@ -33,11 +35,13 @@ import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
  * @param notice a message of the host above the list, or {@code null}
  * @param uncovered the project-relative paths of modules the list says nothing about, because they were changed while
  *     the whole project was being checked, not {@code null}
+ * @param chosen the project-relative paths of the changed modules the live analysis takes care of, not {@code null}
+ * @param skipped those of the other changed modules, deleted ones excluded, not {@code null}
  */
 public record ViewInput(String project, List<ProjectOption> projects, ScopeOption scope, List<ScopeOption> scopes,
     ProjectIssuesSnapshot snapshot, String openFile, ChangeScope changes, ChangesProblem changesProblem,
     ConnectionStatus connection, LiveStatus live, RefreshProgress progress, String scopeNote,
-    BannerModel notice, Set<String> uncovered)
+    BannerModel notice, Set<String> uncovered, Set<String> chosen, Set<String> skipped)
 {
     /** Copies the lists. */
     public ViewInput
@@ -45,6 +49,8 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
         projects = List.copyOf(projects);
         scopes = List.copyOf(scopes);
         uncovered = Set.copyOf(uncovered);
+        chosen = Set.copyOf(chosen);
+        skipped = Set.copyOf(skipped);
     }
 
     /**
@@ -54,7 +60,8 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public static ViewInput of(String project)
     {
         return new ViewInput(project, List.of(), null, List.of(), null, null, ChangeScope.unknown(),
-            ChangesProblem.CALCULATING, ConnectionStatus.CONNECTED, LiveStatus.OFF, null, null, null, Set.of());
+            ChangesProblem.CALCULATING, ConnectionStatus.CONNECTED, LiveStatus.OFF, null, null, null, Set.of(),
+            Set.of(), Set.of());
     }
 
     /**
@@ -64,7 +71,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withProjects(List<ProjectOption> newProjects)
     {
         return new ViewInput(project, newProjects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress, scopeNote, notice, uncovered);
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -75,7 +82,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withScope(ScopeOption newScope, List<ScopeOption> newScopes)
     {
         return new ViewInput(project, projects, newScope, newScopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress, scopeNote, notice, uncovered);
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -85,7 +92,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withSnapshot(ProjectIssuesSnapshot newSnapshot)
     {
         return new ViewInput(project, projects, scope, scopes, newSnapshot, openFile, changes, changesProblem,
-            connection, live, progress, scopeNote, notice, uncovered);
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -95,7 +102,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withOpenFile(String path)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, path, changes, changesProblem, connection,
-            live, progress, scopeNote, notice, uncovered);
+            live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -105,7 +112,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withChanges(ChangeScope newChanges)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, newChanges, ChangesProblem.NONE,
-            connection, live, progress, scopeNote, notice, uncovered);
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -115,7 +122,18 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withUnknownChanges(ChangesProblem problem)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, ChangeScope.unknown(), problem,
-            connection, live, progress, scopeNote, notice, uncovered);
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
+    }
+
+    /**
+     * @param paths the modules changed in this session, not {@code null}
+     * @param problem why the other changes are not known, not {@code null}
+     * @return the changed copy, never {@code null}
+     */
+    public ViewInput withEditedOnly(Set<String> paths, ChangesProblem problem)
+    {
+        return new ViewInput(project, projects, scope, scopes, snapshot, openFile, ChangeScope.of(paths), problem,
+            connection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -125,7 +143,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withConnection(ConnectionStatus newConnection)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            newConnection, live, progress, scopeNote, notice, uncovered);
+            newConnection, live, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -135,7 +153,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withLive(LiveStatus newLive)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, newLive, progress, scopeNote, notice, uncovered);
+            connection, newLive, progress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -145,7 +163,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withProgress(RefreshProgress newProgress)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, newProgress, scopeNote, notice, uncovered);
+            connection, live, newProgress, scopeNote, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -155,7 +173,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withScopeNote(String note)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress, note, notice, uncovered);
+            connection, live, progress, note, notice, uncovered, chosen, skipped);
     }
 
     /**
@@ -165,7 +183,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withNotice(BannerModel newNotice)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress, scopeNote, newNotice, uncovered);
+            connection, live, progress, scopeNote, newNotice, uncovered, chosen, skipped);
     }
 
     /**
@@ -175,7 +193,18 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withUncovered(Set<String> paths)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress, scopeNote, notice, paths);
+            connection, live, progress, scopeNote, notice, paths, chosen, skipped);
+    }
+
+    /**
+     * @param newChosen the changed modules the live analysis takes care of, not {@code null}
+     * @param newSkipped the other changed modules, deleted ones excluded, not {@code null}
+     * @return the changed copy, never {@code null}
+     */
+    public ViewInput withModules(Set<String> newChosen, Set<String> newSkipped)
+    {
+        return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
+            connection, live, progress, scopeNote, notice, uncovered, newChosen, newSkipped);
     }
 
     /**
@@ -215,6 +244,56 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     }
 
     /**
+     * @return whether only the changes of this session are known
+     */
+    boolean editedOnly()
+    {
+        return changes.known() && changesProblem != ChangesProblem.NONE;
+    }
+
+    /**
+     * @param path the project-relative path of a module, not {@code null}
+     * @return whether the user changed it, also when it is not known yet what else he changed
+     */
+    boolean isChanged(String path)
+    {
+        return changes.paths().contains(path) || chosen.contains(path) || skipped.contains(path);
+    }
+
+    /**
+     * @return whether the user changed anything, also when it is not known yet what else he changed
+     */
+    boolean hasChanges()
+    {
+        return !changes.paths().isEmpty() || !chosen.isEmpty() || !skipped.isEmpty();
+    }
+
+    /**
+     * Finds the changed modules the live analysis has said nothing about, so that they are not taken for clean.
+     *
+     * @return the states to show for them by project-relative path, never {@code null}
+     */
+    Map<String, LiveState> unread()
+    {
+        LiveState state = switch (live.kind())
+        {
+            case READY, PREPARING -> LiveState.PENDING;
+            case FAILED, OFF -> LiveState.FAILED;
+            // The user knows that nothing is analysed live.
+            case DISABLED -> LiveState.NOT_ANALYSED;
+        };
+        Map<String, LiveState> unread = new HashMap<>();
+        chosen.forEach(path -> unread.put(path, state));
+        skipped.forEach(path -> unread.put(path, state == LiveState.PENDING ? LiveState.FAILED : state));
+        unread.keySet().removeIf(path ->
+        {
+            FileIssues file = issues().files().get(path);
+            return file != null && file.liveState() != LiveState.NOT_ANALYSED;
+        });
+        return unread;
+    }
+
+    /**
      * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
      */
     boolean lacksList()
@@ -237,7 +316,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     {
         if (!hasList())
         {
-            return ListSource.NONE;
+            return withoutServer() ? ListSource.UNCHECKED : ListSource.NONE;
         }
         return withoutServer() ? ListSource.CHECK : ListSource.SERVER;
     }

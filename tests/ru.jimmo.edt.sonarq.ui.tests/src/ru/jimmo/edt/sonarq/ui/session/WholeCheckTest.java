@@ -76,7 +76,7 @@ public class WholeCheckTest
         return SessionKit.step(() ->
         {
             kit.repository.write(path, text);
-            kit.session.filesChanged(List.of(path), false);
+            kit.session.filesChanged(FileChanges.written(path));
             return null;
         });
     }

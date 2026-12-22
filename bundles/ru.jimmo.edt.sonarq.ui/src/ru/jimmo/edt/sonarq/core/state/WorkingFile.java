@@ -49,8 +49,16 @@ record WorkingFile(String path, long lifetime, long stamp, SourceText text, Set<
 
     WorkingFile withText(SourceText newText, Set<Integer> newChangedLines)
     {
-        return new WorkingFile(path, lifetime, stamp + 1, newText, newChangedLines,
-            newText != null ? LiveState.PENDING : LiveState.NOT_ANALYSED, live, liveChangedLines, baseline,
+        return new WorkingFile(path, lifetime, stamp + 1, newText, newChangedLines, LiveState.PENDING, live,
+            liveChangedLines, baseline, mergeRequest);
+    }
+
+    /**
+     * @return this file as a deleted one, without the live result of its text, never {@code null}
+     */
+    WorkingFile withoutText()
+    {
+        return new WorkingFile(path, lifetime, stamp + 1, null, null, LiveState.NOT_ANALYSED, null, null, baseline,
             mergeRequest);
     }
 

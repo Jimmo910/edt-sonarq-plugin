@@ -20,18 +20,26 @@ final class LivePlaces
     /**
      * @param live the live result, or {@code null} when there is none
      * @param text the current text, or {@code null} when it is not known
-     * @param outdated whether the result is of an older text, engine or profile
      */
-    LivePlaces(LiveAnalysis live, SourceText text, boolean outdated)
+    LivePlaces(LiveAnalysis live, SourceText text)
     {
-        this.outdated = outdated;
         if (live == null || text == null)
         {
             this.places = List.of();
+            this.outdated = false;
             return;
         }
         Relocator relocator = new Relocator(live.text(), text);
+        this.outdated = !live.text().sameLines(text);
         this.places = live.issues().stream().map(relocator::place).toList();
+    }
+
+    /**
+     * @return whether the diagnostics are about an older text, so that their places prove little
+     */
+    boolean outdated()
+    {
+        return outdated;
     }
 
     Placement at(int index)
@@ -42,11 +50,6 @@ final class LivePlaces
     int size()
     {
         return places.size();
-    }
-
-    boolean outdated()
-    {
-        return outdated;
     }
 
     /**
