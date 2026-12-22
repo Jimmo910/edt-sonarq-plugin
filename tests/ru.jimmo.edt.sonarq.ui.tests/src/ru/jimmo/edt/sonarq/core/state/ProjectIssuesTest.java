@@ -392,6 +392,37 @@ public class ProjectIssuesTest
     }
 
     @Test
+    public void aFileCreatedAgainHasNothingOfTheDeletedOne()
+    {
+        load(Layer.BASELINE, complete());
+        FileTicket before = change(A, OLD, MergeCase.analysis(FIXED),
+            MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)));
+        assertEquals("+MagicNumber@2", shown(A));
+        issues.fileDeleted(A);
+        assertEquals("", shown(A));
+
+        FileTicket created = issues.textChanged(A, MergeCase.text(SHIFTED), null);
+        assertEquals("results of the deleted file are void", Acceptance.OUTDATED,
+            issues.acceptAnalysed(before, Layer.BASELINE, AnalysedFile.unavailable(A, "r1")));
+        issues.acceptAnalysed(created, Layer.BASELINE, AnalysedFile.unavailable(A, "r1"));
+        issues.failLive(created);
+        assertEquals("", shown(A));
+        assertFalse(issues.merged().files().get(A).stale());
+    }
+
+    @Test
+    public void aDeletedFileKeepsNoLiveResult()
+    {
+        WorkingFile file = WorkingFile.added(A, 1).withText(MergeCase.text(OLD), Set.of(2))
+            .withLive(LiveState.COMPLETE, MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)));
+        WorkingFile deleted = file.withoutText();
+        assertTrue(deleted.deleted());
+        assertNull(deleted.live());
+        assertNull(deleted.liveChangedLines());
+        assertEquals(LiveState.NOT_ANALYSED, deleted.liveState());
+    }
+
+    @Test
     public void newRevisionMayContainTheLocalRename()
     {
         load(Layer.BASELINE, complete(issue("k1", A, 2)));

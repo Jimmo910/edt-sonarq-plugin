@@ -422,6 +422,22 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aModuleCreatedAgainShowsNothingOfTheDeletedOne() throws Exception
+    {
+        kit.activate();
+        loseGit();
+        kit.save(SessionKit.A, MORE);
+        assertEquals(List.of("live@4"), liveIssues(SessionKit.A));
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
+        kit.scheduler.run();
+
+        kit.save(SessionKit.A, "PARSE\n" + MORE);
+        assertEquals(LiveState.FAILED, kit.file(SessionKit.A).liveState());
+        assertEquals(List.of(), liveIssues(SessionKit.A));
+    }
+
+    @Test
     public void withoutGitAMovedModuleKeepsItsIssues() throws Exception
     {
         kit.activate();
