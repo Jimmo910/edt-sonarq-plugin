@@ -13,7 +13,6 @@ import java.util.Optional;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.OperationCanceledException;
 import org.osgi.service.prefs.BackingStoreException;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingConfidence;
@@ -60,13 +59,14 @@ public final class ProjectBindingResolver
 
     /**
      * Returns the stored binding or searches for one. A sure result is remembered in the workspace; nothing
-     * is written to the project. Reads git and calls the server, so it must not run in the UI thread.
+     * is written to the project. A project suggested by its name alone is only returned in the proposal, for
+     * the user to confirm. Reads git and calls the server, so it must not run in the UI thread.
      *
      * @param project the open EDT project, not {@code null}
      * @param monitor the monitor that cancels the search, not {@code null}
      * @return the binding and its origin, never {@code null}
      * @throws SonarServerException if the server cannot be searched
-     * @throws OperationCanceledException if the monitor is cancelled
+     * @throws org.eclipse.core.runtime.OperationCanceledException if the monitor is cancelled
      */
     public BindingResolution resolve(IProject project, IProgressMonitor monitor) throws SonarServerException
     {

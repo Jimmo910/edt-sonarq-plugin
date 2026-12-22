@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.core.binding;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -27,7 +28,10 @@ import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 /** Tests for {@link BindingFinder}: the repository is group/sub/trade, the project is in its folder conf. */
 public class BindingFinderTest
 {
-    private static final String WEB = "https://code.example.org/";
+    /** The host of the remote. */
+    private static final String WEB = "https://git.example.org/";
+
+    private static final String OTHER_HOST = "https://code.example.org/";
 
     private static final String MODULE = "src/CommonModules/Main/Module.bsl";
 
@@ -89,10 +93,28 @@ public class BindingFinderTest
         assertEquals(key, proposal.projectKey());
     }
 
+    private void assertUsable(BindingConfidence confidence, BindingEvidence evidence, String key,
+        BindingProposal proposal)
+    {
+        assertFound(confidence, key, proposal);
+        assertEquals(evidence, proposal.evidence());
+        assertTrue(proposal.isUsable());
+    }
+
+    private void assertSuggested(String key, BindingProposal proposal)
+    {
+        assertFound(BindingConfidence.LIKELY, key, proposal);
+        assertEquals(BindingEvidence.NAME, proposal.evidence());
+        assertFalse(proposal.isUsable());
+        assertTrue(proposal.prefixCheck().passed());
+        assertEquals(key, keys(proposal).get(0));
+    }
+
     private void assertAmbiguous(BindingProposal proposal)
     {
         assertFound(BindingConfidence.AMBIGUOUS, "", proposal);
         assertNull(proposal.prefixCheck());
+        assertFalse(proposal.isUsable());
     }
 
     @Test
@@ -100,18 +122,71 @@ public class BindingFinderTest
     {
         client.project("k1", "trade", "conf/" + MODULE, "conf/" + OBJECT).bound("k1", WEB + "group/sub/trade");
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.CONFIRMED, "k1", proposal);
+        assertUsable(BindingConfidence.CONFIRMED, BindingEvidence.REPOSITORY_ADDRESS, "k1", proposal);
         assertEquals("trade", proposal.projectName());
         assertEquals(new PrefixCheck(PrefixCheck.Outcome.PASSED, "conf", 2, 2), proposal.prefixCheck());
     }
 
     @Test
-    public void aSingleNameIsLikelyWhenTheBindingIsUnknown() throws Exception
+    public void aSingleNameIsOnlySuggestedWhenTheBindingIsUnknown() throws Exception
     {
         client.project("k1", "trade", "conf/" + MODULE);
-        assertFound(BindingConfidence.LIKELY, "k1", find());
+        assertSuggested("k1", find());
         assertEquals(List.of("k1"), client.bindingRequests);
-        assertEquals(List.of("trade"), client.searches);
+        assertEquals(List.of("trade", "TradeProject"), client.searches);
+    }
+
+    @Test
+    public void theSamePathOnAnotherHostIsNotConfirmed() throws Exception
+    {
+        client.project("k1", "trade", "conf/" + MODULE).project("k2", "trade", "conf/" + MODULE)
+            .bound("k1", OTHER_HOST + "group/sub/trade");
+        assertUsable(BindingConfidence.LIKELY, BindingEvidence.KEY_PATH, "k1", find());
+
+        client.bound("k2", "https://third.example.org/group/sub/trade");
+        assertAmbiguous(find());
+    }
+
+    @Test
+    public void theSamePathOnAnotherHostNeedsMatchingFiles() throws Exception
+    {
+        client.project("k1", "trade", "ext/" + MODULE).bound("k1", OTHER_HOST + "group/sub/trade");
+        assertAmbiguous(find());
+        client.project("k1", "trade");
+        assertAmbiguous(find());
+    }
+
+    @Test
+    public void theSameHostIsPreferredToAnotherOne() throws Exception
+    {
+        client.project("k1", "trade", "conf/" + MODULE).project("k2", "trade", "conf/" + MODULE)
+            .bound("k1", OTHER_HOST + "group/sub/trade").bound("k2", WEB + "group/sub/trade");
+        assertUsable(BindingConfidence.CONFIRMED, BindingEvidence.REPOSITORY_ADDRESS, "k2", find());
+    }
+
+    @Test
+    public void aBoundProjectIsNotConfirmedWhileMoreProjectsAreUnread() throws Exception
+    {
+        client.pageSize = 1;
+        client.project("k1", "trade", "conf/" + MODULE).bound("k1", WEB + "group/sub/trade");
+        for (int i = 0; i < BindingFinder.MAX_SEARCH_PAGES; i++)
+        {
+            client.project("x" + i, "trade-extension-" + i);
+        }
+        assertAmbiguous(find());
+    }
+
+    @Test
+    public void betterEvidenceUnderTheProjectNameBeatsAName() throws Exception
+    {
+        String own = "group_sub_trade_" + RANDOM;
+        String stale = "group_sub_trade_" + UUID;
+        client.project("k1", "trade", "conf/" + MODULE).project(own, "TradeProject", "conf/" + MODULE)
+            .only("trade", "k1").only("TradeProject", own);
+        assertUsable(BindingConfidence.LIKELY, BindingEvidence.KEY_PATH, own, find());
+
+        client.project(stale, "TradeProject", "conf/" + MODULE).only("TradeProject", own, stale);
+        assertAmbiguous(find());
     }
 
     @Test
@@ -120,7 +195,7 @@ public class BindingFinderTest
         client.project("k0", "Trade_old", "conf/" + MODULE).project("k1", "Trade", "conf/" + MODULE)
             .project("k2", "trade-suite", "conf/" + MODULE);
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, "k1", proposal);
+        assertSuggested("k1", proposal);
         assertEquals(List.of("k1", "k2", "k0"), keys(proposal));
         assertEquals(List.of("k1"), client.bindingRequests);
     }
@@ -145,9 +220,9 @@ public class BindingFinderTest
         }
         client.project("k1", "trade", "conf/" + MODULE);
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, "k1", proposal);
+        assertSuggested("k1", proposal);
         assertEquals("k1", keys(proposal).get(0));
-        assertEquals(3, client.searches.size());
+        assertEquals(6, client.searches.size());
     }
 
     @Test
@@ -191,7 +266,7 @@ public class BindingFinderTest
     public void aContextPathInTheWebAddressIsNotAnotherRepository() throws Exception
     {
         client.project("k1", "trade", "conf/" + MODULE).bound("k1", WEB + "git/group/sub/trade");
-        assertFound(BindingConfidence.LIKELY, "k1", find());
+        assertSuggested("k1", find());
     }
 
     @Test
@@ -200,7 +275,7 @@ public class BindingFinderTest
         String own = "group_sub_trade_" + RANDOM;
         client.project("other_trade_" + RANDOM, "trade", "conf/" + MODULE).project(own, "trade", "conf/" + MODULE);
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, own, proposal);
+        assertUsable(BindingConfidence.LIKELY, BindingEvidence.KEY_PATH, own, proposal);
         assertEquals(own, keys(proposal).get(0));
     }
 
@@ -209,7 +284,7 @@ public class BindingFinderTest
     {
         String own = "group_sub_trade_" + UUID;
         client.project(own, "Trade Management", "conf/" + MODULE);
-        assertFound(BindingConfidence.LIKELY, own, find());
+        assertUsable(BindingConfidence.LIKELY, BindingEvidence.KEY_PATH, own, find());
     }
 
     @Test
@@ -218,7 +293,7 @@ public class BindingFinderTest
         client.project("group_sub_trade_AbC123", "trade", "conf/" + MODULE)
             .project("other_trade_AbC123", "trade", "conf/" + MODULE)
             .project("group_sub_trade_old", "Trade old", "conf/" + MODULE);
-        assertFound(BindingConfidence.LIKELY, "group_sub_trade_AbC123", find());
+        assertUsable(BindingConfidence.LIKELY, BindingEvidence.KEY_PATH, "group_sub_trade_AbC123", find());
     }
 
     @Test
@@ -274,7 +349,7 @@ public class BindingFinderTest
     {
         client.project("k1", "trade", MODULE, OBJECT, "src/Gone/Gone.mdo");
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, "k1", proposal);
+        assertSuggested("k1", proposal);
         assertEquals(new PrefixCheck(PrefixCheck.Outcome.PASSED, "", 2, 3), proposal.prefixCheck());
     }
 
@@ -294,7 +369,7 @@ public class BindingFinderTest
     {
         client.project("k1", "TradeProject", "conf/" + MODULE).only("trade");
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, "k1", proposal);
+        assertSuggested("k1", proposal);
         assertEquals(List.of("trade", "TradeProject"), proposal.searchedNames());
     }
 
@@ -302,7 +377,7 @@ public class BindingFinderTest
     public void theNameMayBeTheKey() throws Exception
     {
         client.project("trade", "Trade Management", "conf/" + MODULE);
-        assertFound(BindingConfidence.LIKELY, "trade", find());
+        assertSuggested("trade", find());
     }
 
     @Test
@@ -320,7 +395,7 @@ public class BindingFinderTest
         folder = project("plain/TradeProject");
         client.project("k1", "TradeProject", MODULE);
         BindingProposal proposal = find();
-        assertFound(BindingConfidence.LIKELY, "k1", proposal);
+        assertSuggested("k1", proposal);
         assertEquals("", proposal.prefixCheck().prefix());
         assertEquals(List.of("TradeProject"), client.searches);
         assertTrue(client.bindingRequests.isEmpty());

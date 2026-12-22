@@ -84,16 +84,31 @@ public final class BindingFinder
             repository.map(RepositoryFacts::prefix).orElse("")); //$NON-NLS-1$
     }
 
-    /** Whether the server says that a project belongs to the repository. */
+    /** What the server says about the repository of a project. */
     private enum Ownership
     {
-        SAME, OTHER, UNKNOWN
+        /** The same host and path. */
+        SAME,
+        /** The same path on another host: possibly the web address of the same server. */
+        SAME_PATH,
+        /** Another repository. */
+        OTHER,
+        /** Nothing certain. */
+        UNKNOWN
+    }
+
+    /** How an exact match is related to the repository, the best first. */
+    private enum Match
+    {
+        OWNED, SAME_PATH, SAME_NAME, FOREIGN
     }
 
     /** One search with everything learned so far. */
     private final class Search
     {
         private final PrefixChecker prefixChecker;
+
+        private final List<RemoteAddress> remotes;
 
         private final List<String> remotePaths;
 
@@ -113,6 +128,7 @@ public final class BindingFinder
         private Search(Optional<RepositoryFacts> repository, Path projectFolder, String projectName)
         {
             prefixChecker = newChecker(repository, projectFolder);
+            remotes = repository.map(RepositoryFacts::remotes).orElse(List.of());
             remotePaths = repository.map(RepositoryFacts::remotePaths).orElse(List.of());
             repository.ifPresent(facts -> names.addAll(facts.repositoryNames()));
             names.add(projectName);
@@ -120,20 +136,43 @@ public final class BindingFinder
 
         private BindingProposal run() throws SonarServerException
         {
+            ComponentInfo suggested = null;
             for (String name : names)
             {
                 if (name.length() >= MIN_NAME_LENGTH)
                 {
                     collect(name);
                     Optional<BindingProposal> decision = decide();
-                    if (decision.isPresent())
+                    if (decision.isPresent() && decision.get().isUsable())
                     {
                         return decision.get();
                     }
+                    if (suggested == null && decision.isPresent())
+                    {
+                        // The next name may still bring a project with better evidence.
+                        suggested = found.get(decision.get().projectKey());
+                    }
                 }
             }
+            if (suggested != null && !hasRepositoryMatch())
+            {
+                return proposal(BindingConfidence.LIKELY, BindingEvidence.NAME, suggested);
+            }
             BindingConfidence confidence = found.isEmpty() ? BindingConfidence.NONE : BindingConfidence.AMBIGUOUS;
-            return BindingProposal.undecided(confidence, candidates(), searchedNames);
+            return BindingProposal.undecided(confidence, candidates(""), searchedNames); //$NON-NLS-1$
+        }
+
+        /** Tells whether some projects have better evidence than a name, although none of them could be chosen. */
+        private boolean hasRepositoryMatch() throws SonarServerException
+        {
+            for (ComponentInfo project : found.values())
+            {
+                if (rank(project) <= Match.SAME_PATH.ordinal())
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void collect(String name) throws SonarServerException
@@ -152,25 +191,49 @@ public final class BindingFinder
         private Optional<BindingProposal> decide() throws SonarServerException
         {
             List<ComponentInfo> exact = found.values().stream().filter(this::isExact).toList();
-            if (exact.isEmpty() || exact.size() > MAX_EXACT_MATCHES)
+            if (!complete || exact.isEmpty() || exact.size() > MAX_EXACT_MATCHES)
             {
                 return Optional.empty();
             }
             List<ComponentInfo> owned = new ArrayList<>();
-            List<ComponentInfo> possible = new ArrayList<>();
+            List<ComponentInfo> samePath = new ArrayList<>();
+            List<ComponentInfo> sameName = new ArrayList<>();
             for (ComponentInfo project : exact)
             {
-                Ownership ownership = ownership(project.key());
-                if (ownership == Ownership.SAME)
+                switch (match(project))
                 {
-                    owned.add(project);
-                }
-                else if (ownership == Ownership.UNKNOWN && keyOrigin(project) != ProjectKeyOrigin.OTHER_REPOSITORY)
-                {
-                    possible.add(project);
+                    case OWNED -> owned.add(project);
+                    case SAME_PATH -> samePath.add(project);
+                    case SAME_NAME -> sameName.add(project);
+                    default ->
+                    {
+                        // Belongs to another repository.
+                    }
                 }
             }
-            return owned.isEmpty() ? decideByName(possible) : decideByOwnership(owned);
+            if (!owned.isEmpty())
+            {
+                return decideByOwnership(owned);
+            }
+            return samePath.isEmpty() ? decideBySingle(BindingEvidence.NAME, sameName)
+                : decideBySingle(BindingEvidence.KEY_PATH, samePath);
+        }
+
+        private Match match(ComponentInfo project) throws SonarServerException
+        {
+            Ownership ownership = ownership(project.key());
+            if (ownership == Ownership.SAME)
+            {
+                return Match.OWNED;
+            }
+            ProjectKeyOrigin origin = keyOrigin(project);
+            if (ownership == Ownership.SAME_PATH
+                || ownership == Ownership.UNKNOWN && origin == ProjectKeyOrigin.THIS_REPOSITORY)
+            {
+                return Match.SAME_PATH;
+            }
+            return ownership == Ownership.OTHER || origin == ProjectKeyOrigin.OTHER_REPOSITORY
+                ? Match.FOREIGN : Match.SAME_NAME;
         }
 
         /** One repository may have several SonarQube projects for its folders; the files tell them apart. */
@@ -186,34 +249,31 @@ public final class BindingFinder
             }
             if (matching.size() == 1)
             {
-                return proposal(BindingConfidence.CONFIRMED, matching.get(0));
+                return Optional.of(
+                    proposal(BindingConfidence.CONFIRMED, BindingEvidence.REPOSITORY_ADDRESS, matching.get(0)));
             }
             // A project that has not been analyzed yet has no files that could speak against it.
             if (owned.size() == 1
                 && prefixCheck(owned.get(0).key()).outcome() == PrefixCheck.Outcome.NO_FILES)
             {
-                return proposal(BindingConfidence.CONFIRMED, owned.get(0));
+                return Optional.of(
+                    proposal(BindingConfidence.CONFIRMED, BindingEvidence.REPOSITORY_ADDRESS, owned.get(0)));
             }
             return Optional.empty();
         }
 
-        private Optional<BindingProposal> decideByName(List<ComponentInfo> possible) throws SonarServerException
-        {
-            List<ComponentInfo> byKey = possible.stream()
-                .filter(project -> keyOrigin(project) == ProjectKeyOrigin.THIS_REPOSITORY).toList();
-            List<ComponentInfo> best = byKey.isEmpty() ? possible : byKey;
-            if (complete && best.size() == 1 && prefixCheck(best.get(0).key()).passed())
-            {
-                return proposal(BindingConfidence.LIKELY, best.get(0));
-            }
-            return Optional.empty();
-        }
-
-        private Optional<BindingProposal> proposal(BindingConfidence confidence, ComponentInfo project)
+        private Optional<BindingProposal> decideBySingle(BindingEvidence evidence, List<ComponentInfo> projects)
             throws SonarServerException
         {
-            return Optional.of(new BindingProposal(confidence, project.key(), project.name(),
-                prefixCheck(project.key()), candidates(), searchedNames));
+            return projects.size() == 1 && prefixCheck(projects.get(0).key()).passed()
+                ? Optional.of(proposal(BindingConfidence.LIKELY, evidence, projects.get(0))) : Optional.empty();
+        }
+
+        private BindingProposal proposal(BindingConfidence confidence, BindingEvidence evidence,
+            ComponentInfo project) throws SonarServerException
+        {
+            return new BindingProposal(confidence, evidence, project.key(), project.name(),
+                prefixCheck(project.key()), candidates(project.key()), searchedNames);
         }
 
         private boolean nameMatches(ComponentInfo project)
@@ -257,57 +317,57 @@ public final class BindingFinder
 
         private Ownership askOwnership(String key) throws SonarServerException
         {
-            Optional<String> bound =
-                client.projectBinding(key).map(AlmBinding::repositoryUrl).flatMap(RemotePath::of);
-            if (bound.isEmpty())
+            Optional<RemoteAddress> bound =
+                client.projectBinding(key).map(AlmBinding::repositoryUrl).flatMap(RemoteAddress::of);
+            return bound.isEmpty() ? Ownership.UNKNOWN : compareWithRemotes(bound.get());
+        }
+
+        private Ownership compareWithRemotes(RemoteAddress bound)
+        {
+            if (remotes.stream().anyMatch(remote -> remote.hasSamePath(bound) && remote.hasSameHost(bound)))
             {
-                return Ownership.UNKNOWN;
+                return Ownership.SAME;
             }
-            Ownership ownership = Ownership.OTHER;
-            for (String remotePath : remotePaths)
+            if (remotes.stream().anyMatch(remote -> remote.hasSamePath(bound)))
             {
-                if (remotePath.equalsIgnoreCase(bound.get()))
-                {
-                    return Ownership.SAME;
-                }
-                if (differsByContextPath(remotePath, bound.get()))
-                {
-                    ownership = Ownership.UNKNOWN;
-                }
+                return Ownership.SAME_PATH;
             }
-            return ownership;
+            return remotes.stream().anyMatch(remote -> remote.differsByContextPath(bound))
+                ? Ownership.UNKNOWN : Ownership.OTHER;
         }
 
-        /** The web address of a git server may have a context path that its SSH address lacks. */
-        private boolean differsByContextPath(String left, String right)
+        /**
+         * Lists everything found. The order of the server means nothing: the chosen project comes first, then
+         * the exact matches from the best to those of other repositories, then similar names.
+         */
+        private List<BindingCandidate> candidates(String chosenKey) throws SonarServerException
         {
-            return endsWithPath(left, right) || endsWithPath(right, left);
-        }
-
-        private boolean endsWithPath(String path, String tail)
-        {
-            String suffix = '/' + tail;
-            return path.regionMatches(true, path.length() - suffix.length(), suffix, 0, suffix.length());
-        }
-
-        /** The order of the server means nothing: matches by key first, then by name, then similar names. */
-        private List<BindingCandidate> candidates()
-        {
+            Map<String, Integer> ranks = new HashMap<>();
+            for (ComponentInfo project : found.values())
+            {
+                ranks.put(project.key(), project.key().equals(chosenKey) ? -1 : rank(project));
+            }
             return found.values().stream()
-                .sorted(Comparator.comparingInt(this::rank)
+                .sorted(Comparator.comparing((ComponentInfo project) -> ranks.get(project.key()))
                     .thenComparing(ComponentInfo::name, String.CASE_INSENSITIVE_ORDER)
                     .thenComparing(ComponentInfo::key))
                 .map(project -> new BindingCandidate(project.key(), project.name(), isExact(project)))
                 .toList();
         }
 
-        private int rank(ComponentInfo project)
+        private int rank(ComponentInfo project) throws SonarServerException
         {
-            if (keyOrigin(project) == ProjectKeyOrigin.THIS_REPOSITORY)
+            if (!isExact(project))
             {
-                return 0;
+                return Match.values().length;
             }
-            return isExact(project) ? 1 : 2;
+            if (ownerships.containsKey(project.key()))
+            {
+                return match(project).ordinal();
+            }
+            // Too many or incomplete matches were not checked one by one; sorting is not worth the requests.
+            return keyOrigin(project) == ProjectKeyOrigin.THIS_REPOSITORY
+                ? Match.SAME_PATH.ordinal() : Match.SAME_NAME.ordinal();
         }
     }
 }

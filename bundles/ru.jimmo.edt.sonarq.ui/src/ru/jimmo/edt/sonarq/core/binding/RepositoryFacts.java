@@ -82,13 +82,23 @@ public record RepositoryFacts(Path root, Path commonDir, String prefix, List<Str
     }
 
     /**
+     * Returns the addresses of the remotes.
+     *
+     * @return the distinct addresses, {@code origin} first, never {@code null}
+     */
+    public List<RemoteAddress> remotes()
+    {
+        return remoteUrls.stream().map(RemoteAddress::of).flatMap(Optional::stream).distinct().toList();
+    }
+
+    /**
      * Returns the {@code group/sub/repo} paths of the remotes.
      *
      * @return the distinct paths, {@code origin} first, never {@code null}
      */
     public List<String> remotePaths()
     {
-        return remoteUrls.stream().map(RemotePath::of).flatMap(Optional::stream).distinct().toList();
+        return remotes().stream().map(RemoteAddress::path).distinct().toList();
     }
 
     /**

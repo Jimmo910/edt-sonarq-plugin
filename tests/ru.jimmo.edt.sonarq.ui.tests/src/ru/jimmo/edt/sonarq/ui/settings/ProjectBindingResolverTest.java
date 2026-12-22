@@ -21,6 +21,8 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.preferences.InstanceScope;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.StoredConfig;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -28,6 +30,7 @@ import org.osgi.service.prefs.Preferences;
 
 import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.binding.BindingConfidence;
+import ru.jimmo.edt.sonarq.core.binding.BindingEvidence;
 import ru.jimmo.edt.sonarq.core.binding.FakeBindingClient;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
@@ -103,13 +106,14 @@ public class ProjectBindingResolverTest
     @Test
     public void aFoundBindingIsRememberedOutsideTheProject() throws Exception
     {
-        client.project("k1", "Торговля", FILE);
+        makeRepository();
+        client.project("k1", "trade", FILE).bound("k1", "https://git.example.org/group/trade");
 
         BindingResolution found = resolve(URL);
 
         assertEquals(BindingResolution.Source.FOUND, found.source());
         assertEquals("k1", found.binding().projectKey());
-        assertEquals(BindingConfidence.LIKELY, found.proposal().confidence());
+        assertEquals(BindingConfidence.CONFIRMED, found.proposal().confidence());
         assertFalse(hasProjectSettings());
         assertEquals("k1", store.load(project).projectKey());
         assertFalse(store.loadExplicit(project).isConfigured());
@@ -119,6 +123,41 @@ public class ProjectBindingResolverTest
         assertEquals("k1", again.binding().projectKey());
         assertNull(again.proposal());
         assertEquals(1, client.searches.size());
+    }
+
+    private void makeRepository() throws Exception
+    {
+        try (Git git = Git.init().setDirectory(folder.toFile()).call())
+        {
+            StoredConfig config = git.getRepository().getConfig();
+            config.setString("remote", "origin", "url", "git@git.example.org:group/trade.git");
+            config.save();
+        }
+    }
+
+    /** Projects made from one standard configuration have the same files. */
+    @Test
+    public void aProjectWithTheSameNameWaitsForTheUser() throws Exception
+    {
+        client.project("k1", "Торговля", FILE);
+        BindingResolution result = resolve(URL);
+        assertEquals(BindingResolution.Source.UNRESOLVED, result.source());
+        assertFalse(result.binding().isConfigured());
+        assertEquals(BindingEvidence.NAME, result.proposal().evidence());
+        assertEquals("k1", result.proposal().projectKey());
+        assertTrue(result.proposal().prefixCheck().passed());
+        assertFalse(store.load(project).isConfigured());
+    }
+
+    @Test
+    public void anUnverifiedPrefixIsUsedButNotRemembered() throws Exception
+    {
+        makeRepository();
+        client.project("k1", "trade").bound("k1", "https://git.example.org/group/trade");
+        BindingResolution result = resolve(URL);
+        assertEquals(BindingResolution.Source.FOUND, result.source());
+        assertEquals("k1", result.binding().projectKey());
+        assertFalse(store.load(project).isConfigured());
     }
 
     @Test

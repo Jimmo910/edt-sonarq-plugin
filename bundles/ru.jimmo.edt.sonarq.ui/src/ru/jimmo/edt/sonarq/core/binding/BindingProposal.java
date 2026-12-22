@@ -12,14 +12,16 @@ import java.util.List;
  * What {@link BindingFinder} found for an EDT project.
  *
  * @param confidence how sure the result is, not {@code null}
- * @param projectKey the key of the found project, empty unless {@link #isUsable()}
- * @param projectName the name of the found project, empty unless {@link #isUsable()}
- * @param prefixCheck the path prefix and how it was verified, {@code null} unless {@link #isUsable()}
- * @param candidates all found projects, exact matches first, not {@code null}
+ * @param evidence what the choice is based on, not {@code null}
+ * @param projectKey the key of the chosen project, empty when none was chosen
+ * @param projectName the name of the chosen project, empty when none was chosen
+ * @param prefixCheck the path prefix and how it was verified, {@code null} when no project was chosen
+ * @param candidates all found projects, the chosen one and then the exact matches first, not {@code null}
  * @param searchedNames the names the server was searched by, not {@code null}
  */
-public record BindingProposal(BindingConfidence confidence, String projectKey, String projectName,
-    PrefixCheck prefixCheck, List<BindingCandidate> candidates, List<String> searchedNames)
+public record BindingProposal(BindingConfidence confidence, BindingEvidence evidence, String projectKey,
+    String projectName, PrefixCheck prefixCheck, List<BindingCandidate> candidates,
+    List<String> searchedNames)
 {
     /** Defensively copies the lists. */
     public BindingProposal
@@ -29,7 +31,7 @@ public record BindingProposal(BindingConfidence confidence, String projectKey, S
     }
 
     /**
-     * Creates a proposal without a project to use.
+     * Creates a proposal without a chosen project.
      *
      * @param confidence {@link BindingConfidence#AMBIGUOUS} or {@link BindingConfidence#NONE}
      * @param candidates the projects to choose from, not {@code null}
@@ -39,16 +41,19 @@ public record BindingProposal(BindingConfidence confidence, String projectKey, S
     public static BindingProposal undecided(BindingConfidence confidence, List<BindingCandidate> candidates,
         List<String> searchedNames)
     {
-        return new BindingProposal(confidence, "", "", null, candidates, searchedNames); //$NON-NLS-1$ //$NON-NLS-2$
+        return new BindingProposal(confidence, BindingEvidence.NONE, "", "", null, //$NON-NLS-1$ //$NON-NLS-2$
+            candidates, searchedNames);
     }
 
     /**
-     * Tells whether the found project may be used without asking the user.
+     * Tells whether the chosen project may be used without asking the user. A project chosen by
+     * {@link BindingEvidence#NAME} is only a suggestion.
      *
-     * @return {@code true} for {@link BindingConfidence#CONFIRMED} and {@link BindingConfidence#LIKELY}
+     * @return {@code true} when the repository is the same
      */
     public boolean isUsable()
     {
-        return confidence == BindingConfidence.CONFIRMED || confidence == BindingConfidence.LIKELY;
+        return confidence == BindingConfidence.CONFIRMED
+            || evidence == BindingEvidence.KEY_PATH && prefixCheck.passed();
     }
 }
