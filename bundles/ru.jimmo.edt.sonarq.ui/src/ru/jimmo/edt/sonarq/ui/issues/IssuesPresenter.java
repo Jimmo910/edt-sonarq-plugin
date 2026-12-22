@@ -1,0 +1,205 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.issues;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.OptionalInt;
+
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.merge.Novelty;
+import ru.jimmo.edt.sonarq.core.state.ChangeScope;
+import ru.jimmo.edt.sonarq.core.state.IssueProjection;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
+
+/**
+ * Decides everything the issues view shows. Has no widgets and keeps no state but the names it already wrote, so
+ * the same input always gives the same output. Not thread-safe.
+ */
+public final class IssuesPresenter
+{
+    private static final String SPACE = " "; //$NON-NLS-1$
+
+    private final IssueFormatter formatter;
+
+    private final IssueGrouper grouper;
+
+    private final HeaderPresenter headers;
+
+    private final PagePresenter pages = new PagePresenter();
+
+    /**
+     * @param rules the names and descriptions of the rules, not {@code null}
+     * @param clock the current time and the time zone of the user, not {@code null}
+     */
+    public IssuesPresenter(RuleTexts rules, Clock clock)
+    {
+        formatter = new IssueFormatter(rules);
+        grouper = new IssueGrouper(formatter);
+        headers = new HeaderPresenter(new LoadTime(clock));
+    }
+
+    /**
+     * Builds the whole view.
+     *
+     * @param input the data, not {@code null}
+     * @param choices what the user chose, not {@code null}
+     * @return what to show, never {@code null}
+     */
+    public ViewModel present(ViewInput input, ViewChoices choices)
+    {
+        HeaderModel header = headers.header(input);
+        PageModel page = pages.projectPage(input);
+        if (page != null)
+        {
+            return new ViewModel(header, null, List.of(), List.of(), IssueList.EMPTY,
+                "", "", page); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        IssueProjection projection = projection(input, choices.tab());
+        IssueList list = grouper.group(projection, choices);
+        List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
+            severity.in(projection.counts()), !choices.hidden().contains(severity))).toList();
+        return new ViewModel(header, headers.banner(input), tabs(input, choices.tab()), chips, list,
+            status(input, choices, projection, list, false), status(input, choices, projection, list, true),
+            pages.tabPage(input, choices, projection, list.shown()));
+    }
+
+    /**
+     * @param issue an issue of the list, not {@code null}
+     * @param input the data the list was built from, not {@code null}
+     * @return the texts of its row, never {@code null}
+     */
+    public RowTexts row(MergedIssue issue, ViewInput input)
+    {
+        return formatter.row(issue, input.hasServerData());
+    }
+
+    /**
+     * @param issue an issue of the list, not {@code null}
+     * @param input the data the list was built from, not {@code null}
+     * @return its details, never {@code null}
+     */
+    public IssueDetails details(MergedIssue issue, ViewInput input)
+    {
+        return formatter.details(issue, input.hasServerData());
+    }
+
+    /**
+     * @param issue an issue of the list, not {@code null}
+     * @return the text for the clipboard, never {@code null}
+     */
+    public String copyText(MergedIssue issue)
+    {
+        return formatter.copyText(issue);
+    }
+
+    private static IssueProjection projection(ViewInput input, IssuesTab tab)
+    {
+        ProjectIssuesSnapshot snapshot = input.issues();
+        ChangeScope changes = input.changes();
+        return switch (tab)
+        {
+            case OPEN_MODULE -> snapshot.file(input.openFile() != null ? input.openFile() : "", changes); //$NON-NLS-1$
+            case MY_CHANGES -> snapshot.changes(changes);
+            case WHOLE_PROJECT -> snapshot.whole(changes);
+        };
+    }
+
+    private static List<TabModel> tabs(ViewInput input, IssuesTab selected)
+    {
+        List<TabModel> tabs = new ArrayList<>();
+        for (IssuesTab tab : IssuesTab.values())
+        {
+            IssueProjection projection = projection(input, tab);
+            boolean known = projection.known() && (tab != IssuesTab.OPEN_MODULE || input.openFile() != null);
+            tabs.add(new TabModel(tab, title(tab), shortTitle(tab),
+                known ? projection.counts().total() : TabModel.UNKNOWN, tab == selected));
+        }
+        return tabs;
+    }
+
+    private static String title(IssuesTab tab)
+    {
+        return switch (tab)
+        {
+            case OPEN_MODULE -> IssuesMessages.Tab_Module;
+            case MY_CHANGES -> IssuesMessages.Tab_Mine;
+            case WHOLE_PROJECT -> IssuesMessages.Tab_Whole;
+        };
+    }
+
+    private static String shortTitle(IssuesTab tab)
+    {
+        return switch (tab)
+        {
+            case OPEN_MODULE -> IssuesMessages.Tab_Module_Short;
+            case MY_CHANGES -> IssuesMessages.Tab_Mine_Short;
+            case WHOLE_PROJECT -> IssuesMessages.Tab_Whole_Short;
+        };
+    }
+
+    /** What is missing comes first: the end of the line may be cut in a narrow panel. */
+    private static String status(ViewInput input, ViewChoices choices, IssueProjection projection, IssueList list,
+        boolean brief)
+    {
+        List<String> parts = new ArrayList<>();
+        parts.add(HeaderPresenter.incomplete(input));
+        if (choices.isFiltered())
+        {
+            parts.add(IssuesMessages.format(IssuesMessages.Status_Shown, list.shown(),
+                projection.counts().total()));
+        }
+        IssueProjection mine = projection(input, IssuesTab.MY_CHANGES);
+        if (mine.known())
+        {
+            parts.add(mineInWords(mine));
+            parts.add(fixedInWords(input, mine.fixedLocally(), brief));
+        }
+        else if (parts.getFirst().isEmpty())
+        {
+            parts.add(IssuesMessages.format(IssuesMessages.Status_Whole, issues(input.issues()
+                .whole(input.changes()).counts().total())));
+        }
+        parts.removeIf(String::isEmpty);
+        return String.join(SPACE, parts);
+    }
+
+    private static String mineInWords(IssueProjection mine)
+    {
+        int total = mine.counts().total();
+        int fresh = 0;
+        for (FileIssues file : mine.files())
+        {
+            for (MergedIssue issue : file.issues())
+            {
+                fresh += issue.novelty() == Novelty.NEW ? 1 : 0;
+            }
+        }
+        if (total == 0)
+        {
+            return IssuesMessages.Status_MineClean;
+        }
+        return fresh == 0 ? IssuesMessages.format(IssuesMessages.Status_Mine, issues(total))
+            : IssuesMessages.format(IssuesMessages.Status_MineNew, issues(total),
+                IssuesMessages.count(fresh, IssuesMessages.Plural_New));
+    }
+
+    private static String fixedInWords(ViewInput input, OptionalInt fixed, boolean brief)
+    {
+        return fixed.isEmpty() || !input.hasServerData() ? "" //$NON-NLS-1$
+            : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed,
+                fixed.getAsInt());
+    }
+
+    private static String issues(int number)
+    {
+        return IssuesMessages.count(number, IssuesMessages.Plural_Issues);
+    }
+}

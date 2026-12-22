@@ -1,0 +1,577 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.issues;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import ru.jimmo.edt.sonarq.core.merge.IssueOrigin;
+import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.merge.Novelty;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.scope.LocalChanges;
+import ru.jimmo.edt.sonarq.core.state.ChangeScope;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
+import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus.Kind;
+import ru.jimmo.edt.sonarq.ui.issues.HeaderModel.Dot;
+
+/** What the view shows in every situation. */
+public class IssuesPresenterTest
+{
+    /** Generous for a busy build machine; a quarter of a second is already noticeable. */
+    private static final Duration FILTER_BOUND = Duration.ofMillis(700);
+
+    private static final ViewChoices WHOLE = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+
+    private RussianTexts russian;
+
+    private IssuesPresenter presenter;
+
+    @Before
+    public void setUp()
+    {
+        russian = new RussianTexts();
+        presenter = new IssuesPresenter(Samples.rules(), Samples.clock());
+    }
+
+    @After
+    public void tearDown()
+    {
+        russian.close();
+    }
+
+    private ViewModel mine(ViewInput input)
+    {
+        return presenter.present(input, ViewChoices.DEFAULT);
+    }
+
+    // Header
+
+    @Test
+    public void theHeaderSaysWhereTheListComesFrom()
+    {
+        HeaderModel header = mine(Samples.input()).header();
+        assertEquals("Торговля", header.project());
+        assertEquals("Merge request 147: Остатки по складам", header.scope());
+        assertEquals("С сервера в 17:12, изменённые модули проверяются на лету", header.state());
+        assertEquals("17:12", header.shortState());
+        assertEquals(Dot.GOOD, header.dot());
+        assertEquals("MR 147: Остатки по складам", header.shortScope());
+        assertEquals("Ветка main", ScopeOption.branch("main", "main").label());
+    }
+
+    @Test
+    public void anOlderListShowsItsDate()
+    {
+        LayerStatus old = new LayerStatus("main", "1", "abc", Completeness.COMPLETE, Completeness.COMPLETE, false, 4, 4,
+            Samples.LOADED.minus(Duration.ofDays(1)));
+        HeaderModel header = mine(Samples.input().withLive(LiveStatus.OFF)
+            .withSnapshot(Samples.snapshot(old, List.of(), List.of(Samples.orders())))).header();
+        assertEquals("С сервера 21 декабря в 17:12", header.state());
+        assertEquals("21 декабря, 17:12", header.shortState());
+    }
+
+    @Test
+    public void theHeaderShowsTheStateOfTheLiveAnalysis()
+    {
+        HeaderModel preparing = mine(Samples.input().withLive(LiveStatus.PREPARING)).header();
+        assertEquals("С сервера в 17:12. Готовим проверку на лету, это может занять минуту", preparing.state());
+        assertEquals(Dot.BUSY, preparing.dot());
+        HeaderModel failed = mine(Samples.input().withLive(LiveStatus.failed("Не хватило памяти"))).header();
+        assertEquals("С сервера в 17:12, проверка на лету не работает", failed.state());
+        assertEquals(Dot.WARNING, failed.dot());
+    }
+
+    @Test
+    public void aRefreshKeepsTheListAndCanBeCancelled()
+    {
+        ViewModel model = mine(Samples.input().withProgress(new RefreshProgress(2100, 4560)));
+        assertNull(model.page());
+        assertEquals("Обновляем список: 2100 из 4560", model.header().state());
+        assertEquals("2100 из 4560", model.header().shortState());
+        assertTrue(model.header().refreshing());
+    }
+
+    @Test
+    public void missingHotspotsAreNamedOnlyInTheTooltip()
+    {
+        assertEquals("С сервера в 17:12\nПотенциальные уязвимости сервер не показывает.", hint(null));
+        assertEquals("С сервера в 17:12\nПотенциальные уязвимости загружены не полностью.",
+            hint(Completeness.PARTIAL));
+        assertEquals("С сервера в 17:12", hint(Completeness.COMPLETE));
+    }
+
+    private String hint(Completeness hotspots)
+    {
+        LayerStatus status = new LayerStatus("main", "1", "abc", Completeness.COMPLETE, hotspots, false, 4, 4,
+            Samples.LOADED);
+        ViewModel model = mine(Samples.input().withLive(LiveStatus.OFF)
+            .withSnapshot(Samples.snapshot(status, List.of(), List.of(Samples.orders()))));
+        assertNull(model.banner());
+        assertEquals(Dot.GOOD, model.header().dot());
+        return model.header().stateHint();
+    }
+
+    @Test
+    public void everyReasonOfGitHasAText()
+    {
+        assertEquals(ChangesProblem.NONE, ChangesProblem.of(null));
+        for (LocalChanges.Problem problem : LocalChanges.Problem.values())
+        {
+            assertFalse(ChangesProblem.of(problem) == ChangesProblem.NONE);
+        }
+    }
+
+    @Test
+    public void anOutdatedListIsMarked()
+    {
+        LayerStatus stale = new LayerStatus("main", "1", "abc", Completeness.COMPLETE, Completeness.COMPLETE,
+            true, 4, 4, Samples.LOADED);
+        HeaderModel header =
+            mine(Samples.input().withSnapshot(Samples.snapshot(stale, List.of(), List.of(Samples.orders()))))
+                .header();
+        assertEquals("Список от 17:12, мог устареть", header.state());
+        assertEquals(Dot.WARNING, header.dot());
+    }
+
+    // Tabs, switches, groups
+
+    @Test
+    public void myChangesAreOpenFirstAndTabsHaveCounts()
+    {
+        ViewModel model = mine(Samples.input());
+        assertEquals(List.of("Открытый модуль 4", "Мои изменения 6", "Весь проект 13"),
+            model.tabs().stream().map(TabModel::label).toList());
+        assertEquals(List.of("Модуль 4", "Мои 6", "Проект 13"),
+            model.tabs().stream().map(TabModel::shortLabel).toList());
+        assertTrue(model.tabs().get(1).selected());
+        assertEquals(List.of("Общий модуль ЗаказыСервер", "Документ Заказ, модуль объекта"),
+            model.list().groups().stream().map(IssueGroup::title).toList());
+        assertEquals(Samples.ORDERS, model.list().groups().getFirst().tooltip());
+    }
+
+    @Test
+    public void switchesCountTheIssuesOfTheOpenTab()
+    {
+        assertEquals(List.of(1, 1, 3, 1), chips(mine(Samples.input())));
+        assertEquals(List.of(0, 1, 2, 1), chips(presenter.present(Samples.input(),
+            ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE))));
+        ViewModel hidden = presenter.present(Samples.input(), ViewChoices.DEFAULT.toggled(SeverityGroup.MAJOR));
+        assertEquals("a switched off severity keeps its count", List.of(1, 1, 3, 1), chips(hidden));
+        assertFalse(hidden.chips().get(2).enabled());
+        assertEquals(3, hidden.list().shown());
+        assertTrue(hidden.status(), hidden.status().startsWith("Показано 3 из 6. "));
+    }
+
+    private static List<Integer> chips(ViewModel model)
+    {
+        return model.chips().stream().map(ChipModel::count).toList();
+    }
+
+    @Test
+    public void theSearchLooksIntoTheMessageTheModuleAndTheRule()
+    {
+        assertEquals(1, search("цикле"));
+        assertEquals(2, search("документ заказ"));
+        assertEquals("every word has to match", 1, search("заказ ТРАНЗАКЦИЯ"));
+        assertEquals(1, search("cognitive"));
+        assertEquals("the repository of the rule is not searched", 0, search("bsl-language"));
+        assertEquals(6, search("  "));
+    }
+
+    private int search(String text)
+    {
+        return presenter.present(Samples.input(), ViewChoices.DEFAULT.withSearch(text)).list().shown();
+    }
+
+    @Test
+    public void rulesAreGroupedByNameTheMostFrequentFirst()
+    {
+        ViewInput input = Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(3), List.of(),
+            List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0,
+                List.of(Samples.server(Samples.ORDERS, SonarSeverity.MAJOR, "Раз", 1, "Unknown"),
+                    Samples.server(Samples.ORDERS, SonarSeverity.MAJOR, "Два", 2, "CreateQueryInCycle"),
+                    Samples.server(Samples.ORDERS, SonarSeverity.MAJOR, "Три", 3, "CreateQueryInCycle"))))));
+        List<IssueGroup> groups =
+            presenter.present(input, ViewChoices.DEFAULT.withGrouping(Grouping.RULE)).list().groups();
+        assertEquals(List.of("Выполнение запроса в цикле", "Unknown"),
+            groups.stream().map(IssueGroup::title).toList());
+        assertEquals("bsl-language-server:CreateQueryInCycle", groups.getFirst().tooltip());
+    }
+
+    @Test
+    public void severitiesAreGroupedAndTheFlatListStartsWithTheMostSevere()
+    {
+        IssueList bySeverity =
+            presenter.present(Samples.input(), ViewChoices.DEFAULT.withGrouping(Grouping.SEVERITY)).list();
+        assertEquals(List.of("Блокирующие", "Критичные", "Важные", "Прочие"),
+            bySeverity.groups().stream().map(IssueGroup::title).toList());
+        IssueList flat = presenter.present(Samples.input(), ViewChoices.DEFAULT.withGrouping(Grouping.NONE)).list();
+        assertEquals(1, flat.groups().size());
+        assertEquals(SonarSeverity.BLOCKER, flat.groups().getFirst().issues().getFirst().issue().severity());
+        assertEquals(6, flat.shown());
+    }
+
+    @Test
+    public void issuesWithoutAFileHaveTheirOwnGroups()
+    {
+        List<IssueGroup> groups = presenter.present(Samples.input(), WHOLE).list().groups();
+        assertEquals(List.of("Проект целиком", "Файлы вне проекта EDT"),
+            groups.subList(3, 5).stream().map(IssueGroup::title).toList());
+    }
+
+    @Test
+    public void aLongListStartsCollapsedAndRemembersWhatTheUserExpanded()
+    {
+        ViewInput input = Samples.input().withSnapshot(Samples.large(1000));
+        assertTrue(presenter.present(input, WHOLE).list().groups().stream().noneMatch(IssueGroup::expanded));
+        String key = presenter.present(input, WHOLE).list().groups().get(5).key();
+        IssueList list = presenter.present(input, WHOLE.withExpansion(key, true)).list();
+        assertTrue(list.groups().get(5).expanded());
+        assertFalse(list.groups().get(4).expanded());
+        assertTrue("a short result of a search is expanded",
+            presenter.present(input, WHOLE.withSearch("Модуль10007")).list().groups().getFirst().expanded());
+    }
+
+    // Rows and details
+
+    @Test
+    public void aRowNamesItsOriginInWords()
+    {
+        List<MergedIssue> goods = Samples.goods().issues();
+        RowTexts reported = row(goods.get(0));
+        assertEquals("с сервера", reported.originName());
+        assertEquals("стр. 12", reported.line());
+        assertTrue(reported.lineHint(), reported.lineHint().contains("могла сдвинуться"));
+        assertEquals("устарело", row(goods.get(1)).originName());
+        assertEquals("не проверено", row(goods.get(2)).originName());
+        assertEquals("на лету", row(Samples.orders().issues().getFirst()).originName());
+        for (MergedIssue issue : goods)
+        {
+            assertFalse(row(issue).originHint().isEmpty());
+        }
+        assertEquals("LineLength", reported.rule());
+        assertEquals("bsl-language-server:LineLength", reported.ruleHint());
+        assertEquals("Выполнение запроса в цикле\nbsl-language-server:CreateQueryInCycle",
+            row(Samples.orders().issues().getFirst()).ruleHint());
+    }
+
+    private RowTexts row(MergedIssue issue)
+    {
+        return presenter.row(issue, Samples.input());
+    }
+
+    @Test
+    public void issuesWithoutALineExplainWhyAndCannotBeSuppressed()
+    {
+        List<MergedIssue> goods = Samples.goods().issues();
+        MergedIssue unknown = goods.get(4);
+        assertEquals("Код изменился, и строку найти не удалось. При анализе это была строка 77",
+            row(unknown).lineHint());
+        List<MergedIssue> special =
+            List.of(goods.get(3), unknown, Samples.withoutFile().get(0), Samples.withoutFile().get(1));
+        for (MergedIssue issue : special)
+        {
+            assertEquals("–", row(issue).line());
+            assertFalse(row(issue).lineHint().isEmpty());
+            assertFalse(presenter.details(issue, Samples.input()).canSuppress());
+        }
+        assertEquals("Открыть модуль", presenter.details(goods.get(3), Samples.input()).openLabel());
+        assertTrue(presenter.details(goods.get(3), Samples.input()).canOpen());
+        assertFalse(presenter.details(Samples.withoutFile().get(1), Samples.input()).canOpen());
+        assertTrue(presenter.details(goods.get(0), Samples.input()).canSuppress());
+    }
+
+    @Test
+    public void theDetailsExplainTheIssueAndTheRule()
+    {
+        IssueDetails details = presenter.details(Samples.orders().issues().getFirst(), Samples.input());
+        assertEquals("Запрос выполняется в цикле", details.title());
+        assertEquals("Критичное, строка 47, найдено на лету. На сервере этого замечания ещё нет.",
+            details.facts());
+        assertEquals(List.of(TextBlock.Kind.PARAGRAPH, TextBlock.Kind.HEADING, TextBlock.Kind.PARAGRAPH,
+            TextBlock.Kind.CODE), details.description().stream().map(TextBlock::kind).toList());
+        IssueDetails unknown = presenter.details(Samples.orders().issues().get(1), Samples.input());
+        assertEquals(1, unknown.description().size());
+        IssueDetails stale = presenter.details(Samples.goods().issues().get(1), Samples.input());
+        assertEquals("Незначительное, строка 30, найдено на сервере. Замечание могло устареть.", stale.facts());
+    }
+
+    @Test
+    public void withoutAServerNothingIsSaidAboutIt()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER).withSnapshot(
+            Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(Samples.orders())));
+        MergedIssue issue = Samples.orders().issues().getFirst();
+        assertEquals("Критичное, строка 47, найдено на лету.", presenter.details(issue, input).facts());
+        assertEquals("Найдено на лету в вашем тексте", presenter.row(issue, input).originHint());
+        ViewModel model = mine(input);
+        assertNull(model.page());
+        assertEquals("Без сервера, изменённые модули проверяются на лету", model.header().state());
+        assertNull("no branch of the server", model.header().scope());
+        assertFalse(model.status(), model.status().contains("Исправлено"));
+    }
+
+    @Test
+    public void anIssueIsCopiedAsText()
+    {
+        assertEquals(String.join(System.lineSeparator(), "Критичное: Запрос выполняется в цикле",
+            "Общий модуль ЗаказыСервер, стр. 47 (" + Samples.ORDERS + ")",
+            "Правило CreateQueryInCycle, на лету"),
+            presenter.copyText(Samples.orders().issues().getFirst()));
+    }
+
+    // Status
+
+    @Test
+    public void theStatusCountsMyChanges()
+    {
+        assertEquals("В изменённых модулях: 6 замечаний, из них 2 новых. Исправлено с последнего анализа: 3.",
+            mine(Samples.input()).status());
+        assertEquals("В изменённых модулях: 6 замечаний, из них 2 новых. Исправлено: 3.",
+            mine(Samples.input()).shortStatus());
+        assertEquals("Во всём проекте: 13 замечаний.",
+            presenter.present(Samples.input().withUnknownChanges(ChangesProblem.NO_GIT), WHOLE).status());
+    }
+
+    @Test
+    public void anIncompleteListIsNamedFirst()
+    {
+        assertTrue(statusOf(Completeness.TRUNCATED)
+            .startsWith("Загружено 10000 из 14200: больше сервер не отдаёт. "));
+        assertTrue(
+            statusOf(Completeness.PARTIAL).startsWith("Список загружен не полностью, обновите его. "));
+    }
+
+    private String statusOf(Completeness completeness)
+    {
+        LayerStatus status = new LayerStatus("main", "1", "abc", completeness, Completeness.COMPLETE,
+            false, 10000, 14200, Samples.LOADED);
+        return mine(Samples.input()
+            .withSnapshot(Samples.snapshot(status, List.of(), List.of(Samples.orders())))).status();
+    }
+
+    // Banners
+
+    @Test
+    public void anUnreachableServerLeavesTheListAndOffersARetry()
+    {
+        ViewModel model =
+            mine(Samples.input().withConnection(ConnectionStatus.failed(Kind.UNREACHABLE, "Нет соединения")));
+        assertNull(model.page());
+        assertEquals("Сервер не отвечает.", model.banner().title());
+        assertEquals("Показываем замечания, загруженные в 17:12. Изменённые модули проверяются на лету.",
+            model.banner().text());
+        assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS), commands(model.banner().actions()));
+        assertEquals("Список от 17:12", model.header().state());
+        ViewModel denied = mine(Samples.input().withConnection(ConnectionStatus.failed(Kind.DENIED, null)));
+        assertEquals(List.of(UserCommand.SETTINGS, UserCommand.SERVER_DETAILS), commands(denied.banner().actions()));
+    }
+
+    @Test
+    public void aFailedLiveAnalysisNamesTheReason()
+    {
+        BannerModel banner = mine(Samples.input().withLive(LiveStatus.failed("Не хватило памяти"))).banner();
+        assertEquals("Проверка на лету не работает.", banner.title());
+        assertEquals("Не хватило памяти. Показываем только замечания с сервера.", banner.text());
+        assertEquals(List.of(UserCommand.RETRY_LIVE, UserCommand.LIVE_DETAILS), commands(banner.actions()));
+    }
+
+    private static List<UserCommand> commands(List<ViewAction> actions)
+    {
+        return actions.stream().map(ViewAction::command).toList();
+    }
+
+    // Pages
+
+    private static ViewInput empty()
+    {
+        return Samples.input().withSnapshot(null);
+    }
+
+    @Test
+    public void theSetupIsExplainedStepByStep()
+    {
+        PageModel page = mine(empty().withConnection(ConnectionStatus.NOT_CONFIGURED)).page();
+        assertEquals("Подключите проект \"Торговля\" к SonarQube", page.title());
+        assertEquals("не указаны", page.steps().getFirst().value());
+        assertEquals(List.of(UserCommand.CONNECT, UserCommand.WORK_WITHOUT_SERVER), commands(page.actions()));
+        assertFalse(page.withHeader());
+        assertEquals("Выберите проект", mine(ViewInput.of(null)).page().title());
+    }
+
+    @Test
+    public void theProposedProjectHasToBeConfirmed()
+    {
+        PageModel page =
+            mine(empty().withConnection(ConnectionStatus.proposed("https://sonar.example.com", "trade-main")))
+                .page();
+        assertEquals("Это ваш проект на сервере?", page.title());
+        assertEquals("Для проекта \"Торговля\" нашёлся проект \"trade-main\".", page.lines().getFirst());
+        assertEquals(List.of("Да", "Выбрать другой"), page.actions().stream().map(ViewAction::label).toList());
+        assertEquals(List.of(UserCommand.CONFIRM_PROJECT, UserCommand.CHOOSE_SERVER_PROJECT),
+            commands(page.actions()));
+        assertEquals(List.of(UserCommand.CHOOSE_SERVER_PROJECT, UserCommand.WORK_WITHOUT_SERVER),
+            commands(mine(empty().withConnection(ConnectionStatus.of(Kind.NOT_BOUND))).page().actions()));
+        assertNotNull(mine(empty().withConnection(ConnectionStatus.of(Kind.SEARCHING))).page().progress());
+    }
+
+    @Test
+    public void theFirstLoadingShowsItsProgress()
+    {
+        PageModel page = mine(empty().withProgress(new RefreshProgress(2100, 4560))).page();
+        assertEquals("Загружаем замечания с сервера", page.title());
+        assertEquals(List.of("2100 из 4560. Можно продолжать работу."), page.lines());
+        assertEquals(List.of(UserCommand.CANCEL), commands(page.actions()));
+        assertTrue(page.withHeader());
+        assertFalse(page.withFilter());
+    }
+
+    @Test
+    public void withoutAListTheNextStepIsOffered()
+    {
+        assertEquals(List.of(UserCommand.REFRESH), commands(mine(empty()).page().actions()));
+        PageModel unreachable =
+            mine(empty().withConnection(ConnectionStatus.failed(Kind.UNREACHABLE, "Нет соединения"))).page();
+        assertEquals("Сервер не отвечает", unreachable.title());
+        assertEquals("Нет соединения.", unreachable.lines().getFirst());
+        assertEquals("Сервер не принял токен",
+            mine(empty().withConnection(ConnectionStatus.failed(Kind.DENIED, null))).page().title());
+    }
+
+    @Test
+    public void theLiveAnalysisWithoutAServerHasItsOwnPages()
+    {
+        ViewInput alone = empty().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        PageModel preparing = mine(alone.withLive(LiveStatus.PREPARING)).page();
+        assertEquals("Готовим проверку на лету", preparing.title());
+        assertTrue(preparing.lines().getFirst(), preparing.lines().getFirst().contains("может занять минуту"));
+        PageModel failed = mine(alone.withLive(LiveStatus.failed("Не найдена Java"))).page();
+        assertEquals(List.of("Не найдена Java."), failed.lines());
+        assertEquals(List.of(UserCommand.RETRY_LIVE, UserCommand.LIVE_DETAILS), commands(failed.actions()));
+        assertEquals("Проверка на лету выключена", mine(alone.withLive(LiveStatus.OFF)).page().title());
+    }
+
+    @Test
+    public void cleanChangesSayWhatWasChecked()
+    {
+        PageModel page = mine(clean(LiveState.COMPLETE, Samples.loaded(5))).page();
+        assertEquals("В ваших изменениях замечаний нет", page.title());
+        assertEquals(List.of("Проверено модулей: 1. Во всём проекте 5 замечаний."), page.lines());
+        assertEquals(List.of(UserCommand.SHOW_WHOLE_PROJECT), commands(page.actions()));
+        assertTrue(page.withFilter());
+    }
+
+    @Test
+    public void uncheckedChangesAreNotCalledClean()
+    {
+        PageModel pending = mine(clean(LiveState.PENDING, Samples.loaded(5))).page();
+        assertEquals("Проверяем ваши изменения", pending.title());
+        PageModel notLive = mine(clean(LiveState.NOT_ANALYSED, Samples.loaded(5)).withLive(LiveStatus.OFF)).page();
+        assertTrue(notLive.lines().getFirst(), notLive.lines().getFirst().contains("ещё не проверены"));
+        LayerStatus partial =
+            new LayerStatus("main", "1", "abc", Completeness.PARTIAL, Completeness.COMPLETE,
+                false, 5, 9, Samples.LOADED);
+        assertTrue(mine(clean(LiveState.COMPLETE, partial)).page().lines().getLast().contains("неполный"));
+    }
+
+    private static ViewInput clean(LiveState live, LayerStatus status)
+    {
+        return Samples.input().withChanges(ChangeScope.of(Set.of(Samples.ORDERS)))
+            .withSnapshot(Samples.snapshot(status, List.of(),
+                List.of(Samples.file(Samples.ORDERS, live, 0, List.of()), Samples.goods())));
+    }
+
+    @Test
+    public void unknownChangesNameTheReasonAndOfferTheWholeProject()
+    {
+        for (ChangesProblem problem : ChangesProblem.values())
+        {
+            ViewModel model = mine(Samples.input().withUnknownChanges(problem));
+            assertFalse(model.page().lines().getFirst().isEmpty());
+            assertEquals(List.of(UserCommand.SHOW_WHOLE_PROJECT), commands(model.page().actions()));
+            assertEquals("Мои изменения", model.tabs().get(1).label());
+        }
+        assertEquals("Проекта нет в git, сравнить модули не с чем.",
+            mine(Samples.input().withUnknownChanges(ChangesProblem.NO_GIT)).page().lines().getFirst());
+        assertEquals("Вы пока ничего не изменили",
+            mine(Samples.input().withChanges(ChangeScope.of(Set.of()))).page().title());
+    }
+
+    @Test
+    public void emptyTabsSayWhy()
+    {
+        ViewChoices module = ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE);
+        assertEquals("Откройте модуль",
+            presenter.present(Samples.input().withOpenFile(null), module).page().title());
+        assertEquals("В этом модуле замечаний нет",
+            presenter.present(Samples.input().withOpenFile("src/CommonModules/Склад/Module.bsl"), module).page()
+                .title());
+        assertEquals("В проекте замечаний нет", presenter.present(
+            Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of())), WHOLE).page()
+            .title());
+        PageModel filtered =
+            presenter.present(Samples.input(), ViewChoices.DEFAULT.withSearch("нет такого")).page();
+        assertEquals("Фильтр скрывает 6 замечаний.", filtered.lines().getFirst());
+        assertEquals(List.of(UserCommand.CLEAR_FILTER), commands(filtered.actions()));
+    }
+
+    // Lists
+
+    @Test
+    public void aVanishedIssueIsReplacedByItsNeighbour()
+    {
+        IssueList list = mine(Samples.input()).list();
+        MergedIssue third = list.groups().getFirst().issues().get(2);
+        assertEquals(new IssueList.Position(0, 2), list.find(third.id()).orElseThrow());
+        assertEquals(new IssueList.Position(1, 1),
+            list.nearest(new IssueList.Position(1, 5)).orElseThrow());
+        assertEquals(new IssueList.Position(1, 1),
+            list.nearest(new IssueList.Position(7, 0)).orElseThrow());
+        assertTrue(IssueList.EMPTY.nearest(new IssueList.Position(0, 0)).isEmpty());
+    }
+
+    @Test
+    public void aMessageOfSeveralLinesIsOneRow()
+    {
+        MergedIssue issue = Samples.issue(Samples.ORDERS, SonarSeverity.MAJOR, "Первая\n  вторая", 3, "Rule",
+            IssueOrigin.SERVER, IssuePlace.LINE, Novelty.KNOWN, false);
+        assertEquals("Первая вторая", row(issue).message());
+    }
+
+    @Test
+    public void tenThousandIssuesAreFilteredWithoutAPause()
+    {
+        ProjectIssuesSnapshot large = Samples.large(10_000);
+        ViewInput input = Samples.input().withSnapshot(large);
+        for (Grouping grouping : Grouping.values())
+        {
+            ViewChoices choices = WHOLE.withGrouping(grouping).withSearch("замечание 7");
+            presenter.present(input, choices);
+            long start = System.nanoTime();
+            ViewModel model = presenter.present(input, choices);
+            Duration spent = Duration.ofNanos(System.nanoTime() - start);
+            assertTrue(model.list().shown() >= 1000);
+            assertTrue(grouping + " took " + spent, spent.compareTo(FILTER_BOUND) < 0);
+        }
+    }
+}
