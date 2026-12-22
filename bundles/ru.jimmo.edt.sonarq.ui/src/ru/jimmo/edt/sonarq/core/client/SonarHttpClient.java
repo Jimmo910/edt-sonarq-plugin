@@ -335,7 +335,34 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         return getJson("/api/ce/task?id=" + encode(taskId), SonarJsonParser::parseCeTask); //$NON-NLS-1$
     }
 
-    private <T> T getJson(String pathAndQuery, Function<String, T> parser) throws SonarServerException
+    /**
+     * Calls an endpoint that answers with a plain text.
+     *
+     * @param pathAndQuery the API path with the encoded query, not {@code null}
+     * @return the text, never {@code null}
+     * @throws SonarServerException if the call fails or the answer is a web page
+     */
+    String getText(String pathAndQuery) throws SonarServerException
+    {
+        HttpResponse<String> response = get(pathAndQuery);
+        String type = response.headers().firstValue("Content-Type").orElse(""); //$NON-NLS-1$ //$NON-NLS-2$
+        if (type.startsWith("text/html")) //$NON-NLS-1$
+        {
+            throw notSonarQube(pathAndQuery, response, null);
+        }
+        return response.body();
+    }
+
+    /**
+     * Calls an endpoint that answers with JSON.
+     *
+     * @param <T> the result type
+     * @param pathAndQuery the API path with the encoded query, not {@code null}
+     * @param parser reads the answer; any unchecked exception of it means a malformed answer, not {@code null}
+     * @return the result of the parser
+     * @throws SonarServerException if the call fails or the answer is malformed
+     */
+    <T> T getJson(String pathAndQuery, Function<String, T> parser) throws SonarServerException
     {
         return parse(pathAndQuery, get(pathAndQuery), parser);
     }
@@ -715,7 +742,8 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
         return "Bearer " + connection.token(); //$NON-NLS-1$
     }
 
-    private static String encode(String value)
+    /** Encodes a value for the query of a URL. */
+    static String encode(String value)
     {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }

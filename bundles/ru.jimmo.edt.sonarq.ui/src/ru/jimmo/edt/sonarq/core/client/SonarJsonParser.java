@@ -27,6 +27,7 @@ import ru.jimmo.edt.sonarq.core.model.ResultPage;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.model.TextRange;
 
 /** Parses SonarQube Web API JSON payloads into model objects. */
 public final class SonarJsonParser
@@ -222,7 +223,8 @@ public final class SonarJsonParser
                 asInt(paging, "total", items.size())); //$NON-NLS-1$
     }
 
-    private static SonarIssue parseIssue(JsonObject issue)
+    /** Parses one issue; the answer has a line hash and a text range only for an issue with a line. */
+    static SonarIssue parseIssue(JsonObject issue)
     {
         return new SonarIssue(
             asString(issue, "key"), //$NON-NLS-1$
@@ -231,16 +233,35 @@ public final class SonarJsonParser
             SonarIssueType.fromJson(asString(issue, "type")), //$NON-NLS-1$
             asString(issue, "component"), //$NON-NLS-1$
             asString(issue, "message"), //$NON-NLS-1$
-            asInt(issue, "line", 0)); //$NON-NLS-1$
+            asInt(issue, "line", 0)) //$NON-NLS-1$
+                .withLocation(parseRange(issue), asString(issue, "hash")); //$NON-NLS-1$
     }
 
-    private static String asString(JsonObject object, String member)
+    /** Returns the "textRange" of an issue or a hotspot, or {@code null} when it has none. */
+    static TextRange parseRange(JsonObject owner)
+    {
+        JsonElement range = owner.get("textRange"); //$NON-NLS-1$
+        if (range == null || !range.isJsonObject())
+        {
+            return null;
+        }
+        JsonObject object = range.getAsJsonObject();
+        int startLine = asInt(object, "startLine", 0); //$NON-NLS-1$
+        if (startLine < 1)
+        {
+            return null;
+        }
+        return new TextRange(startLine, asInt(object, "startOffset", 0), //$NON-NLS-1$
+            asInt(object, "endLine", startLine), asInt(object, "endOffset", 0)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    static String asString(JsonObject object, String member)
     {
         JsonElement value = object.get(member);
         return value != null && !value.isJsonNull() ? value.getAsString() : ""; //$NON-NLS-1$
     }
 
-    private static int asInt(JsonObject object, String member, int defaultValue)
+    static int asInt(JsonObject object, String member, int defaultValue)
     {
         JsonElement value = object.get(member);
         return value != null && !value.isJsonNull() ? value.getAsInt() : defaultValue;

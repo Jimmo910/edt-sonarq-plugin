@@ -12,6 +12,7 @@ public enum SonarIssueType
     BUG,
     VULNERABILITY,
     CODE_SMELL,
+    SECURITY_HOTSPOT,
     UNKNOWN;
 
     /**
