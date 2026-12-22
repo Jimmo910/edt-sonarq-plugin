@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.core.client;
 
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
+
 /**
  * SonarQube server connection settings.
  *
@@ -35,15 +37,16 @@ public record SonarConnection(String baseUrl, String token, int timeoutSeconds)
     }
 
     /**
-     * Returns a debug description of these settings with the token redacted; the URL and the timeout, which
-     * are exactly what a connection problem has to be diagnosed from, stay visible.
+     * Returns a debug description of these settings with the token and any credentials in the URL redacted;
+     * the server address and the timeout, which are exactly what a connection problem has to be diagnosed
+     * from, stay visible.
      *
      * @return the description, never {@code null}
      */
     @Override
     public String toString()
     {
-        return "SonarConnection[baseUrl=" + baseUrl //$NON-NLS-1$
+        return "SonarConnection[baseUrl=" + SecretScrubber.scrub(baseUrl) //$NON-NLS-1$
             + ", token=" + describeToken() //$NON-NLS-1$
             + ", timeoutSeconds=" + timeoutSeconds + ']'; //$NON-NLS-1$
     }

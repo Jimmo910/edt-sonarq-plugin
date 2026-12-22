@@ -149,6 +149,23 @@ public final class SonarJsonParser
         return asString(root, "edition").toLowerCase(Locale.ROOT); //$NON-NLS-1$
     }
 
+    /**
+     * Parses {@code /api/authentication/validate} response.
+     *
+     * @param json the response body, not {@code null}
+     * @return the {@code valid} flag
+     * @throws IllegalStateException if the answer has no such flag
+     */
+    public static boolean parseTokenValid(String json)
+    {
+        JsonElement valid = JsonParser.parseString(json).getAsJsonObject().get("valid"); //$NON-NLS-1$
+        if (valid == null)
+        {
+            throw new IllegalStateException("No \"valid\" member"); //$NON-NLS-1$
+        }
+        return valid.getAsBoolean();
+    }
+
     private static SonarIssue parseIssue(JsonObject issue)
     {
         return new SonarIssue(

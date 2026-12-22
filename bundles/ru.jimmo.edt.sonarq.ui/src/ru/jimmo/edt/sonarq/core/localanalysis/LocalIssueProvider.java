@@ -15,9 +15,12 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.ProgressMonitorWrapper;
 
 import com.google.gson.JsonParseException;
 
@@ -112,6 +115,7 @@ public final class LocalIssueProvider implements IIssueProvider
     private final BslUpdateChannel channel;
     private final AnalyzeRunner runner;
     private final BiFunction<File, String, ChangedLines> changedLinesSource;
+    private volatile Consumer<String> phaseListener;
 
     /**
      * Creates the provider.
@@ -180,9 +184,20 @@ public final class LocalIssueProvider implements IIssueProvider
         this.changedLinesSource = changedLinesSource;
     }
 
-    @Override
-    public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor monitor) throws SonarServerException
+    /**
+     * Sets a listener for the phases reported to the progress monitor (downloading, unpacking, analyzing).
+     *
+     * @param listener receives each phase name in the fetching thread, {@code null} for none
+     */
+    public void setPhaseListener(Consumer<String> listener)
     {
+        phaseListener = listener;
+    }
+
+    @Override
+    public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor progress) throws SonarServerException
+    {
+        IProgressMonitor monitor = listenedMonitor(progress);
         beginProgress(monitor);
         try
         {
@@ -236,6 +251,30 @@ public final class LocalIssueProvider implements IIssueProvider
                 monitor.done();
             }
         }
+    }
+
+    /**
+     * Makes the phases reported to a monitor reach {@link #phaseListener} as well.
+     *
+     * @param progress the caller's monitor, may be {@code null}
+     * @return the monitor to report to, {@code progress} itself when nobody listens
+     */
+    private IProgressMonitor listenedMonitor(IProgressMonitor progress)
+    {
+        Consumer<String> listener = phaseListener;
+        if (listener == null)
+        {
+            return progress;
+        }
+        return new ProgressMonitorWrapper(progress != null ? progress : new NullProgressMonitor())
+        {
+            @Override
+            public void subTask(String name)
+            {
+                super.subTask(name);
+                listener.accept(name);
+            }
+        };
     }
 
     /**
