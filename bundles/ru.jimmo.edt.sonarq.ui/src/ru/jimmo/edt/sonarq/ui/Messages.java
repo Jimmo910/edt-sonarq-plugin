@@ -96,6 +96,10 @@ public final class Messages extends NLS
     public static String IssueHover_ShowInList;
     public static String IssueHover_Suppress;
     public static String IssueHover_Title;
+    public static String IssueMarker_Blocker;
+    public static String IssueMarker_Critical;
+    public static String IssueMarker_Major;
+    public static String IssueMarker_Minor;
     public static String IssuesView_BranchMissing;
     public static String IssuesView_Column_Location;
     public static String IssuesView_Column_Message;

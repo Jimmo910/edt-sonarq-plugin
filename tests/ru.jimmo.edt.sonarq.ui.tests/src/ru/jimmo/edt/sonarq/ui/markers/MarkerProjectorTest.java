@@ -39,6 +39,7 @@ import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.model.TextRange;
+import ru.jimmo.edt.sonarq.ui.Messages;
 
 /** Tests for {@link MarkerProjector}. */
 public class MarkerProjectorTest
@@ -99,8 +100,8 @@ public class MarkerProjectorTest
         IMarker marker = marker(file, "exact");
         assertEquals("Б", TEXT.substring(marker.getAttribute(IMarker.CHAR_START, -1),
             marker.getAttribute(IMarker.CHAR_END, -1)));
-        assertEquals(IMarker.SEVERITY_ERROR, marker.getAttribute(IMarker.SEVERITY, -1));
-        assertEquals("SonarQube: message of exact [bsl:Rule]", marker.getAttribute(IMarker.MESSAGE, ""));
+        assertEquals(IMarker.SEVERITY_WARNING, marker.getAttribute(IMarker.SEVERITY, -1));
+        assertEquals("SonarQube, " + Messages.IssueMarker_Critical + ": message of exact [bsl:Rule]", marker.getAttribute(IMarker.MESSAGE, ""));
         assertEquals("anchor", marker.getAttribute(IssueMarkers.ATTR_LINE_ANCHOR, ""));
         assertEquals("a reported line is not proven", "",
             marker(file, "reported").getAttribute(IssueMarkers.ATTR_LINE_ANCHOR, "?"));

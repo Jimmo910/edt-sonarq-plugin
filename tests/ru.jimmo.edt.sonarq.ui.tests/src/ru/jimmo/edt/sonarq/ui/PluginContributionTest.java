@@ -7,10 +7,12 @@
 package ru.jimmo.edt.sonarq.ui;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.eclipse.core.resources.IMarker;
@@ -18,8 +20,10 @@ import org.eclipse.core.runtime.IConfigurationElement;
 import org.eclipse.core.runtime.IExtension;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.ui.texteditor.AnnotationTypeLookup;
+import org.eclipse.ui.texteditor.DefaultMarkerAnnotationAccess;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.editors.SonarAnnotation;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
 
@@ -90,11 +94,28 @@ public class PluginContributionTest
     {
         AnnotationTypeLookup lookup = new AnnotationTypeLookup();
         assertEquals(SonarAnnotation.TYPE_IMPORTANT,
-            lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_ERROR));
-        assertEquals(SonarAnnotation.TYPE_OTHER,
             lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_WARNING));
         assertEquals(SonarAnnotation.TYPE_OTHER,
             lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IMarker.SEVERITY_INFO));
+        for (SonarSeverity severity : SonarSeverity.values())
+        {
+            assertEquals("a marker looks like an issue shown directly", SonarAnnotation.typeOf(severity),
+                lookup.getAnnotationType(IssueMarkers.MARKER_TYPE, IssueMarkers.toMarkerSeverity(severity)));
+        }
+    }
+
+    /** The hover on the ruler of the module editor shows tasks, the problem hover over the text does not. */
+    @Test
+    public void issuesAreShownOnTheRulerButAreNoProblemsOfTheEditor()
+    {
+        DefaultMarkerAnnotationAccess access = new DefaultMarkerAnnotationAccess();
+        for (String type : List.of(SonarAnnotation.TYPE_IMPORTANT, SonarAnnotation.TYPE_OTHER))
+        {
+            assertTrue(access.isSubtype(type, "org.eclipse.ui.workbench.texteditor.task"));
+            assertFalse(access.isSubtype(type, "org.eclipse.ui.workbench.texteditor.error"));
+            assertFalse(access.isSubtype(type, "org.eclipse.ui.workbench.texteditor.warning"));
+            assertFalse(access.isSubtype(type, "org.eclipse.ui.workbench.texteditor.info"));
+        }
     }
 
     @Test

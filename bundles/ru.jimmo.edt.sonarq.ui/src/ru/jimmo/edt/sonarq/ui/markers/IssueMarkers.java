@@ -17,6 +17,7 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
+import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 
 /**
@@ -55,21 +56,39 @@ public final class IssueMarkers
     /** The marker attribute holding the name of the {@link IssueOrigin}; absent when it is not known. */
     public static final String ATTR_ORIGIN = "issueOrigin"; //$NON-NLS-1$
 
-    private static final String SOURCE = "SonarQube: "; //$NON-NLS-1$
+    private static final String SOURCE = "SonarQube"; //$NON-NLS-1$
 
     private IssueMarkers()
     {
     }
 
     /**
-     * Builds the text that names the source of an issue wherever it stands among problems of other sources.
+     * Builds the text that names the source and the severity of an issue wherever it stands among problems of other
+     * sources.
      *
      * @param issue the issue, not {@code null}
-     * @return the source, the message and the rule key, never {@code null}
+     * @return the source, the severity unless it is {@code INFO}, the message and the rule key, never {@code null}
      */
     public static String displayMessage(SonarIssue issue)
     {
-        return SOURCE + issue.message() + " [" + issue.ruleKey() + ']'; //$NON-NLS-1$
+        String severity = severityWord(issue.severity());
+        return SOURCE + (severity != null ? ", " + severity : "") //$NON-NLS-1$ //$NON-NLS-2$
+            + ": " + issue.message() + " [" + issue.ruleKey() + ']'; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * @return the word for a severity, or {@code null} for the one the marker severity expresses itself
+     */
+    private static String severityWord(SonarSeverity severity)
+    {
+        return switch (severity)
+        {
+            case BLOCKER -> Messages.IssueMarker_Blocker;
+            case CRITICAL -> Messages.IssueMarker_Critical;
+            case MAJOR -> Messages.IssueMarker_Major;
+            case MINOR -> Messages.IssueMarker_Minor;
+            case INFO -> null;
+        };
     }
 
     /**
@@ -147,20 +166,21 @@ public final class IssueMarkers
     }
 
     /**
-     * Maps a SonarQube severity to the closest {@link IMarker} severity.
+     * Maps a SonarQube severity to an {@link IMarker} severity.
+     *
+     * <p>Never {@link IMarker#SEVERITY_ERROR}: EDT would count the issue as an error of the project and put a red
+     * cross on the tab of the editor. The annotation types in {@code plugin.xml} depend on this mapping.
      *
      * @param severity the SonarQube severity, not {@code null}
-     * @return {@link IMarker#SEVERITY_ERROR} for {@code BLOCKER}/{@code CRITICAL},
-     *     {@link IMarker#SEVERITY_WARNING} for {@code MAJOR}, {@link IMarker#SEVERITY_INFO} for
-     *     {@code MINOR}/{@code INFO}
+     * @return {@link IMarker#SEVERITY_WARNING} for {@code BLOCKER} and {@code CRITICAL},
+     *     {@link IMarker#SEVERITY_INFO} for all others
      */
     public static int toMarkerSeverity(SonarSeverity severity)
     {
         return switch (severity)
         {
-            case BLOCKER, CRITICAL -> IMarker.SEVERITY_ERROR;
-            case MAJOR -> IMarker.SEVERITY_WARNING;
-            case MINOR, INFO -> IMarker.SEVERITY_INFO;
+            case BLOCKER, CRITICAL -> IMarker.SEVERITY_WARNING;
+            case MAJOR, MINOR, INFO -> IMarker.SEVERITY_INFO;
         };
     }
 }

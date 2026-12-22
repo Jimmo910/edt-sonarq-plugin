@@ -49,12 +49,13 @@
             class="ru.jimmo.edt.sonarq.ui.suppress.SuppressMarkerResolutionGenerator">
       </markerResolutionGenerator>
    </extension>
+   <!-- The marker severity is 1 for blocker and critical issues and 0 for all others, see IssueMarkers.
+        The super type is "task", because the hover on the ruler of the module editor shows tasks, while the problem
+        hover over the text does not. With "info" the latter could show an issue instead of a problem of EDT. -->
    <extension point="org.eclipse.ui.editors.annotationTypes">
-      <type name="ru.jimmo.edt.sonarq.ui.importantIssue" super="org.eclipse.ui.workbench.texteditor.info"
-            markerType="ru.jimmo.edt.sonarq.ui.issue" markerSeverity="2"/>
-      <type name="ru.jimmo.edt.sonarq.ui.otherIssue" super="org.eclipse.ui.workbench.texteditor.info"
+      <type name="ru.jimmo.edt.sonarq.ui.importantIssue" super="org.eclipse.ui.workbench.texteditor.task"
             markerType="ru.jimmo.edt.sonarq.ui.issue" markerSeverity="1"/>
-      <type name="ru.jimmo.edt.sonarq.ui.otherIssue" super="org.eclipse.ui.workbench.texteditor.info"
+      <type name="ru.jimmo.edt.sonarq.ui.otherIssue" super="org.eclipse.ui.workbench.texteditor.task"
             markerType="ru.jimmo.edt.sonarq.ui.issue" markerSeverity="0"/>
    </extension>
    <extension point="org.eclipse.ui.editors.markerAnnotationSpecification">
@@ -107,7 +108,8 @@
             showInNextPrevDropdownToolbarActionKey="ru.jimmo.edt.sonarq.ui.otherIssue.showInNextPrevious"
             showInNextPrevDropdownToolbarAction="true"/>
    </extension>
-   <!-- Provided by EDT; without it the extension is ignored. The hovers of EDT have the priorities 5 and 7. -->
+   <!-- Provided by EDT; without it the extension is ignored. The hovers of EDT have the priorities 5 and 7.
+        The first hover that has something for the place is shown. -->
    <extension point="com._1c.g5.v8.dt.lcore.ui.hovers">
       <hover language="com._1c.g5.v8.dt.bsl.Bsl" priority="10"
             class="ru.jimmo.edt.sonarq.ui.editors.SonarTextHover"/>

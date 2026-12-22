@@ -33,6 +33,7 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
+import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
 
 /** Tests for {@link IssueMarkerSynchronizer}. */
@@ -80,8 +81,9 @@ public class IssueMarkerSynchronizerTest
             List.of(new IssueEntry(issue("k1", "bsl:Rule1", SonarSeverity.BLOCKER, 10), RELATIVE_PATH)));
 
         IMarker marker = onlyMarker();
-        assertEquals("SonarQube: boom [bsl:Rule1]", marker.getAttribute(IMarker.MESSAGE, ""));
-        assertEquals(IMarker.SEVERITY_ERROR, marker.getAttribute(IMarker.SEVERITY, -1));
+        assertEquals("SonarQube, " + Messages.IssueMarker_Blocker + ": boom [bsl:Rule1]",
+            marker.getAttribute(IMarker.MESSAGE, ""));
+        assertEquals(IMarker.SEVERITY_WARNING, marker.getAttribute(IMarker.SEVERITY, -1));
         assertEquals(10, marker.getAttribute(IMarker.LINE_NUMBER, -1));
         assertEquals("bsl:Rule1", marker.getAttribute(IssueMarkers.ATTR_RULE_KEY, ""));
         assertEquals("BLOCKER", marker.getAttribute(IssueMarkers.ATTR_SONAR_SEVERITY, ""));
@@ -120,19 +122,19 @@ public class IssueMarkerSynchronizerTest
     }
 
     @Test
-    public void criticalMapsToError() throws CoreException
+    public void criticalMapsToWarning() throws CoreException
     {
         synchronizer.sync(project,
             List.of(new IssueEntry(issue("k2", "bsl:Rule2", SonarSeverity.CRITICAL, 1), RELATIVE_PATH)));
-        assertEquals(IMarker.SEVERITY_ERROR, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        assertEquals(IMarker.SEVERITY_WARNING, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
     }
 
     @Test
-    public void majorMapsToWarning() throws CoreException
+    public void majorMapsToInfoAndIsNamedInTheMessage() throws CoreException
     {
         synchronizer.sync(project,
             List.of(new IssueEntry(issue("k3", "bsl:Rule3", SonarSeverity.MAJOR, 1), RELATIVE_PATH)));
-        assertEquals(IMarker.SEVERITY_WARNING, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
+        assertEquals(IMarker.SEVERITY_INFO, onlyMarker().getAttribute(IMarker.SEVERITY, -1));
     }
 
     @Test
