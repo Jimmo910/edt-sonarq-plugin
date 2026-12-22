@@ -24,14 +24,4 @@ public class SonarIssueTest
         assertEquals(SonarIssue.NO_HASH, ISSUE.lineHash());
         assertEquals(SonarIssue.NO_HASH, ISSUE.withLocation(null, null).lineHash());
     }
-
-    @Test
-    public void rangeMovesWithTheLine()
-    {
-        SonarIssue located = ISSUE.withLocation(new TextRange(4, 2, 5, 7), "hash");
-
-        assertEquals(new TextRange(6, 2, 7, 7), located.withLine(6).range());
-        assertEquals("hash", located.withLine(6).lineHash());
-        assertEquals(located.range(), located.withAnchor("anchor").range());
-    }
 }

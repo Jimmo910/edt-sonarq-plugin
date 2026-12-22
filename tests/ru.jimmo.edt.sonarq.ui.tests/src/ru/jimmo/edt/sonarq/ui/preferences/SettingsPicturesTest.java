@@ -34,7 +34,7 @@ import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.ui.Pictures;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 
-/** Draws the settings pages, see {@link Pictures}, and checks what depends on the widgets. Skipped without a display. */
+/** Draws the settings pages, see {@link Pictures}, and checks what depends on the widgets. Needs a display. */
 public class SettingsPicturesTest
 {
     private static final SettingsValues VALUES = new SettingsValues("https://sonar.example.com", false, 30, true,

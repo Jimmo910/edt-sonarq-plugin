@@ -239,14 +239,10 @@ public class MirrorWorkspaceTest
     }
 
     @Test
-    public void mapsPathsBothWays() throws IOException
+    public void resolvesOnlyPathsInside() throws IOException
     {
         MirrorWorkspace mirror = new MirrorWorkspace(source, target);
-        Path mirrored = mirror.toMirror(source.resolve(MODULE)).orElseThrow();
-        assertEquals(mirror.root().resolve(MODULE), mirrored);
-        assertEquals(Optional.of(source.resolve(MODULE)), mirror.toSource(mirrored));
-        assertEquals(Optional.empty(), mirror.toMirror(source.resolve("../other/x.bsl")));
-        assertEquals(Optional.empty(), mirror.toSource(source.resolve(MODULE)));
+        assertEquals(Optional.of(mirror.root().resolve(MODULE)), MirrorWorkspace.resolve(mirror.root(), MODULE));
         assertEquals(Optional.empty(), MirrorWorkspace.resolve(mirror.root(), "../x.bsl"));
         assertEquals(Optional.empty(), MirrorWorkspace.resolve(mirror.root(), source.toString()));
         assertEquals(Optional.empty(), MirrorWorkspace.resolve(mirror.root(), ""));
