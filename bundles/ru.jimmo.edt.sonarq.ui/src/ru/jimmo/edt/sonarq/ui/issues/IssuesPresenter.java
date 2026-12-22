@@ -227,7 +227,8 @@ public final class IssuesPresenter
     private static String fixedInWords(ViewInput input, IssueProjection mine, Coverage coverage, boolean brief)
     {
         int fixed = mine.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
-        return !input.hasList() || fixed == 0 && !coverage.full() ? "" //$NON-NLS-1$
+        boolean checked = coverage.full() && input.live().kind() != LiveStatus.Kind.DISABLED;
+        return !input.hasList() || fixed == 0 && !checked ? "" //$NON-NLS-1$
             : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }
 

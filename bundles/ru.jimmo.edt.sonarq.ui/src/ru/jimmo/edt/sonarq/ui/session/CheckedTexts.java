@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.ui.session;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
@@ -32,6 +33,9 @@ import ru.jimmo.edt.sonarq.ui.session.LayerTexts.OldText;
 final class CheckedTexts implements OldTexts
 {
     private static final String MODULE_SUFFIX = ".bsl"; //$NON-NLS-1$
+
+    /** The time of a file is less exact than the clock, down to two seconds on some disks. */
+    private static final Duration FILE_TIME_ERROR = Duration.ofSeconds(2);
 
     private final SessionHost host;
 
@@ -122,11 +126,12 @@ final class CheckedTexts implements OldTexts
         };
     }
 
+    /** Tells whether a file was surely not written since the start of the check. */
     private boolean isOlder(Path file)
     {
         try
         {
-            return Files.getLastModifiedTime(file).toInstant().isBefore(startedAt);
+            return Files.getLastModifiedTime(file).toInstant().isBefore(startedAt.minus(FILE_TIME_ERROR));
         }
         catch (IOException e)
         {
