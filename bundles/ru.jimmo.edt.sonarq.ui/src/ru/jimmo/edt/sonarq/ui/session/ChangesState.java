@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import java.util.Objects;
+import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.scope.LocalChanges.Problem;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
@@ -18,17 +19,21 @@ import ru.jimmo.edt.sonarq.core.state.ChangeScope;
  * @param problem why git could not tell the changes, or {@code null}
  * @param scope the changed files with those that have unsaved changes; unknown until they are calculated and when
  *     there is a problem. Not {@code null}
- * @param modules the number of changed modules; when the changes are not known, only of those with unsaved changes
+ * @param edited when there is a problem, the modules with unsaved changes and those saved since the start or the last
+ *     checkout; otherwise empty, not {@code null}
+ * @param modules the number of changed modules; when the changes are not known, only of the edited ones
  * @param analysed how many of them are analysed live, or would be if live analysis was on
  */
-public record ChangesState(boolean calculated, Problem problem, ChangeScope scope, int modules, int analysed)
+public record ChangesState(boolean calculated, Problem problem, ChangeScope scope, Set<String> edited, int modules,
+    int analysed)
 {
-    static final ChangesState CALCULATING = new ChangesState(false, null, ChangeScope.unknown(), 0, 0);
+    static final ChangesState CALCULATING = new ChangesState(false, null, ChangeScope.unknown(), Set.of(), 0, 0);
 
-    /** Requires the scope. */
+    /** Requires the scope and copies the set. */
     public ChangesState
     {
         Objects.requireNonNull(scope);
+        edited = Set.copyOf(edited);
     }
 
     /**

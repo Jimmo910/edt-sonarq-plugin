@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.Platform;
@@ -82,7 +83,7 @@ final class ChangedModules
     /** What git told, {@code null} until it did. */
     private LocalChanges found;
 
-    /** Modules saved since, which are taken for changed until git tells. */
+    /** Modules saved since, which are taken for changed until git tells; without git, for the whole session. */
     private final Set<String> presumed = new HashSet<>();
 
     /** The changes with the unsaved modules. */
@@ -196,7 +197,10 @@ final class ChangedModules
     void setChanges(LocalChanges changes, Set<String> savedMeanwhile)
     {
         found = changes;
-        presumed.retainAll(savedMeanwhile);
+        if (changes.isKnown())
+        {
+            presumed.retainAll(savedMeanwhile);
+        }
         presume(savedMeanwhile);
         update();
     }
@@ -538,8 +542,11 @@ final class ChangedModules
         boolean known = found != null && found.isKnown();
         current = known ? new LocalChanges(null, found.mergeBase(), changes)
             : found != null ? found : new LocalChanges(null, null, Map.of());
+        Set<String> edited = known || found == null ? Set.of()
+            : changes.keySet().stream().filter(this::isModule).collect(Collectors.toSet());
         state = new ChangesState(found != null, found != null ? found.problem() : null,
-            known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), candidates.size(), analysedCandidates);
+            known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), edited, candidates.size(),
+            analysedCandidates);
         startReads();
         context.stateChanged().run();
         workChanged.run();
