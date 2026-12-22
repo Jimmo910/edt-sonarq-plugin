@@ -81,9 +81,10 @@ plugin asks you to choose one.
 
 ## Working without a server
 
-Choose "Check without a server" in the view or tick "Work without a server" in the settings. Changed modules are checked
-live, and the command "Check the whole project" in the view menu builds the full list. On a large configuration
-this takes several minutes and can be cancelled.
+Choose "Check without a server" in the view or tick "Work without a server" in the settings. Changed and open
+modules are checked live, and the command "Check the whole project" in the view menu builds the full list. On a large
+configuration this takes several minutes and can be cancelled. You can go on working meanwhile: modules that change
+during the check are left out of the list and checked live.
 
 The rules for the work without a server are chosen under **Preferences** > **SonarQube** > **BSL Checks**. If the
 project has a `.bsl-language-server.json` file, that file is used instead. The properties of the project can limit the
