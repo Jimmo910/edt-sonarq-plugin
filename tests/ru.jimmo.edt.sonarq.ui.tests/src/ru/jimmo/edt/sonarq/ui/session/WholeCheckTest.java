@@ -199,6 +199,52 @@ public class WholeCheckTest
         assertEquals(List.of(), kit.shown(SessionKit.C));
     }
 
+    @Test
+    public void aRefreshWithoutAServerChecksTheWholeProject()
+    {
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals(1, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        assertTrue(kit.sonar.http.requests().isEmpty());
+    }
+
+    @Test
+    public void aRefreshDuringTheCheckDoesNotStartAnotherOne()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            kit.session.refresh();
+            kit.scheduler.run();
+        });
+        check();
+        assertEquals(1, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    /** The check ends before the surroundings, which a refresh reads first, are there. */
+    @Test
+    public void aRefreshAsTheCheckEndsDoesNotStartAnotherOne()
+    {
+        kit.host.duringCheck.set(kit.session::refresh);
+        check();
+        assertEquals(1, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void aRefreshWhileTheCheckIsStoppingDoesNotStartAnotherOne()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            kit.session.cancelRefresh();
+            kit.session.refresh();
+        });
+        check();
+        assertEquals(1, kit.host.checks);
+        assertFalse(kit.session.state().list().isLoading());
+    }
+
     /** The worker still writes its report then. */
     @Test
     public void aCancelledCheckIsOccupiedUntilItsWorkerEnds()

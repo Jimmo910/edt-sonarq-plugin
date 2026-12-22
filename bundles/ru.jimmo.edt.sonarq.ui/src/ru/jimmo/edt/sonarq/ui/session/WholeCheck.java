@@ -70,6 +70,14 @@ final class WholeCheck
     }
 
     /**
+     * @return whether a check runs, also a cancelled one whose worker has not ended yet
+     */
+    boolean isRunning()
+    {
+        return running != null;
+    }
+
+    /**
      * Starts the check unless it runs already.
      *
      * @param changed the files that differ from git, or {@code null} when they are not known

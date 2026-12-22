@@ -60,7 +60,13 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     /** Run once on the lane when a piece of work asks for the folder of the project. */
     final AtomicReference<Runnable> onFolder = new AtomicReference<>();
 
+    /** Run once in the middle of a load, when the token was read already. */
+    final AtomicReference<Runnable> afterToken = new AtomicReference<>();
+
     volatile SessionSettings settings;
+
+    /** Another value stands for another token, certificate or timeout. */
+    volatile String token = "secret-token";
 
     volatile ProjectBinding binding = new ProjectBinding(FakeSonar.KEY, "", "");
 
@@ -202,12 +208,19 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     @Override
     public Optional<SonarConnection> connection()
     {
-        return Optional.ofNullable(settings.serverUrl()).map(url -> SonarConnection.of(url, "secret-token", 10));
+        return Optional.ofNullable(settings.serverUrl()).map(url -> SonarConnection.of(url, token, 10));
+    }
+
+    @Override
+    public Object revision()
+    {
+        return token;
     }
 
     @Override
     public IServerDataClient client(SonarConnection used)
     {
+        runOnce(afterToken);
         IServerDataClient client =
             new SonarDataClient(clients.computeIfAbsent(used, SonarHttpClient::new));
         return (IServerDataClient)Proxy.newProxyInstance(getClass().getClassLoader(),

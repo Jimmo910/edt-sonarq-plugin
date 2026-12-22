@@ -49,6 +49,9 @@ public final class ServerFailureMessages
             case UNAUTHORIZED -> NLS.bind(Messages.IssuesView_Status_AuthError, status);
             case FORBIDDEN -> NLS.bind(Messages.ServerFailure_Forbidden, status);
             case NOT_FOUND -> NLS.bind(Messages.ServerFailure_NotFound, status);
+            case BRANCH_NOT_FOUND -> Messages.ServerFailure_BranchNotFound;
+            case NOT_ANALYSED -> Messages.ServerFailure_NotAnalysed;
+            case ANALYSES_REFUSED -> Messages.ServerFailure_AnalysesRefused;
             case RATE_LIMITED -> NLS.bind(Messages.ServerFailure_RateLimited, status);
             case REJECTED -> NLS.bind(Messages.ServerFailure_Rejected, status);
             case SERVER_ERROR -> NLS.bind(Messages.ServerFailure_ServerError, status);

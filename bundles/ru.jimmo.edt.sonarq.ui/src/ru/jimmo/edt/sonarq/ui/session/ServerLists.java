@@ -239,6 +239,28 @@ final class ServerLists
         }
     }
 
+    /** Loads with another token or certificate: a running load uses the old one, and earlier failures do not count. */
+    void reload()
+    {
+        if (run != null && !run.cacheOnly)
+        {
+            run.cancellation.cancel();
+            // It may not have come to show the lists on the disk.
+            cacheWanted |= layers.isEmpty();
+        }
+        backoff.succeeded();
+        pauseUntil = context.scheduler().now();
+        load();
+    }
+
+    /**
+     * @return whether the last load failed
+     */
+    boolean hasFailed()
+    {
+        return list.failure() != null || scope.problem() != null;
+    }
+
     /** Loads unless the last failure is too fresh; then the repetition is planned already. */
     void loadUnlessPaused()
     {
@@ -653,8 +675,8 @@ final class ServerLists
                 CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> true;
             // A wrong password that is sent again and again may lock the account.
             case INVALID_URL, URL_WITH_CREDENTIALS, INVALID_TOKEN, INTERRUPTED, REDIRECTED, UNAUTHORIZED, FORBIDDEN,
-                NOT_FOUND, REJECTED, PROXY_AUTHENTICATION, PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_SOCKS,
-                PROXY_ADDRESS -> false;
+                NOT_FOUND, BRANCH_NOT_FOUND, NOT_ANALYSED, ANALYSES_REFUSED, REJECTED, PROXY_AUTHENTICATION,
+                PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_SOCKS, PROXY_ADDRESS -> false;
         };
     }
 

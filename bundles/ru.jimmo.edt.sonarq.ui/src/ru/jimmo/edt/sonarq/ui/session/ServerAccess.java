@@ -28,6 +28,15 @@ public interface ServerAccess
     Optional<SonarConnection> connection();
 
     /**
+     * Tells when the server has to be asked again because of the settings. The token itself is not read, because that
+     * may ask the user for a password.
+     *
+     * @return a value that differs from the one before when the token, the certificate file or the timeout was changed,
+     *     never {@code null}
+     */
+    Object revision();
+
+    /**
      * @param connection the connection, not {@code null}
      * @return the client, never {@code null}
      */

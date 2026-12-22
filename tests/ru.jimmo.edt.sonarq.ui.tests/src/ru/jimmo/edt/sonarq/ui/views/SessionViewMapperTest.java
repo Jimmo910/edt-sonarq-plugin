@@ -137,7 +137,7 @@ public class SessionViewMapperTest
         Map<FailureKind, Kind> special = Map.of(FailureKind.UNKNOWN_HOST, Kind.UNREACHABLE,
             FailureKind.CONNECTION_REFUSED, Kind.UNREACHABLE, FailureKind.TIMEOUT, Kind.UNREACHABLE,
             FailureKind.NETWORK, Kind.UNREACHABLE, FailureKind.UNAUTHORIZED, Kind.DENIED, FailureKind.INVALID_TOKEN,
-            Kind.DENIED);
+            Kind.DENIED, FailureKind.NOT_ANALYSED, Kind.NOT_ANALYSED, FailureKind.NOT_FOUND, Kind.MISSING);
         for (FailureKind failure : FailureKind.values())
         {
             // Behind a proxy that does not work the server cannot be reached.
@@ -149,6 +149,20 @@ public class SessionViewMapperTest
             assertFalse(status.problem(), status.problem().isBlank() || status.problem().contains("{")
                 || status.problem().contains("HTTP") || status.problem().contains(failure.name()));
         }
+    }
+
+    /** With a wrong path in the address everything is "not found", and choosing a project is no way out. */
+    @Test
+    public void aWrongAddressIsNotAMissingProject()
+    {
+        ScopeState unknown = new ScopeState(null, List.of(), List.of(), List.of(), null,
+            UnknownScopeReason.EDITION_UNKNOWN, FailureKind.NOT_FOUND);
+        assertEquals(Kind.FAILED, map(SessionSamples.state(SessionSamples.BOUND, unknown,
+            SessionSamples.list(FailureKind.NOT_FOUND, ""), SessionSamples.READY)).connection().kind());
+        ScopeState refused = new ScopeState(null, List.of(), List.of(), List.of(), null,
+            UnknownScopeReason.BRANCHES_UNAVAILABLE, FailureKind.NOT_FOUND);
+        assertEquals(Kind.MISSING, map(SessionSamples.state(SessionSamples.BOUND, refused,
+            SessionSamples.list(FailureKind.NOT_FOUND, ""), SessionSamples.READY)).connection().kind());
     }
 
     @Test
@@ -238,6 +252,21 @@ public class SessionViewMapperTest
             SessionSamples.list(null, ""), SessionSamples.READY));
         assertEquals("Выберите merge request.", input.notice().title());
         assertEquals(4, input.scopes().size());
+    }
+
+    @Test
+    public void aProblemWithTheProjectComesBeforeTheChoiceOfAMergeRequest()
+    {
+        ScopeState scope = SessionSamples.scopes(
+            SessionSamples.scope(null, ServerScope.Reason.BRANCH_ANALYSED, false), null,
+            SessionSamples.OTHER_REQUEST, SessionSamples.REQUEST);
+        for (FailureKind failure : List.of(FailureKind.NOT_FOUND, FailureKind.UNAUTHORIZED, FailureKind.NOT_ANALYSED))
+        {
+            assertNull(failure.name(), map(SessionSamples.state(SessionSamples.BOUND, scope,
+                SessionSamples.list(failure, ""), SessionSamples.READY)).notice());
+        }
+        assertEquals("Выберите merge request.", map(SessionSamples.state(SessionSamples.BOUND, scope,
+            SessionSamples.list(FailureKind.TIMEOUT, ""), SessionSamples.READY)).notice().title());
     }
 
     @Test

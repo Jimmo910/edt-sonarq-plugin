@@ -101,6 +101,27 @@ public class SecureTokenStoreTest
         assertEquals(2, node.secrets().size());
     }
 
+    @Test
+    public void onlyAnotherTokenCountsAsAChange() throws Exception
+    {
+        SecureTokenStore store = new SecureTokenStore(new FakeNode());
+        long before = SecureTokenStore.tokenChanges();
+        store.saveToken(URL_A, "token-a");
+        assertEquals(before + 1, SecureTokenStore.tokenChanges());
+        store.saveToken(URL_A, "token-a");
+        store.saveToken(URL_B, "");
+        store.saveCiSecret(URL_A, "secret");
+        assertEquals("nothing new", before + 1, SecureTokenStore.tokenChanges());
+        store.saveToken(URL_A, "");
+        assertEquals(before + 2, SecureTokenStore.tokenChanges());
+        store.saveToken(URL_A, "token-b");
+        for (SecureTokenStore.StoredSecret entry : store.listEntries(List.of()))
+        {
+            store.removeEntry(entry);
+        }
+        assertEquals("one token removed, one secret of the CI", before + 4, SecureTokenStore.tokenChanges());
+    }
+
     /**
      * The cleanup rule: clearing the token field for a URL and pressing OK stores the empty string, which
      * must drop the entry rather than leave an encrypted blank behind for a server the user is done with.

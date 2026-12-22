@@ -19,6 +19,7 @@ import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
+import ru.jimmo.edt.sonarq.core.serverdata.UnknownScopeReason;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.issues.BannerModel;
@@ -67,18 +68,27 @@ public final class SessionViewMapper
     public static ViewInput map(SessionState state, ProjectIssuesSnapshot issues)
     {
         ListState list = state.list();
-        ViewInput input = ViewInput.of(state.project()).withConnection(connection(state))
+        ConnectionStatus connection = connection(state);
+        ViewInput input = ViewInput.of(state.project()).withConnection(connection)
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
             .withProgress(progress(list, state.engine())).withUncovered(list.uncovered())
             .withModules(state.changes().chosen(), state.changes().skipped());
-        if (!state.scope().candidates().isEmpty())
+        // Without access to the project its merge requests, known from before, are nothing to choose from.
+        if (!state.scope().candidates().isEmpty() && !isWithoutProject(connection.kind()))
         {
             input = input.withNotice(new BannerModel(IssuesMessages.Banner_ChooseRequest,
                 IssuesMessages.Banner_ChooseRequest_Text, List.of()));
         }
         return withChanges(input, state.changes());
+    }
+
+    /** Tells whether the message about the connection has to be seen, whatever else there is to say. */
+    private static boolean isWithoutProject(ConnectionStatus.Kind kind)
+    {
+        return kind == ConnectionStatus.Kind.MISSING || kind == ConnectionStatus.Kind.DENIED
+            || kind == ConnectionStatus.Kind.NOT_ANALYSED;
     }
 
     private static RefreshProgress progress(ListState list, EngineStatus engine)
@@ -168,6 +178,12 @@ public final class SessionViewMapper
     private static ConnectionStatus bound(SessionState state)
     {
         ScopeState scope = state.scope();
+        if (state.list().failure() == FailureKind.NOT_FOUND && scope.problem() != UnknownScopeReason.EDITION_UNKNOWN)
+        {
+            // Without the edition nothing was found at the address itself, so another project would not help.
+            return ConnectionStatus.failed(ConnectionStatus.Kind.MISSING,
+                ServerFailureMessages.headline(FailureKind.NOT_FOUND, state.list().subject()));
+        }
         if (state.list().failure() != null)
         {
             return failed(state.list().failure(), state.list().subject());
@@ -194,9 +210,11 @@ public final class SessionViewMapper
                 PROXY_PASSWORD_BLOCKED, PROXY_SCHEME, PROXY_REFUSED, PROXY_SOCKS, PROXY_ADDRESS,
                 PROXY_SETTINGS -> ConnectionStatus.Kind.UNREACHABLE;
             case INVALID_TOKEN, UNAUTHORIZED -> ConnectionStatus.Kind.DENIED;
-            case INVALID_URL, URL_WITH_CREDENTIALS, TLS, INTERRUPTED, REDIRECTED, FORBIDDEN, NOT_FOUND, RATE_LIMITED,
-                REJECTED, SERVER_ERROR, NOT_SONARQUBE, CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED,
-                CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST, CERTIFICATE_FILE, OTHER -> ConnectionStatus.Kind.FAILED;
+            case NOT_ANALYSED -> ConnectionStatus.Kind.NOT_ANALYSED;
+            case INVALID_URL, URL_WITH_CREDENTIALS, TLS, INTERRUPTED, REDIRECTED, FORBIDDEN, NOT_FOUND,
+                BRANCH_NOT_FOUND, ANALYSES_REFUSED, RATE_LIMITED, REJECTED, SERVER_ERROR, NOT_SONARQUBE,
+                CERTIFICATE_ISSUER, CERTIFICATE_EXPIRED, CERTIFICATE_NOT_YET_VALID, CERTIFICATE_HOST,
+                CERTIFICATE_FILE, OTHER -> ConnectionStatus.Kind.FAILED;
         };
         return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure, subject));
     }

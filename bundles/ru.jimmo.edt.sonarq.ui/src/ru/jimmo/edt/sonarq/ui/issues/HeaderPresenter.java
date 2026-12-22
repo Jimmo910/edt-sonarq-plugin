@@ -39,10 +39,12 @@ final class HeaderPresenter
         String note = input.live().kind() != LiveStatus.Kind.PREPARING ? input.live().note() : null;
         String hint = String.join("\n", state.text, PagePresenter.sentence(note), //$NON-NLS-1$
             PagePresenter.sentence(input.scopeNote()), hotspots(input));
+        String action = input.progress() != null ? IssuesMessages.Action_Cancel
+            : input.withoutServer() ? IssuesMessages.Action_CheckProject : IssuesMessages.Action_Refresh;
         return new HeaderModel(input.project() != null ? input.project() : EMPTY,
             scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null, state.dot,
             state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
-            input.progress() != null, input.progress() != null && input.progress().stopping());
+            action, input.progress() != null, input.progress() != null && input.progress().stopping());
     }
 
     /** What the server did not tell about security hotspots; not a reason for a warning. */
@@ -189,6 +191,10 @@ final class HeaderPresenter
                 PagePresenter.failure(connection));
             case DENIED -> new BannerModel(IssuesMessages.Banner_Denied,
                 IssuesMessages.Banner_Denied_Text + SPACE + shown, PagePresenter.failure(connection));
+            case MISSING -> new BannerModel(IssuesMessages.Banner_Missing,
+                IssuesMessages.Page_Missing_Text + SPACE + shown, PagePresenter.failure(connection));
+            case NOT_ANALYSED -> new BannerModel(IssuesMessages.Banner_NotAnalysed,
+                IssuesMessages.Page_NotAnalysed_Text + SPACE + shown, PagePresenter.failure(connection));
             case FAILED -> new BannerModel(IssuesMessages.Banner_Failed, (problem + SPACE + shown).strip(),
                 PagePresenter.failure(connection));
             case NOT_CONFIGURED -> new BannerModel(IssuesMessages.Banner_NotConnected, shown,

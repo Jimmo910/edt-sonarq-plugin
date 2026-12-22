@@ -95,9 +95,8 @@ final class HeaderBar extends Composite
         {
             select(scope, model.scope(), model.shortScope(), input.scopes().size());
         }
-        String action = model.refreshing() ? IssuesMessages.Action_Cancel : IssuesMessages.Action_Refresh;
-        refresh.setTexts(action, ""); //$NON-NLS-1$
-        refresh.setToolTipText(action);
+        refresh.setTexts(model.action(), ""); //$NON-NLS-1$
+        refresh.setToolTipText(model.action());
         refresh.setEnabled(!model.stopping());
         refresh.setIcon(model.refreshing() ? IssueIcons.CANCEL : IssueIcons.REFRESH);
         layout(true);

@@ -44,6 +44,8 @@ public final class IssuesMessages extends NLS
     public static String Banner_LiveFailed;
     public static String Banner_LiveIssuesOnly;
     public static String Banner_LiveOnly;
+    public static String Banner_Missing;
+    public static String Banner_NotAnalysed;
     public static String Banner_NotBound;
     public static String Banner_NotConnected;
     public static String Banner_OtherProject;
@@ -208,6 +210,10 @@ public final class IssuesMessages extends NLS
     public static String Page_NoModule_Text;
     public static String Page_NoProject;
     public static String Page_NoProject_Text;
+    public static String Page_Missing;
+    public static String Page_Missing_Text;
+    public static String Page_NotAnalysed;
+    public static String Page_NotAnalysed_Text;
     public static String Page_NotBound;
     public static String Page_NotBound_Text;
     public static String Page_NotCompared;
