@@ -253,10 +253,16 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
         {
             case MARKERS -> showMarkers(file);
             case ISSUES -> showIssues(file, plan.issues());
-            case UNCHANGED ->
-            {
-                // The annotations move along with the text.
-            }
+            case UNCHANGED -> hideNewMarkers(file);
+        }
+    }
+
+    /** Keeps the issues shown now, which move along with the text, free of markers written meanwhile. */
+    private static void hideNewMarkers(OpenFile file)
+    {
+        if (file.showsIssues)
+        {
+            replace(file.model, annotationsOf(file.model).stream().filter(file.editor::isMarker).toList(), Map.of());
         }
     }
 

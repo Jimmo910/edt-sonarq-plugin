@@ -138,6 +138,20 @@ public class AnnotationProjectorTest
     }
 
     @Test
+    public void markersWrittenForTheSavedTextStayHiddenWhileTheUserTypes() throws BadLocationException
+    {
+        projector.opened(editor);
+        show(IssueSamples.file(PATH, TEXT, IssueSamples.live("a", 1, TEXT)));
+        type("Г;\n");
+        written = true;
+
+        editor.addMarker("m", 0, 1);
+
+        assertEquals(0, markers(editor));
+        assertEquals(Map.of("a", "А = 1;"), issues(editor));
+    }
+
+    @Test
     public void aFileIsFollowedUntilItsLastEditorCloses()
     {
         FakeEditor second = editor.second();
