@@ -39,14 +39,17 @@ final class TrackedModule
     /** Whether the saved text has to be read. */
     boolean textWanted;
 
+    /** Grows whenever the saved text may have changed, so that a text read before that is recognised. */
+    int saves;
+
     /** Whether something is being read for this module. */
     boolean reading;
 
     /** The changed lines of {@link #text}, {@code null} when they are not known. */
     Set<Integer> lines;
 
-    /** Whether the changed lines of {@link #text} were asked for. */
-    boolean linesKnown;
+    /** What {@link #lines} were compared with, {@code null} until they were asked for. */
+    LinesBase linesBase;
 
     /** The live result of {@link #text}, or of an older text, {@code null} when there is none. */
     LiveAnalysis result;
@@ -89,10 +92,16 @@ final class TrackedModule
     void setText(SourceText newText)
     {
         text = newText;
-        textWanted = false;
         lines = null;
-        linesKnown = false;
+        linesBase = null;
         failed = false;
+    }
+
+    /** Has the saved text read, also when an older one is being read now. */
+    void wantText()
+    {
+        textWanted = true;
+        saves++;
     }
 
     /** Forgets everything an engine said. */
@@ -135,6 +144,16 @@ final class TrackedModule
     boolean lacksOldText()
     {
         return olds.values().stream().anyMatch(old -> old.text.state() == AnalysedText.State.UNAVAILABLE);
+    }
+
+    /**
+     * What the changed lines of a module are compared with.
+     *
+     * @param mergeBase the hash of the merge base, {@code null} when the changes are not known
+     * @param oldPath the path there, {@code null} for an added module
+     */
+    record LinesBase(String mergeBase, String oldPath)
+    {
     }
 
     /** The module as the analysis of one list saw it. */

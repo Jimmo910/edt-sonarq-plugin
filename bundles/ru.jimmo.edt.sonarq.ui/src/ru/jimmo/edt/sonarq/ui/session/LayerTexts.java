@@ -37,6 +37,8 @@ final class LayerTexts
 
     private final ServerAccess server;
 
+    private final String serverUrl;
+
     private final ServerDataCache cache;
 
     private final Path folder;
@@ -50,14 +52,17 @@ final class LayerTexts
      * @param layer the list, loaded, not {@code null}
      * @param mapping how files are called on the server, not {@code null}
      * @param server the server, not {@code null}
+     * @param serverUrl the address the list came from, not {@code null}
      * @param cache its cache, not {@code null}
      * @param folder the folder of the workspace project, not {@code null}
      */
-    LayerTexts(LoadedLayer layer, IssueMapping mapping, ServerAccess server, ServerDataCache cache, Path folder)
+    LayerTexts(LoadedLayer layer, IssueMapping mapping, ServerAccess server, String serverUrl, ServerDataCache cache,
+        Path folder)
     {
         this.layer = layer;
         this.mapping = mapping;
         this.server = server;
+        this.serverUrl = serverUrl;
         this.cache = cache;
         this.folder = folder;
         for (SonarIssue issue : layer.issues().issues())
@@ -116,7 +121,7 @@ final class LayerTexts
         if (source == null)
         {
             Optional<SonarConnection> connection = server.connection();
-            if (connection.isEmpty())
+            if (connection.isEmpty() || !connection.get().baseUrl().equals(serverUrl))
             {
                 return null;
             }

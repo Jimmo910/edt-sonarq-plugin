@@ -27,6 +27,7 @@ import ru.jimmo.edt.sonarq.core.live.LiveConfigurations;
 import ru.jimmo.edt.sonarq.core.live.LiveEngineState;
 import ru.jimmo.edt.sonarq.core.live.LiveFailure;
 import ru.jimmo.edt.sonarq.core.live.LiveResult;
+import ru.jimmo.edt.sonarq.core.live.MirrorChanges;
 import ru.jimmo.edt.sonarq.core.localanalysis.DownloadProgress;
 import ru.jimmo.edt.sonarq.core.serverdata.QualityProfile;
 import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
@@ -43,6 +44,9 @@ import ru.jimmo.edt.sonarq.ui.session.EngineStatus.Problem;
  * restart costs up to a minute, so it is done only when objects or modules appeared or disappeared or a common module
  * was changed (its context decides what can be called from where); other properties hardly influence the rules. And
  * not more often than every {@link #RESTART_PAUSE} milliseconds.
+ *
+ * <p>One thing at a time writes the mirror: a preparation or a refresh. The next one waits for the end of the last one,
+ * also of a cancelled one.
  *
  * <p>Must be used on the lane of the session, except for the methods of {@link EngineSlot.Client}.
  */
@@ -105,6 +109,15 @@ final class EngineControl implements EngineSlot.Client
 
     /** The preparation that runs, or {@code null}. */
     private Background.Cancellation preparing;
+
+    /** The refresh of the mirror for a running engine, or {@code null}. */
+    private Background.Cancellation refreshing;
+
+    /** Whether a preparation or a refresh is writing the mirror, perhaps a cancelled one that has not ended yet. */
+    private boolean mirrorBusy;
+
+    /** Whether the metadata changed while the mirror was being written. */
+    private boolean refreshWanted;
 
     private LiveAnalyzer engine;
 
@@ -395,6 +408,12 @@ final class EngineControl implements EngineSlot.Client
     /** Installs, mirrors and configures in the background; the engine is started on the lane. */
     private void prepare()
     {
+        setStatus(EngineStatus.PREPARING);
+        if (mirrorBusy)
+        {
+            // The end of that work leads here again.
+            return;
+        }
         Request request = new Request(settings, profile, source, context.host().name(), context.host().folder());
         InstallMonitor monitor = new InstallMonitor(context.scheduler()::now);
         monitor.progress = (read, total) -> context.lane().execute(() ->
@@ -405,8 +424,9 @@ final class EngineControl implements EngineSlot.Client
             }
         });
         preparing = monitor;
+        mirrorBusy = true;
+        refreshWanted = false;
         relevantMetadata = false;
-        setStatus(EngineStatus.PREPARING);
         context.background().run(monitor, cancellation -> prepare(request, monitor),
             (prepared, failure) -> prepared(monitor, prepared, failure));
     }
@@ -483,8 +503,10 @@ final class EngineControl implements EngineSlot.Client
 
     private void prepared(InstallMonitor monitor, Prepared prepared, Exception failure)
     {
+        mirrorBusy = false;
         if (preparing != monitor)
         {
+            update();
             return;
         }
         preparing = null;
@@ -505,6 +527,10 @@ final class EngineControl implements EngineSlot.Client
         else
         {
             start(prepared);
+            if (refreshWanted)
+            {
+                refreshMirror();
+            }
         }
     }
 
@@ -658,36 +684,50 @@ final class EngineControl implements EngineSlot.Client
         });
     }
 
+    /** Refreshes the mirror for the running engine. Whatever changes meanwhile leads to one more refresh. */
     private void refreshMirror()
     {
-        if (preparing != null)
+        if (mirrorBusy)
         {
-            // The preparation may have copied the files before they changed.
-            metadataTimer.restart(METADATA_PAUSE);
+            // The files may have been copied before they changed.
+            refreshWanted = true;
             return;
         }
         if (engine == null)
         {
             return;
         }
+        mirrorBusy = true;
+        refreshWanted = false;
         Prepared current = running;
         String project = context.host().name();
         Path sources = source;
-        context.background().run(monitor -> host.refreshMirror(project, sources, monitor::isCanceled).changes(),
-            (changes, failure) ->
-            {
-                if (failure != null)
-                {
-                    // Tried again with the next change and before the next start.
-                    return;
-                }
-                newGeneration |= changes.any();
-                if (running == current && (relevantMetadata || changes.created() + changes.removed() > 0))
-                {
-                    relevantMetadata = false;
-                    restartTimer.startUnlessRunning(startedAt + RESTART_PAUSE - context.scheduler().now());
-                }
-            });
+        refreshing = context.background().run(
+            monitor -> host.refreshMirror(project, sources, monitor::isCanceled).changes(),
+            (changes, failure) -> mirrorRefreshed(current, changes, failure));
+    }
+
+    private void mirrorRefreshed(Prepared refreshed, MirrorChanges changes, Exception failure)
+    {
+        mirrorBusy = false;
+        refreshing = null;
+        // A refresh that failed may have changed something too. It is tried again with the next change and before the
+        // next start.
+        newGeneration |= failure != null || changes.any();
+        if (failure == null && running == refreshed
+            && (relevantMetadata || changes.created() + changes.removed() > 0))
+        {
+            relevantMetadata = false;
+            restartTimer.startUnlessRunning(startedAt + RESTART_PAUSE - context.scheduler().now());
+        }
+        if (refreshWanted && engine != null)
+        {
+            refreshMirror();
+        }
+        else
+        {
+            update();
+        }
     }
 
     /** Ends the engine or its preparation, but keeps the slot, and starts again to make all results anew. */
@@ -727,6 +767,12 @@ final class EngineControl implements EngineSlot.Client
     {
         metadataTimer.cancel();
         restartTimer.cancel();
+        refreshWanted = false;
+        if (refreshing != null)
+        {
+            // The next start refreshes the mirror anyway.
+            refreshing.cancel();
+        }
         if (engine == null)
         {
             return;
