@@ -23,8 +23,8 @@ public class PreferenceDefaultsTest
     public void defaultsAreInitialized()
     {
         IPreferencesService service = Platform.getPreferencesService();
-        assertEquals("server",
-            service.getString(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_MODE, null, null));
+        assertFalse(
+            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_WITHOUT_SERVER, true, null));
         assertEquals("",
             service.getString(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_BSL_LS_PATH, null, null));
         assertEquals(30,
@@ -33,12 +33,12 @@ public class PreferenceDefaultsTest
             service.getString(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_LAUNCH_MODE, null, null));
         assertTrue(
             service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_SHOW_MARKERS, false, null));
-        assertFalse(
-            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_AUTO_SYNC, true, null));
+        assertTrue(
+            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_SHOW_IN_EDITOR, false, null));
+        assertTrue(
+            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_AUTO_SYNC, false, null));
         assertTrue(
             service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_LIVE_ANALYSIS, false, null));
-        assertFalse("no view shows the sessions yet",
-            service.getBoolean(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_PROJECT_SESSIONS, true, null));
         assertEquals(15,
             service.getInt(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_AUTO_SYNC_MINUTES, -1, null));
         assertEquals("",

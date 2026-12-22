@@ -43,6 +43,8 @@ public class AnnotationProjectorTest
 
     private boolean written;
 
+    private boolean wanted = true;
+
     private boolean disconnected;
 
     private int events;
@@ -256,8 +258,25 @@ public class AnnotationProjectorTest
     {
         editor.model.removeAnnotationModelListener(counter);
         editor.model.addAnnotationModelListener(counter);
-        return new AnnotationProjector(project, (path, issues) -> written, background, Runnable::run,
+        return new AnnotationProjector(project, (path, issues) -> written, () -> wanted, background, Runnable::run,
             () -> disconnected = true);
+    }
+
+    @Test
+    public void aSwitchedOffEditorShowsNeitherMarkersNorIssues()
+    {
+        editor.addMarker("m", 0, 6);
+        written = true;
+        wanted = false;
+        projector.opened(editor);
+        show(IssueSamples.file(PATH, TEXT, IssueSamples.live("a", 1, TEXT)));
+        assertEquals(0, markers(editor));
+        assertEquals(Map.of(), issues(editor));
+
+        written = false;
+        wanted = true;
+        projector.refreshAll();
+        assertEquals(Map.of("a", "А = 1;"), issues(editor));
     }
 
     private void show(FileIssues issues)

@@ -37,6 +37,16 @@ public class PreferenceConstantsTest
     }
 
     @Test
+    public void everyChannelIsStoredAndReadBack()
+    {
+        for (BslUpdateChannel channel : BslUpdateChannel.values())
+        {
+            assertEquals(channel,
+                PreferenceConstants.channelFromPreference(PreferenceConstants.preferenceOf(channel)));
+        }
+    }
+
+    @Test
     public void unknownValueDefaultsToStableChannel()
     {
         assertEquals(BslUpdateChannel.STABLE, PreferenceConstants.channelFromPreference("bogus")); //$NON-NLS-1$

@@ -26,6 +26,8 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.editors.SonarAnnotation;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
+import ru.jimmo.edt.sonarq.ui.views.IssuesView;
+import ru.jimmo.edt.sonarq.ui.views.ShowIssuesHandler;
 
 /**
  * Verifies that the plug-in's preference and property pages are registered in the extension registry.
@@ -64,6 +66,50 @@ public class PluginContributionTest
     public void issuesViewIsRegistered()
     {
         assertTrue(extensionIds("org.eclipse.ui.views").contains("ru.jimmo.edt.sonarq.ui.views.issues"));
+    }
+
+    /** Everything named in plugin.xml has to exist, or the workbench fails only when the user needs it. */
+    @Test
+    public void theClassesOfTheExtensionsExist() throws ReflectiveOperationException
+    {
+        for (String point : List.of("org.eclipse.ui.views", "org.eclipse.ui.preferencePages",
+            "org.eclipse.ui.propertyPages", "org.eclipse.ui.startup"))
+        {
+            for (IConfigurationElement element : Platform.getExtensionRegistry().getConfigurationElementsFor(point))
+            {
+                String name = element.getAttribute("class");
+                if (name != null && name.startsWith(SonarqPlugin.PLUGIN_ID))
+                {
+                    assertNotNull(SonarqPlugin.class.getClassLoader().loadClass(name));
+                }
+            }
+        }
+        assertNotNull(SonarqPlugin.class.getClassLoader().loadClass(ShowIssuesHandler.class.getName()));
+    }
+
+    @Test
+    public void theViewIsOfferedInThePerspectiveOfEdtButNotForcedOpen()
+    {
+        boolean shortcut = false;
+        boolean place = false;
+        for (IConfigurationElement extension : Platform.getExtensionRegistry()
+            .getConfigurationElementsFor("org.eclipse.ui.perspectiveExtensions"))
+        {
+            if (!"com._1c.g5.v8.dt.ui2.perspective".equals(extension.getAttribute("targetID")))
+            {
+                continue;
+            }
+            for (IConfigurationElement part : extension.getChildren())
+            {
+                if (IssuesView.VIEW_ID.equals(part.getAttribute("id")))
+                {
+                    shortcut |= "viewShortcut".equals(part.getName());
+                    place |= "view".equals(part.getName()) && "false".equals(part.getAttribute("visible"));
+                }
+            }
+        }
+        assertTrue(shortcut);
+        assertTrue(place);
     }
 
     @Test
