@@ -436,6 +436,22 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void aModuleOfThisSessionWithoutAResultIsNotCalledClean()
+    {
+        ViewInput input = unchecked().withEditedOnly(Set.of(Samples.ORDER, Samples.ORDERS), ChangesProblem.NO_GIT);
+        FileIssues checked =
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        ViewModel model =
+            mine(input.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(checked))));
+        assertEquals("Проверяем ваши изменения", model.page().title());
+        assertTrue(model.page().lines().getFirst(), model.page().lines().getFirst().contains("1 из 2"));
+        assertFalse(model.status(), model.status().contains("замечаний нет"));
+
+        ViewModel nothing = mine(input.withSnapshot(ProjectIssuesSnapshot.EMPTY));
+        assertEquals("Проверяем ваши изменения", nothing.page().title());
+    }
+
+    @Test
     public void anIssueIsCopiedAsText()
     {
         assertEquals(String.join(System.lineSeparator(), "Критичное: Запрос выполняется в цикле",

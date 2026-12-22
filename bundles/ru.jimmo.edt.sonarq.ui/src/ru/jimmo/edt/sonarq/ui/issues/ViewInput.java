@@ -234,6 +234,20 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     }
 
     /**
+     * Finds the modules of this session nothing is known about yet, so that they are not taken for clean. Those left
+     * out of the live analysis are not awaited; the note about the live analysis tells of them.
+     *
+     * @return their project-relative paths, never {@code null}
+     */
+    Set<String> unread()
+    {
+        boolean awaited = live.kind() == LiveStatus.Kind.PREPARING
+            || live.kind() == LiveStatus.Kind.READY && live.note() == null;
+        return !editedOnly() || !awaited ? Set.of() : changes.paths().stream()
+            .filter(path -> !issues().files().containsKey(path)).collect(Collectors.toSet());
+    }
+
+    /**
      * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
      */
     boolean lacksList()

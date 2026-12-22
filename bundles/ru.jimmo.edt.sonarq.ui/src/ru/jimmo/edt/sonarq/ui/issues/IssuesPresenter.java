@@ -10,10 +10,14 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.LiveMode;
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.merge.Novelty;
+import ru.jimmo.edt.sonarq.core.merge.SeverityCounts;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
 import ru.jimmo.edt.sonarq.core.state.IssueProjection;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
@@ -117,9 +121,23 @@ public final class IssuesPresenter
         return switch (tab)
         {
             case OPEN_MODULE -> snapshot.file(input.openFile() != null ? input.openFile() : "", changes); //$NON-NLS-1$
-            case MY_CHANGES -> snapshot.changes(changes);
+            case MY_CHANGES -> withUnread(snapshot.changes(changes), input);
             case WHOLE_PROJECT -> snapshot.whole(changes);
         };
+    }
+
+    /** Adds the modules without any result as awaited ones. */
+    private static IssueProjection withUnread(IssueProjection mine, ViewInput input)
+    {
+        Set<String> unread = input.unread();
+        if (unread.isEmpty())
+        {
+            return mine;
+        }
+        List<FileIssues> files = new ArrayList<>(mine.files());
+        unread.forEach(path -> files.add(new FileIssues(path, null, List.of(), List.of(), LiveState.PENDING,
+            LiveMode.NONE, false, SeverityCounts.ZERO)));
+        return new IssueProjection(mine.known(), files, mine.withoutFile(), mine.counts(), mine.fixedLocally());
     }
 
     private static List<TabModel> tabs(ViewInput input, IssuesTab selected)
