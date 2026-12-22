@@ -1,0 +1,202 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.issues.swt;
+
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.graphics.GC;
+import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.ImageData;
+import org.eclipse.swt.graphics.ImageLoader;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.widgets.Control;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.state.ChangeScope;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
+import ru.jimmo.edt.sonarq.ui.issues.ChangesProblem;
+import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
+import ru.jimmo.edt.sonarq.ui.issues.Grouping;
+import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
+import ru.jimmo.edt.sonarq.ui.issues.LiveStatus;
+import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
+import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
+import ru.jimmo.edt.sonarq.ui.issues.Samples;
+import ru.jimmo.edt.sonarq.ui.issues.SeverityGroup;
+import ru.jimmo.edt.sonarq.ui.issues.ViewChoices;
+import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
+
+/**
+ * Writes pictures of the view into {@code target/view-shots}, to be looked at by people. Checks only that they are
+ * not empty. The theme is the one of the environment, for example
+ * {@code GTK_THEME=Adwaita:dark}. Skipped without a display.
+ */
+public class IssuesPanelPicturesTest
+{
+    private static final Path FOLDER = Path.of("target", "view-shots").toAbsolutePath();
+
+    private static final Point WIDE = new Point(1600, 500);
+
+    private static final Point NARROW = new Point(590, 380);
+
+    private RussianTexts russian;
+
+    @Before
+    public void setUp()
+    {
+        PanelShell.assumeDisplay();
+        russian = new RussianTexts();
+    }
+
+    @After
+    public void tearDown()
+    {
+        if (russian != null)
+        {
+            russian.close();
+        }
+    }
+
+    @Test
+    public void main() throws IOException
+    {
+        shoot("01-main-wide", WIDE, Samples.input(), ViewChoices.DEFAULT);
+        shoot("02-main-narrow", NARROW, Samples.input(), ViewChoices.DEFAULT);
+        shoot("03-main-medium", new Point(1000, 400), Samples.input(), ViewChoices.DEFAULT);
+        shoot("04-main-tiny", new Point(360, 420), Samples.input(), ViewChoices.DEFAULT);
+        shoot("05-details-narrow", NARROW, Samples.input(), ViewChoices.DEFAULT, window ->
+        {
+            for (Control child : window.panel.getChildren())
+            {
+                if (child instanceof FilterBar bar)
+                {
+                    bar.pressDetails();
+                }
+            }
+        });
+    }
+
+    @Test
+    public void lists() throws IOException
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        shoot("10-whole-wide", WIDE, Samples.input(), whole);
+        shoot("11-whole-by-rule", WIDE, Samples.input(), whole.withGrouping(Grouping.RULE));
+        shoot("12-whole-by-severity-narrow", NARROW, Samples.input(), whole.withGrouping(Grouping.SEVERITY));
+        shoot("13-whole-flat", WIDE, Samples.input(), whole.withGrouping(Grouping.NONE));
+        LayerStatus truncated =
+            new LayerStatus("main", "1", "abc", Completeness.TRUNCATED, Completeness.COMPLETE,
+                false, 10000, 14200, Samples.LOADED);
+        shoot("14-large-truncated", NARROW,
+            Samples.input().withSnapshot(Samples.snapshot(truncated, List.of(),
+                List.copyOf(Samples.large(10_000).files().values()))).withUnknownChanges(ChangesProblem.NO_BASE),
+            whole);
+        shoot("15-filtered", NARROW, Samples.input(), ViewChoices.DEFAULT.withSearch("запрос")
+            .toggled(SeverityGroup.OTHER));
+        MergedIssue unknown = Samples.goods().issues().get(4);
+        shoot("16-unknown-line", new Point(1200, 420), Samples.input(), whole,
+            window -> window.panel.reveal(unknown.id()));
+    }
+
+    @Test
+    public void pages() throws IOException
+    {
+        ViewInput empty = Samples.input().withSnapshot(null);
+        page("20-not-connected", empty.withConnection(ConnectionStatus.NOT_CONFIGURED));
+        page("21-loading", empty.withProgress(new RefreshProgress(2100, 4560)));
+        page("22-never-loaded", empty);
+        page("23-proposed",
+            empty.withConnection(ConnectionStatus.proposed("https://sonar.example.com", "Торговля (основная)")));
+        page("24-unreachable-without-list",
+            empty.withConnection(ConnectionStatus.failed(ConnectionStatus.Kind.UNREACHABLE,
+                "Сервер sonar.example.com не ответил за 30 секунд")));
+        page("25-live-preparing",
+            empty.withConnection(ConnectionStatus.WITHOUT_SERVER).withLive(LiveStatus.PREPARING));
+        page("26-live-failed", empty.withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withLive(LiveStatus.failed("Не хватило памяти на чтение конфигурации")));
+        page("27-changes-clean", clean());
+        page("28-changes-unknown", Samples.input().withUnknownChanges(ChangesProblem.NO_BASE));
+        page("29-not-bound", empty.withConnection(ConnectionStatus.of(ConnectionStatus.Kind.NOT_BOUND)));
+    }
+
+    private static ViewInput clean()
+    {
+        return Samples.input().withChanges(ChangeScope.of(Set.of(Samples.ORDERS)))
+            .withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(),
+                List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()), Samples.goods())));
+    }
+
+    @Test
+    public void banners() throws IOException
+    {
+        ViewInput unreachable =
+            Samples.input().withConnection(ConnectionStatus.failed(ConnectionStatus.Kind.UNREACHABLE, null));
+        shoot("30-unreachable-wide", WIDE, unreachable, ViewChoices.DEFAULT);
+        shoot("31-unreachable-narrow", NARROW, unreachable, ViewChoices.DEFAULT);
+        shoot("32-live-failed", NARROW,
+            Samples.input().withLive(LiveStatus.failed("Не хватило памяти на чтение конфигурации")),
+            ViewChoices.DEFAULT);
+        shoot("33-live-preparing", WIDE, Samples.input().withLive(LiveStatus.PREPARING), ViewChoices.DEFAULT);
+        shoot("34-refreshing", NARROW, Samples.input().withProgress(new RefreshProgress(2100, 4560)),
+            ViewChoices.DEFAULT);
+    }
+
+    private static void page(String name, ViewInput input) throws IOException
+    {
+        shoot(name, NARROW, input, ViewChoices.DEFAULT);
+    }
+
+    private static void shoot(String name, Point size, ViewInput input, ViewChoices choices) throws IOException
+    {
+        shoot(name, size, input, choices, _ ->
+        {
+        });
+    }
+
+    private static void shoot(String name, Point size, ViewInput input, ViewChoices choices,
+        Consumer<PanelShell> action) throws IOException
+    {
+        try (PanelShell window = new PanelShell(size.x, size.y, input))
+        {
+            window.panel.setChoices(choices);
+            window.panel.setFocus();
+            action.accept(window);
+            window.settle();
+            Image image = new Image(window.display, size.x, size.y);
+            GC gc = new GC(window.display);
+            gc.copyArea(image, 0, 0);
+            gc.dispose();
+            ImageData data = image.getImageData();
+            image.dispose();
+            assertTrue(name + " is empty", colours(data) > 5);
+            Files.createDirectories(FOLDER);
+            ImageLoader loader = new ImageLoader();
+            loader.data = new ImageData[] { data };
+            loader.save(FOLDER.resolve(name + ".png").toString(), SWT.IMAGE_PNG);
+        }
+    }
+
+    private static long colours(ImageData data)
+    {
+        return IntStream.range(0, data.width * data.height / 7)
+            .map(i -> data.getPixel(i * 7 % data.width, i * 7 / data.width)).distinct().count();
+    }
+}
