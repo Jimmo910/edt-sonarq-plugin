@@ -81,7 +81,8 @@ public class NetworkClientsTest
             assertEquals(200, trigger.trigger("http://sonar.example.com/file?ref={branch}", "main", "Bearer secret"));
         }
         TimeoutDownloads.open("http://sonar.example.com/file").close();
-        assertEquals(3, proxy.requests().stream().filter(head -> head.contains("Proxy-Authorization")).count());
+        assertEquals(3, proxy.requests().stream().map(String::toLowerCase)
+            .filter(head -> head.contains("proxy-authorization")).count());
         assertEquals("Bearer token", server.authHeaders().get(0));
     }
 

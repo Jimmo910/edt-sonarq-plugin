@@ -8,13 +8,16 @@ package ru.jimmo.edt.sonarq.core.net;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -52,12 +55,15 @@ public final class TestCertificates
         folder = Files.createTempDirectory("sonarq-certificates");
         folder.toFile().deleteOnExit();
         generate("ca", "CN=" + ISSUER + ", O=Example", List.of("-ext", "bc:c", "-validity", "30"));
+        generate("unrelated", "CN=Unrelated CA", List.of("-ext", "bc:c", "-validity", "30"));
         String names = "san=dns:localhost,dns:" + HOST + ",ip:127.0.0.1";
         generate(GOOD, "CN=server", signed(names, "-1d", "20"));
         generate(OTHER_HOST, "CN=server", signed("san=dns:other.example.com", "-1d", "20"));
         generate(EXPIRED, "CN=server", signed(names, "-10d", "5"));
         generate(FUTURE, "CN=server", signed(names, "+5d", "5"));
         keytool(List.of("-exportcert", "-rfc", "-alias", "ca", "-file", issuerFile().toString()));
+        keytool(List.of("-exportcert", "-rfc", "-alias", "unrelated", "-file",
+            folder.resolve("unrelated.pem").toString()));
         keytool(List.of("-exportcert", "-alias", "ca", "-file", folder.resolve("ca.der").toString()));
         keytool(List.of("-exportcert", "-rfc", "-alias", EXPIRED, "-file", folder.resolve("expired.pem").toString()));
     }
@@ -70,6 +76,19 @@ public final class TestCertificates
             instance = new TestCertificates();
         }
         return instance;
+    }
+
+    /** What a system trusts that does not know the issuer; without any certificate Java refuses to check at all. */
+    static Set<X509Certificate> system()
+    {
+        try
+        {
+            return Set.copyOf(CertificateFile.read(get().folder.resolve("unrelated.pem")));
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** The certificate of the issuer as PEM. */

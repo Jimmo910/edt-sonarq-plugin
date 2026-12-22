@@ -137,10 +137,12 @@ public class SessionViewMapperTest
             Kind.DENIED);
         for (FailureKind failure : FailureKind.values())
         {
+            // Behind a proxy that does not work the server cannot be reached.
+            Kind expected = failure.name().startsWith("PROXY_") ? Kind.UNREACHABLE : Kind.FAILED;
             ConnectionStatus status = map(SessionSamples.state(SessionSamples.BOUND,
                 SessionSamples.scopes(SessionSamples.SCOPE, null), SessionSamples.list(failure, ""),
                 SessionSamples.READY)).connection();
-            assertEquals(failure.name(), special.getOrDefault(failure, Kind.FAILED), status.kind());
+            assertEquals(failure.name(), special.getOrDefault(failure, expected), status.kind());
             assertFalse(status.problem(), status.problem().isBlank() || status.problem().contains("{")
                 || status.problem().contains("HTTP") || status.problem().contains(failure.name()));
         }

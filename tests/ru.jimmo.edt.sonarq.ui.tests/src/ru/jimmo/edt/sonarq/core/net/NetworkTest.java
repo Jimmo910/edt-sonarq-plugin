@@ -57,7 +57,7 @@ public class NetworkTest
 
     private final AtomicReference<String> certificateFile = new AtomicReference<>("");
 
-    private final Network network = new Network(_ -> route.get(), certificateFile::get, Set::of);
+    private final Network network = new Network(_ -> route.get(), certificateFile::get, TestCertificates::system);
 
     private final HttpClient client = network.newHttpClient(Duration.ofSeconds(10), HttpClient.Redirect.NORMAL);
 
@@ -289,7 +289,8 @@ public class NetworkTest
     @Test(timeout = TIMEOUT)
     public void theSystemIsAskedAgainAfterAnUnknownIssuer() throws Exception
     {
-        AtomicReference<Set<X509Certificate>> system = new AtomicReference<>(Set.of());
+        AtomicReference<Set<X509Certificate>> system =
+            new AtomicReference<>(TestCertificates.system());
         Network changing = new Network(_ -> ProxyRoute.DIRECT, () -> "", system::get);
         try (TlsServer secure = new TlsServer(TestCertificates.GOOD);
             HttpClient own = changing.newHttpClient(Duration.ofSeconds(10), HttpClient.Redirect.NORMAL))
