@@ -399,7 +399,7 @@ public class SonarHttpClientFailureTest
             target.respond("/sonar", 401, "");
             SonarServerException e = failureOf(client(server.url(), 10));
             assertEquals(FailureKind.REDIRECTED, e.getKind());
-            assertEquals(target.url() + "/sonar", e.getRedirectTarget());
+            assertEquals(target.url() + "/sonar", e.getSubject());
             assertEquals("the token must not be offered to the other server", 1, target.requests().size());
         }
     }

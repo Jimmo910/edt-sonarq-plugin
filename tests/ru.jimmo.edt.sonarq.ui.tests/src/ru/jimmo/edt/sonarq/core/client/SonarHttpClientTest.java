@@ -27,6 +27,7 @@ import org.junit.Test;
 import com.sun.net.httpserver.HttpServer;
 
 import ru.jimmo.edt.sonarq.core.model.CeTask;
+import ru.jimmo.edt.sonarq.core.net.Network;
 
 /** Tests for {@link SonarHttpClient} against an in-process HTTP server. */
 public class SonarHttpClientTest
@@ -190,7 +191,8 @@ public class SonarHttpClientTest
     public void redirectPolicyIsNormalSoHttpsIsNeverDowngraded()
     {
         assertEquals(Redirect.NORMAL,
-            SonarHttpClient.newHttpClient(SonarConnection.of(baseUrl + "/", "t", 10)).followRedirects());
+            SonarHttpClient.newHttpClient(SonarConnection.of(baseUrl + "/", "t", 10), Network.direct())
+                .followRedirects());
     }
 
     @Test
