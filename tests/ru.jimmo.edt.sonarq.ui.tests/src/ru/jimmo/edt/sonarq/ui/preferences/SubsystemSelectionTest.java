@@ -7,6 +7,8 @@
 package ru.jimmo.edt.sonarq.ui.preferences;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 
@@ -34,7 +36,10 @@ public class SubsystemSelectionTest
     @Test
     public void theStoredNamesAreCheckedAtAnyDepth()
     {
-        assertEquals(List.of(NESTED, STOCK), selection.show(List.of(SALES, STOCK), List.of()));
+        SubsystemSelection.Tree tree = selection.show(List.of(SALES, STOCK), List.of());
+        assertEquals(List.of(SALES, STOCK), tree.roots());
+        assertEquals(List.of(NESTED, STOCK), tree.checked());
+        assertFalse(selection.isMissing(STOCK));
     }
 
     @Test
@@ -49,16 +54,35 @@ public class SubsystemSelectionTest
     public void aReloadKeepsWhatIsCheckedNow()
     {
         selection.show(List.of(SALES, STOCK), List.of());
-        assertEquals(List.of(SALES), selection.show(List.of(SALES, STOCK), List.of("Продажи")));
+        assertEquals(List.of(SALES), selection.show(List.of(SALES, STOCK), List.of("Продажи")).checked());
     }
 
     @Test
-    public void anEmptyTreeDoesNotLoseTheNames()
+    public void aNameAbsentFromTheTreeIsShownAsMissingAndChecked()
     {
-        selection.show(List.of(), List.of());
-        assertEquals(List.of("Цены", "Склад"), selection.names(List.of()));
+        SubsystemSelection.Tree tree = selection.show(List.of(SALES), List.of());
+        assertEquals(List.of(SALES, STOCK), tree.roots());
+        assertEquals(List.of(NESTED, STOCK), tree.checked());
+        assertTrue(selection.isMissing(STOCK));
+        assertFalse(selection.isMissing(NESTED));
+    }
+
+    @Test
+    public void aMissingNameGoesWhenUncheckedAndIsFoundAgainOtherwise()
+    {
         selection.show(List.of(SALES), List.of());
-        selection.show(List.of(), List.of("Продажи"));
-        assertEquals(List.of("Продажи"), selection.names(List.of()));
+        assertEquals(List.of(NESTED, STOCK),
+            selection.show(List.of(SALES, STOCK), List.of("Цены", "Склад")).checked());
+        assertFalse(selection.isMissing(STOCK));
+
+        selection.show(List.of(SALES), List.of("Цены", "Склад"));
+        assertEquals(List.of(SALES), selection.show(List.of(SALES), List.of("Цены")).roots());
+    }
+
+    @Test
+    public void anUnreadableTreeKeepsAllNames()
+    {
+        SubsystemSelection.Tree tree = selection.show(List.of(), List.of());
+        assertEquals(List.of("Цены", "Склад"), tree.checked().stream().map(SubsystemNode::name).toList());
     }
 }

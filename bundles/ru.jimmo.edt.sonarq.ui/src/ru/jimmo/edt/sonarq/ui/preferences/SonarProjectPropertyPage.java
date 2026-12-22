@@ -44,7 +44,6 @@ import org.osgi.service.prefs.BackingStoreException;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
 import ru.jimmo.edt.sonarq.core.binding.RepositoryFacts;
-import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.scope.SubsystemNode;
 import ru.jimmo.edt.sonarq.core.scope.SubsystemTreeReader;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
@@ -89,13 +88,6 @@ public class SonarProjectPropertyPage extends PropertyPage
     private Job branchesJob;
 
     private Job subsystemsJob;
-
-    /** The part of the "Fill" work that runs in a job. */
-    @FunctionalInterface
-    private interface FillWork
-    {
-        BindingFill.Outcome run(IProgressMonitor monitor);
-    }
 
     @Override
     protected Control createContents(Composite parent)
@@ -207,7 +199,9 @@ public class SonarProjectPropertyPage extends PropertyPage
             @Override
             public String getText(Object element)
             {
-                return ((SubsystemNode)element).name();
+                SubsystemNode node = (SubsystemNode)element;
+                return subsystemSelection.isMissing(node)
+                    ? NLS.bind(Messages.PropertyPage_SubsystemMissing, node.name()) : node.name();
             }
         });
         GridData treeData = new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1);
@@ -271,9 +265,9 @@ public class SonarProjectPropertyPage extends PropertyPage
 
     private void showSubsystems(List<SubsystemNode> roots)
     {
-        List<SubsystemNode> checked = subsystemSelection.show(roots, checkedSubsystemNames());
-        subsystemViewer.setInput(roots);
-        subsystemViewer.setCheckedElements(checked.toArray());
+        SubsystemSelection.Tree tree = subsystemSelection.show(roots, checkedSubsystemNames());
+        subsystemViewer.setInput(tree.roots());
+        subsystemViewer.setCheckedElements(tree.checked().toArray());
     }
 
     private static Job schedule(String name, Consumer<IProgressMonitor> work)
@@ -373,68 +367,63 @@ public class SonarProjectPropertyPage extends PropertyPage
         return Adapters.adapt(getElement(), IProject.class);
     }
 
-    /** Finds the project; for a key typed by hand without a prefix, only computes and checks the prefix. */
     private void fill()
     {
-        String key = projectKeyText.getText().trim();
-        if (!key.isEmpty() && prefixText.getText().isBlank())
-        {
-            startFill(fill -> monitor -> fill.checkPrefix(key, monitor));
-        }
-        else
-        {
-            String projectName = getProject().getName();
-            startFill(fill -> monitor -> fill.search(projectName, monitor));
-        }
+        // The factory reads the secure storage, so it is called by the job and not here.
+        BindingFill fill = new BindingFill(new SonarConnectionFactory()::create, projectRoot);
+        new BindingFillFlow(new PageForm(), fill, getProject().getName()).start();
     }
 
-    private void startFill(Function<BindingFill, FillWork> kind)
+    /** The binding fields of this page. */
+    private final class PageForm implements BindingFillFlow.Form
     {
-        Optional<SonarConnection> connection = new SonarConnectionFactory().create();
-        if (connection.isEmpty())
+        @Override
+        public BindingFill.Fields fields()
         {
-            showResult(Messages.PropertyPage_NoServer);
-            return;
+            return new BindingFill.Fields(projectKeyText.getText().trim(), prefixText.getText().trim());
         }
-        FillWork work = kind.apply(new BindingFill(connection.get(), projectRoot));
-        setFillRunning(true);
-        showResult(Messages.PropertyPage_Searching);
-        fillJob = schedule(Messages.PropertyPage_FindKey, monitor ->
-        {
-            BindingFill.Outcome outcome = work.run(monitor);
-            inPage(monitor, () -> showOutcome(outcome));
-        });
-    }
 
-    private void showOutcome(BindingFill.Outcome outcome)
-    {
-        setFillRunning(false);
-        if (outcome.projectKey() != null)
+        @Override
+        public void setFields(BindingFill.Fields fields)
         {
-            projectKeyText.setText(outcome.projectKey());
+            projectKeyText.setText(fields.projectKey());
+            prefixText.setText(fields.pathPrefix());
         }
-        if (outcome.pathPrefix() != null)
+
+        @Override
+        public void setLocked(boolean locked)
         {
-            prefixText.setText(outcome.pathPrefix());
+            findButton.setEnabled(!locked);
+            projectKeyText.setEnabled(!locked);
+            prefixText.setEnabled(!locked);
+            // Disables OK of the dialog.
+            setValid(!locked);
         }
-        showResult(outcome.message());
-        if (!outcome.choices().isEmpty())
+
+        @Override
+        public void showResult(String text)
         {
-            BindingCandidate chosen = new SonarProjectChooser(getShell(), outcome.choices()).choose();
-            if (chosen != null && !projectKeyText.isDisposed())
+            SonarProjectPropertyPage.this.showResult(text);
+        }
+
+        @Override
+        public BindingCandidate choose(BindingFill.Outcome outcome)
+        {
+            BindingCandidate chosen =
+                new SonarProjectChooser(getShell(), outcome.question(), outcome.choices()).choose();
+            return findResultLabel.isDisposed() ? null : chosen;
+        }
+
+        @Override
+        public void inBackground(Function<IProgressMonitor, BindingFill.Outcome> work,
+            Consumer<BindingFill.Outcome> then)
+        {
+            fillJob = schedule(Messages.PropertyPage_FindKey, monitor ->
             {
-                projectKeyText.setText(chosen.key());
-                startFill(fill -> monitor -> fill.checkPrefix(chosen.key(), monitor));
-            }
+                BindingFill.Outcome outcome = work.apply(monitor);
+                inPage(monitor, () -> then.accept(outcome));
+            });
         }
-    }
-
-    /** The fields are locked during the search, so that its result does not replace newer input. */
-    private void setFillRunning(boolean running)
-    {
-        findButton.setEnabled(!running);
-        projectKeyText.setEnabled(!running);
-        prefixText.setEnabled(!running);
     }
 
     private void showResult(String text)

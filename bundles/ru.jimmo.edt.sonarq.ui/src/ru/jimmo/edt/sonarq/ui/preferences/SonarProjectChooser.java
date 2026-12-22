@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.jface.action.LegacyActionTools;
 import org.eclipse.jface.viewers.LabelProvider;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Shell;
@@ -25,7 +26,7 @@ final class SonarProjectChooser extends ElementListSelectionDialog
 {
     private final Comparator<String> order;
 
-    SonarProjectChooser(Shell parent, List<BindingCandidate> candidates)
+    SonarProjectChooser(Shell parent, String question, List<BindingCandidate> candidates)
     {
         super(parent, new LabelProvider()
         {
@@ -37,9 +38,10 @@ final class SonarProjectChooser extends ElementListSelectionDialog
         });
         order = order(candidates);
         setTitle(Messages.PropertyPage_ChooseTitle);
-        setMessage(Messages.PropertyPage_ChooseMessage);
+        setMessage(LegacyActionTools.escapeMnemonics(question));
         setMultipleSelection(false);
         setElements(candidates.toArray());
+        setInitialSelections(candidates.get(0));
     }
 
     /**

@@ -8,13 +8,15 @@ package ru.jimmo.edt.sonarq.ui.preferences;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.osgi.util.NLS;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
-import ru.jimmo.edt.sonarq.core.binding.BindingConfidence;
+import ru.jimmo.edt.sonarq.core.binding.BindingEvidence;
 import ru.jimmo.edt.sonarq.core.binding.BindingFinder;
 import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
 import ru.jimmo.edt.sonarq.core.binding.PrefixCheck;
@@ -27,20 +29,24 @@ import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 
-/** The work behind the "Fill" button of the property page: what to put in the fields and what to say. */
+/**
+ * The server work behind the "Fill" button of the property page: what to put in the fields and what to say.
+ * It runs in a job.
+ */
 final class BindingFill
 {
-    private final SonarConnection connection;
+    private final Supplier<Optional<SonarConnection>> connection;
 
     private final Path projectFolder;
 
     /**
      * Creates the work for a project.
      *
-     * @param connection the server connection, not {@code null}
+     * @param connection creates the server connection, empty when no server is configured. It is called only
+     *     when the work runs, because it reads the token from the secure storage.
      * @param projectFolder the EDT project folder, not {@code null}
      */
-    BindingFill(SonarConnection connection, Path projectFolder)
+    BindingFill(Supplier<Optional<SonarConnection>> connection, Path projectFolder)
     {
         this.connection = connection;
         this.projectFolder = projectFolder;
@@ -49,17 +55,32 @@ final class BindingFill
     /**
      * What to do with the page.
      *
-     * @param projectKey the project key to fill in, {@code null} to leave the field alone
-     * @param pathPrefix the path prefix to fill in, {@code null} to leave the field alone
+     * @param binding the key and the prefix to fill in, always together, {@code null} to leave the fields alone
      * @param message the text for the user, not {@code null}
-     * @param choices the projects the user has to choose from, empty when there is nothing to choose
+     * @param question what to ask when there are projects to choose from, not {@code null}
+     * @param choices the projects the user has to choose from, the suggested one first, may be empty
      */
-    record Outcome(String projectKey, String pathPrefix, String message, List<BindingCandidate> choices)
+    record Outcome(Fields binding, String message, String question, List<BindingCandidate> choices)
     {
         private static Outcome ofMessage(String message)
         {
-            return new Outcome(null, null, message, List.of());
+            return new Outcome(null, message, "", List.of()); //$NON-NLS-1$
         }
+
+        private static Outcome ofFields(String projectKey, String pathPrefix, String message)
+        {
+            return new Outcome(new Fields(projectKey, pathPrefix), message, "", List.of()); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * The fields that belong together.
+     *
+     * @param projectKey the project key, not {@code null}
+     * @param pathPrefix the path prefix, not {@code null}
+     */
+    record Fields(String projectKey, String pathPrefix)
+    {
     }
 
     /** A part of the work that calls the server. */
@@ -83,7 +104,8 @@ final class BindingFill
     }
 
     /**
-     * Computes and verifies the path prefix for a known project key.
+     * Computes and verifies the path prefix for a known project key. Without a verified prefix the fields are
+     * left alone.
      *
      * @param projectKey the SonarQube project key, not {@code null}
      * @param monitor the monitor that cancels the check, not {@code null}
@@ -97,8 +119,12 @@ final class BindingFill
             try
             {
                 PrefixCheck check = finder.checkPrefix(projectFolder, projectKey);
-                boolean failed = check.outcome() == PrefixCheck.Outcome.FAILED;
-                return new Outcome(null, failed ? null : check.prefix(), describe(check), List.of());
+                return switch (check.outcome())
+                {
+                    case PASSED -> Outcome.ofFields(projectKey, check.prefix(), describePassed(check));
+                    case NO_FILES -> Outcome.ofMessage(NLS.bind(Messages.PropertyPage_NotFilledNoFiles, projectKey));
+                    case FAILED -> Outcome.ofMessage(NLS.bind(Messages.PropertyPage_NotFilledMismatch, projectKey));
+                };
             }
             catch (SonarServerException e)
             {
@@ -113,10 +139,18 @@ final class BindingFill
 
     private Outcome run(IProgressMonitor monitor, FinderWork work)
     {
-        // A client of its own, closed at once: the shared one belongs to the saved connection settings.
-        try (SonarHttpClient client = new SonarHttpClient(connection))
+        try
         {
-            return RequestCancellation.callWith(monitor, () -> work.run(new BindingFinder(client)));
+            Optional<SonarConnection> settings = connection.get();
+            if (settings.isEmpty())
+            {
+                return Outcome.ofMessage(Messages.PropertyPage_NoServer);
+            }
+            // A client of its own, closed at once: the shared one belongs to the refresh.
+            try (SonarHttpClient client = new SonarHttpClient(settings.get()))
+            {
+                return RequestCancellation.callWith(monitor, () -> work.run(new BindingFinder(client)));
+            }
         }
         catch (SonarServerException e)
         {
@@ -138,26 +172,24 @@ final class BindingFill
     {
         if (proposal.isUsable())
         {
-            String found = proposal.confidence() == BindingConfidence.CONFIRMED
+            PrefixCheck check = proposal.prefixCheck();
+            String found = proposal.evidence() == BindingEvidence.REPOSITORY_ADDRESS
                 ? Messages.PropertyPage_FindConfirmed : Messages.PropertyPage_FindLikely;
-            return new Outcome(proposal.projectKey(), proposal.prefixCheck().prefix(),
-                NLS.bind(found, proposal.projectName()) + ' ' + describe(proposal.prefixCheck()), List.of());
+            return Outcome.ofFields(proposal.projectKey(), check.prefix(), NLS.bind(found, proposal.projectName())
+                + ' ' + (check.passed() ? describePassed(check) : Messages.PropertyPage_PrefixNoFiles));
         }
         if (proposal.candidates().isEmpty())
         {
             return Outcome.ofMessage(NLS.bind(Messages.PropertyPage_FindNone,
                 String.join(", ", proposal.searchedNames()))); //$NON-NLS-1$
         }
-        return new Outcome(null, null, Messages.PropertyPage_NotChosen, proposal.candidates());
+        String question = proposal.evidence() == BindingEvidence.NAME
+            ? NLS.bind(Messages.PropertyPage_ConfirmName, proposal.projectName()) : Messages.PropertyPage_ChooseMessage;
+        return new Outcome(null, Messages.PropertyPage_NotChosen, question, proposal.candidates());
     }
 
-    private static String describe(PrefixCheck check)
+    private static String describePassed(PrefixCheck check)
     {
-        return switch (check.outcome())
-        {
-            case PASSED -> NLS.bind(Messages.PropertyPage_PrefixPassed, check.matched(), check.compared());
-            case NO_FILES -> Messages.PropertyPage_PrefixNoFiles;
-            case FAILED -> Messages.PropertyPage_PrefixFailed;
-        };
+        return NLS.bind(Messages.PropertyPage_PrefixPassed, check.matched(), check.compared());
     }
 }

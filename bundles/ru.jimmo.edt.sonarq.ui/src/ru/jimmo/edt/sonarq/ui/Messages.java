@@ -171,6 +171,7 @@ public final class Messages extends NLS
     public static String PropertyPage_BranchHint;
     public static String PropertyPage_ChooseMessage;
     public static String PropertyPage_ChooseTitle;
+    public static String PropertyPage_ConfirmName;
     public static String PropertyPage_FindConfirmed;
     public static String PropertyPage_FindKey;
     public static String PropertyPage_FindLikely;
@@ -178,9 +179,10 @@ public final class Messages extends NLS
     public static String PropertyPage_KeyNotFound;
     public static String PropertyPage_NoServer;
     public static String PropertyPage_NotChosen;
+    public static String PropertyPage_NotFilledMismatch;
+    public static String PropertyPage_NotFilledNoFiles;
     public static String PropertyPage_PathPrefix;
     public static String PropertyPage_PathPrefix_Hint;
-    public static String PropertyPage_PrefixFailed;
     public static String PropertyPage_PrefixNoFiles;
     public static String PropertyPage_PrefixPassed;
     public static String PropertyPage_ProjectKey;
@@ -188,6 +190,7 @@ public final class Messages extends NLS
     public static String PropertyPage_RefreshSubsystems;
     public static String PropertyPage_ScopeGroup;
     public static String PropertyPage_Searching;
+    public static String PropertyPage_SubsystemMissing;
     public static String PropertyPage_Subsystems;
     public static String PropertyPage_SubsystemsHint;
     public static String RefreshJob_LocalName;

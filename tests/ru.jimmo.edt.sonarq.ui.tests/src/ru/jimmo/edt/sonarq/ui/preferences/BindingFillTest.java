@@ -15,9 +15,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.osgi.util.NLS;
 import org.junit.After;
 import org.junit.Before;
@@ -29,7 +32,7 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.ui.Messages;
 
-/** Tests for {@link BindingFill} with a project folder outside git. */
+/** Tests for {@link BindingFill}; the project folder is outside git unless a test says otherwise. */
 public class BindingFillTest
 {
     private static final String FILE = "src/a.bsl";
@@ -67,7 +70,7 @@ public class BindingFillTest
 
     private BindingFill fill()
     {
-        return new BindingFill(SonarConnection.of(server.url(), "token", 10), folder);
+        return new BindingFill(() -> Optional.of(SonarConnection.of(server.url(), "token", 10)), folder);
     }
 
     private BindingFill.Outcome search()
@@ -80,17 +83,40 @@ public class BindingFillTest
         return fill().checkPrefix("k1", new NullProgressMonitor());
     }
 
-    @Test
-    public void aFoundProjectFillsBothFields()
+    private void makeRepository() throws Exception
     {
+        try (Git git = Git.init().setDirectory(folder.toFile()).call())
+        {
+            StoredConfig config = git.getRepository().getConfig();
+            config.setString("remote", "origin", "url", "git@git.example.org:group/trade.git");
+            config.save();
+        }
+    }
+
+    @Test
+    public void aConfirmedProjectFillsBothFields() throws Exception
+    {
+        makeRepository();
         serveProjects("{\"key\":\"k1\",\"name\":\"Trade\"}");
         serveFiles(FILE);
+        server.respond("/api/alm_settings/get_binding", 200,
+            "{\"repositoryUrl\":\"https://git.example.org/group/trade\"}");
         BindingFill.Outcome outcome = search();
-        assertEquals("k1", outcome.projectKey());
-        assertEquals("", outcome.pathPrefix());
-        assertEquals(NLS.bind(Messages.PropertyPage_FindLikely, "Trade") + ' '
+        assertEquals(new BindingFill.Fields("k1", ""), outcome.binding());
+        assertEquals(NLS.bind(Messages.PropertyPage_FindConfirmed, "Trade") + ' '
             + NLS.bind(Messages.PropertyPage_PrefixPassed, 1, 1), outcome.message());
         assertTrue(outcome.choices().isEmpty());
+    }
+
+    @Test
+    public void aProjectWithTheSameNameIsOnlySuggested()
+    {
+        serveProjects("{\"key\":\"k2\",\"name\":\"Trade_old\"},{\"key\":\"k1\",\"name\":\"Trade\"}");
+        serveFiles(FILE);
+        BindingFill.Outcome outcome = search();
+        assertNull(outcome.binding());
+        assertEquals("k1", outcome.choices().get(0).key());
+        assertEquals(NLS.bind(Messages.PropertyPage_ConfirmName, "Trade"), outcome.question());
     }
 
     @Test
@@ -98,9 +124,9 @@ public class BindingFillTest
     {
         serveProjects("{\"key\":\"k2\",\"name\":\"Trade_old\"}");
         BindingFill.Outcome outcome = search();
-        assertNull(outcome.projectKey());
-        assertNull(outcome.pathPrefix());
+        assertNull(outcome.binding());
         assertEquals(List.of(new BindingCandidate("k2", "Trade_old", false)), outcome.choices());
+        assertEquals(Messages.PropertyPage_ChooseMessage, outcome.question());
     }
 
     @Test
@@ -125,8 +151,7 @@ public class BindingFillTest
     {
         serveFiles(FILE);
         BindingFill.Outcome outcome = check();
-        assertNull(outcome.projectKey());
-        assertEquals("", outcome.pathPrefix());
+        assertEquals(new BindingFill.Fields("k1", ""), outcome.binding());
         assertEquals(NLS.bind(Messages.PropertyPage_PrefixPassed, 1, 1), outcome.message());
     }
 
@@ -135,15 +160,17 @@ public class BindingFillTest
     {
         serveFiles("other/src/b.bsl");
         BindingFill.Outcome outcome = check();
-        assertNull(outcome.pathPrefix());
-        assertEquals(Messages.PropertyPage_PrefixFailed, outcome.message());
+        assertNull(outcome.binding());
+        assertEquals(NLS.bind(Messages.PropertyPage_NotFilledMismatch, "k1"), outcome.message());
     }
 
     @Test
     public void aServerWithoutFilesIsExplained()
     {
         serveFiles();
-        assertEquals(Messages.PropertyPage_PrefixNoFiles, check().message());
+        BindingFill.Outcome outcome = check();
+        assertNull(outcome.binding());
+        assertEquals(NLS.bind(Messages.PropertyPage_NotFilledNoFiles, "k1"), outcome.message());
     }
 
     @Test
@@ -151,6 +178,25 @@ public class BindingFillTest
     {
         server.respond("/api/components/tree", 404, "");
         assertEquals(NLS.bind(Messages.PropertyPage_KeyNotFound, "k1"), check().message());
+    }
+
+    @Test
+    public void aMissingServerAddressIsExplained()
+    {
+        assertEquals(Messages.PropertyPage_NoServer, new BindingFill(Optional::empty, folder)
+            .search("Trade", new NullProgressMonitor()).message());
+    }
+
+    /** Whatever happens, the page has to get an outcome, or it would stay locked. */
+    @Test
+    public void aFailureOfTheSecureStorageIsAnOutcome()
+    {
+        BindingFill fill = new BindingFill(() ->
+        {
+            throw new IllegalStateException("locked");
+        }, folder);
+        assertEquals(Messages.PreferencePage_TestUnexpected,
+            fill.search("Trade", new NullProgressMonitor()).message());
     }
 
     @Test

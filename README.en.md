@@ -153,7 +153,7 @@ Also in the view:
 
 - **Project key** — the project key in SonarQube. The **Fill from Server** button finds it
   by the git repository name, then by the EDT project name, and fills in the path prefix as well.
-  If several projects match, a list to choose from opens.
+  If several projects match, or only the name does, a list opens: choose your project there.
 - **Fixed branch** — leave empty to detect the branch from git automatically.
 - **Repository path prefix** — needed when the EDT project lives in a sub-directory of
   the git repository that CI analyzes; otherwise leave it empty. If you type the key by hand and leave
