@@ -31,6 +31,7 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
 import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
 
@@ -79,7 +80,7 @@ public class IssueMarkerSynchronizerTest
             List.of(new IssueEntry(issue("k1", "bsl:Rule1", SonarSeverity.BLOCKER, 10), RELATIVE_PATH)));
 
         IMarker marker = onlyMarker();
-        assertEquals("[bsl:Rule1] boom", marker.getAttribute(IMarker.MESSAGE, ""));
+        assertEquals("SonarQube: boom [bsl:Rule1]", marker.getAttribute(IMarker.MESSAGE, ""));
         assertEquals(IMarker.SEVERITY_ERROR, marker.getAttribute(IMarker.SEVERITY, -1));
         assertEquals(10, marker.getAttribute(IMarker.LINE_NUMBER, -1));
         assertEquals("bsl:Rule1", marker.getAttribute(IssueMarkers.ATTR_RULE_KEY, ""));
@@ -100,6 +101,22 @@ public class IssueMarkerSynchronizerTest
             issue("k1a", "bsl:Rule1", SonarSeverity.MAJOR, 10).withAnchor(anchor), RELATIVE_PATH)));
 
         assertEquals(anchor, onlyMarker().getAttribute(IssueMarkers.ATTR_LINE_ANCHOR, ""));
+    }
+
+    @Test
+    public void underlinesTheAnchoredTextOnly() throws CoreException
+    {
+        SonarIssue anchored = issue("k1b", "bsl:Rule1", SonarSeverity.MAJOR, 1).withAnchor(LineAnchor.of("test"));
+
+        synchronizer.sync(project, List.of(new IssueEntry(
+            anchored.withLocation(new TextRange(1, 1, 1, 3), null), RELATIVE_PATH)));
+        assertEquals(1, onlyMarker().getAttribute(IMarker.CHAR_START, -1));
+        assertEquals(3, onlyMarker().getAttribute(IMarker.CHAR_END, -1));
+
+        synchronizer.sync(project, List.of(new IssueEntry(anchored.withAnchor(LineAnchor.of("other")),
+            RELATIVE_PATH)));
+        assertEquals("the saved text is another one", -1, onlyMarker().getAttribute(IMarker.CHAR_START, -1));
+        assertEquals(1, onlyMarker().getAttribute(IMarker.LINE_NUMBER, -1));
     }
 
     @Test

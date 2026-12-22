@@ -6,9 +6,17 @@
 
 package ru.jimmo.edt.sonarq.ui.markers;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import org.eclipse.core.resources.IMarker;
 
+import ru.jimmo.edt.sonarq.core.merge.IssueOrigin;
+import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 
 /**
@@ -41,8 +49,101 @@ public final class IssueMarkers
      */
     public static final String ATTR_LINE_ANCHOR = "lineAnchor"; //$NON-NLS-1$
 
+    /** The marker attribute holding the message of the issue without the additions of the Problems view. */
+    public static final String ATTR_ISSUE_MESSAGE = "issueMessage"; //$NON-NLS-1$
+
+    /** The marker attribute holding the name of the {@link IssueOrigin}; absent when it is not known. */
+    public static final String ATTR_ORIGIN = "issueOrigin"; //$NON-NLS-1$
+
+    private static final String SOURCE = "SonarQube: "; //$NON-NLS-1$
+
     private IssueMarkers()
     {
+    }
+
+    /**
+     * Builds the text that names the source of an issue wherever it stands among problems of other sources.
+     *
+     * @param issue the issue, not {@code null}
+     * @return the source, the message and the rule key, never {@code null}
+     */
+    public static String displayMessage(SonarIssue issue)
+    {
+        return SOURCE + issue.message() + " [" + issue.ruleKey() + ']'; //$NON-NLS-1$
+    }
+
+    /**
+     * Builds the attributes of a marker.
+     *
+     * @param issue the issue, not {@code null}
+     * @param origin who reported it, or {@code null} when it is not known
+     * @param range the characters to underline, or {@code null} when only the line is known
+     * @return the attributes, never {@code null}
+     */
+    public static Map<String, Object> attributesOf(SonarIssue issue, IssueOrigin origin,
+        TextOffsets.CharRange range)
+    {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(IMarker.MESSAGE, displayMessage(issue));
+        attributes.put(IMarker.SEVERITY, toMarkerSeverity(issue.severity()));
+        if (issue.line() > 0)
+        {
+            attributes.put(IMarker.LINE_NUMBER, issue.line());
+            if (range != null)
+            {
+                attributes.put(IMarker.CHAR_START, range.start());
+                attributes.put(IMarker.CHAR_END, range.end());
+            }
+        }
+        attributes.put(ATTR_RULE_KEY, issue.ruleKey());
+        attributes.put(ATTR_SONAR_SEVERITY, issue.severity().name());
+        attributes.put(ATTR_ISSUE_KEY, issue.key());
+        attributes.put(ATTR_ISSUE_MESSAGE, issue.message());
+        attributes.put(ATTR_LINE_ANCHOR, issue.lineAnchor());
+        if (origin != null)
+        {
+            attributes.put(ATTR_ORIGIN, origin.name());
+        }
+        return attributes;
+    }
+
+    /**
+     * Builds the attributes of the marker of a merged issue. The line anchor, which allows to suppress the issue,
+     * is only written for a verified line.
+     *
+     * @param merged the issue, not {@code null}
+     * @param offsets the offsets of the text its place refers to, or {@code null} when it is not read
+     * @return the attributes, or {@code null} when the issue gets no marker because its place is unknown
+     */
+    static Map<String, Object> attributesOf(MergedIssue merged, TextOffsets offsets)
+    {
+        SonarIssue issue = merged.issue();
+        switch (merged.place())
+        {
+            case LINE ->
+            {
+                // The issue is complete as it is.
+            }
+            case REPORTED -> issue = issue.withAnchor(LineAnchor.NONE);
+            case FILE -> issue = issue.movedTo(0, null, LineAnchor.NONE);
+            case PROJECT, OUTSIDE, UNKNOWN ->
+            {
+                return null;
+            }
+        }
+        Map<String, Object> attributes = attributesOf(issue, merged.origin(),
+            offsets != null ? offsets.locate(issue.line(), issue.range()).orElse(null) : null);
+        attributes.put(ATTR_ISSUE_KEY, merged.id().value());
+        return attributes;
+    }
+
+    /**
+     * @param place the place of an issue, not {@code null}
+     * @return whether the issue has a line that can be underlined
+     */
+    public static boolean hasLine(IssuePlace place)
+    {
+        return place == IssuePlace.LINE || place == IssuePlace.REPORTED;
     }
 
     /**
