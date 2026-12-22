@@ -282,7 +282,8 @@ public class IssuesPresenterTest
             bySeverity.groups().stream().map(IssueGroup::title).toList());
         IssueList flat = presenter.present(Samples.input(), ViewChoices.DEFAULT.withGrouping(Grouping.NONE)).list();
         assertEquals(1, flat.groups().size());
-        assertEquals("a new one", SonarSeverity.CRITICAL, flat.groups().getFirst().issues().getFirst().issue().severity());
+        assertEquals("a new one", SonarSeverity.CRITICAL,
+            flat.groups().getFirst().issues().getFirst().issue().severity());
         assertEquals(6, flat.shown());
     }
 
