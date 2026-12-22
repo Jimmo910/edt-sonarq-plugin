@@ -299,6 +299,7 @@ public class SessionViewMapperTest
         {
             LiveStatus status = live(SessionSamples.failed(problem, null));
             assertEquals(LiveStatus.Kind.FAILED, status.kind());
+            assertEquals(problem == EngineStatus.Problem.ENGINE_FILE, status.causedBySettings());
             texts.add(status.note());
         }
         assertEquals(EngineStatus.Problem.values().length, texts.size());

@@ -172,7 +172,7 @@ final class HeaderPresenter
             String problem = PagePresenter.sentence(input.live().note());
             String shown = input.listSource() == ListSource.SERVER ? IssuesMessages.Banner_ServerOnly : EMPTY;
             return new BannerModel(IssuesMessages.Banner_LiveFailed, (problem + SPACE + shown).strip(),
-                PagePresenter.liveFailure());
+                PagePresenter.liveFailure(input.live()));
         }
         return null;
     }

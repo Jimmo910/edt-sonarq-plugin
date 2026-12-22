@@ -12,5 +12,7 @@ public enum SettingsField
     /** The address of the server. */
     ADDRESS,
     /** The token. */
-    TOKEN
+    TOKEN,
+    /** The engine file of the user. */
+    ENGINE
 }

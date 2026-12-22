@@ -473,7 +473,9 @@ final class EngineControl implements EngineSlot.Client
         }
         catch (IOException e)
         {
-            throw new PreparationException(Problem.INSTALLATION, e);
+            // An engine of the user is only looked up.
+            throw new PreparationException(
+                request.settings().executable() == null ? Problem.INSTALLATION : Problem.ENGINE_FILE, e);
         }
         context.lane().execute(() ->
         {
@@ -647,6 +649,10 @@ final class EngineControl implements EngineSlot.Client
             // It was deleted or updated since the preparation.
             preparedAgain = true;
             restart();
+        }
+        else if (fileGone && settings.executable() != null)
+        {
+            fail(Problem.ENGINE_FILE, null, failure.detail());
         }
         else
         {

@@ -722,6 +722,19 @@ public class IssuesPresenterTest
         assertEquals(List.of(UserCommand.RETRY_LIVE, UserCommand.LIVE_DETAILS), commands(banner.actions()));
     }
 
+    @Test
+    public void aFailureTheSettingsAreToBlameForLeadsThere()
+    {
+        LiveStatus live = new LiveStatus(LiveStatus.Kind.FAILED, "Не найден файл движка", true);
+        List<UserCommand> expected =
+            List.of(UserCommand.SETTINGS, UserCommand.RETRY_LIVE, UserCommand.LIVE_DETAILS);
+        assertEquals(expected, commands(mine(Samples.input().withLive(live)).banner().actions()));
+        PageModel page = mine(empty().withConnection(ConnectionStatus.WITHOUT_SERVER).withLive(live)).page();
+        assertEquals(List.of("Не найден файл движка."), page.lines());
+        assertEquals(expected, commands(page.actions()));
+        assertEquals(ViewAction.Look.PRIMARY, page.actions().getFirst().look());
+    }
+
     private static List<UserCommand> commands(List<ViewAction> actions)
     {
         return actions.stream().map(ViewAction::command).toList();

@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.osgi.util.NLS;
 import org.junit.After;
 import org.junit.Test;
 
@@ -258,6 +259,22 @@ public class ProcessAnalyzeRunnerTest
      * when that directory sits on a different drive than the sources being analyzed (Windows-only
      * failure mode; verified live 2026-07-17).
      */
+    /** No process is started here. */
+    @Test
+    public void aMissingEngineFileIsNamed() throws Exception
+    {
+        Path missing = scratchDir.resolve("absent");
+        try
+        {
+            new ProcessAnalyzeRunner().analyze(missing, scratchDir, scratchDir.resolve("report"), null, null);
+            fail("expected an IOException");
+        }
+        catch (IOException e)
+        {
+            assertEquals(NLS.bind(Messages.LocalAnalysis_NoEngineFile, missing), e.getMessage());
+        }
+    }
+
     @Test
     public void analyzeSetsTheProcessWorkingDirectoryToSrcDir() throws Exception
     {

@@ -306,7 +306,8 @@ public final class SessionViewMapper
                 : new LiveStatus(LiveStatus.Kind.PREPARING,
                     IssuesMessages.format(IssuesMessages.Live_Restarting, reason(engine.failure().reason())));
             case READY -> ready(engine, changes);
-            case FAILED -> LiveStatus.failed(problem(engine));
+            case FAILED -> engine.problem() == EngineStatus.Problem.ENGINE_FILE
+                ? new LiveStatus(LiveStatus.Kind.FAILED, problem(engine), true) : LiveStatus.failed(problem(engine));
         };
     }
 
@@ -341,6 +342,7 @@ public final class SessionViewMapper
         return switch (engine.problem())
         {
             case INSTALLATION -> IssuesMessages.Live_Failed_Installation;
+            case ENGINE_FILE -> IssuesMessages.Live_Failed_EngineFile;
             case MIRROR -> IssuesMessages.Live_Failed_Mirror;
             case CONFIGURATION -> IssuesMessages.Live_Failed_Rules;
             case ENGINE -> engine.failure() != null ? reason(engine.failure().reason())

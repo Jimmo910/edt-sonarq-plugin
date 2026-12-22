@@ -118,6 +118,7 @@ public final class Messages extends NLS
     public static String IssuesView_Status_Error;
     public static String LocalAnalysis_ExitCode;
     public static String LocalAnalysis_FullLog;
+    public static String LocalAnalysis_NoEngineFile;
     public static String LocalAnalysis_OutOfMemory;
     public static String LocalProgress_Analyzing;
     public static String LocalProgress_PrepareEngine;

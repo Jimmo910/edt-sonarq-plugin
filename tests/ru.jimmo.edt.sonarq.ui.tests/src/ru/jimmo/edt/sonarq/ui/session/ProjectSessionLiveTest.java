@@ -871,6 +871,31 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aMissingEngineFileOfTheUserIsNoFailedDownload() throws Exception
+    {
+        kit.host.setExecutable(Path.of("own"));
+        kit.engines.installationFailure = new IOException("No such file: own");
+        kit.repository.write(SessionKit.A, MORE);
+        kit.activate();
+        assertEquals(Problem.ENGINE_FILE, kit.session.state().engine().problem());
+        kit.scheduler.advance(EngineControl.INSTALL_RETRY);
+        assertEquals("nothing is downloaded again", 1, kit.engines.installations);
+
+        kit.engines.installationFailure = null;
+        kit.host.setExecutable(null);
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+
+        kit.host.setExecutable(Path.of("own"));
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        kit.engines.last().tell(LiveEngineState.FAILED, NO_FILE);
+        kit.scheduler.run();
+        assertEquals("deleted later", Problem.ENGINE_FILE, kit.session.state().engine().problem());
+    }
+
+    @Test
     public void theSettingSwitchesTheEngineOffAndOn() throws Exception
     {
         kit.repository.write(SessionKit.A, MORE);

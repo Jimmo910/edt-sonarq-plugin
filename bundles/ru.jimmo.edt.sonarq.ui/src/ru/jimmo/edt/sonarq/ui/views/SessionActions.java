@@ -40,6 +40,7 @@ import ru.jimmo.edt.sonarq.ui.issues.IssuesMessages;
 import ru.jimmo.edt.sonarq.ui.preferences.ServerProjectQuestion;
 import ru.jimmo.edt.sonarq.ui.preferences.SettingsField;
 import ru.jimmo.edt.sonarq.ui.session.BindingState;
+import ru.jimmo.edt.sonarq.ui.session.EngineStatus;
 import ru.jimmo.edt.sonarq.ui.session.ProjectSession;
 import ru.jimmo.edt.sonarq.ui.session.ServerProject;
 import ru.jimmo.edt.sonarq.ui.session.SessionState;
@@ -107,7 +108,10 @@ final class SessionActions implements IssuesActions
     @Override
     public void openSettings()
     {
-        openSettings(null);
+        ProjectSession session = view.session();
+        boolean engineFile =
+            session != null && session.state().engine().problem() == EngineStatus.Problem.ENGINE_FILE;
+        openSettings(engineFile ? SettingsField.ENGINE : null);
     }
 
     private boolean openSettings(SettingsField field)
