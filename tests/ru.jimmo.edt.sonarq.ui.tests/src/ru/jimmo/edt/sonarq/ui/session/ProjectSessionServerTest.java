@@ -149,6 +149,94 @@ public class ProjectSessionServerTest
         assertEquals(asked, attempts());
     }
 
+    private void changeSettings()
+    {
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+    }
+
+    @Test
+    public void aCorrectedTokenLoadsTheListAtOnce()
+    {
+        kit.sonar.statuses.put("*", 401);
+        kit.activate();
+        assertEquals(FailureKind.UNAUTHORIZED, kit.session.state().list().failure());
+
+        kit.sonar.statuses.clear();
+        kit.host.token = "new-token";
+        changeSettings();
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+        assertNull(kit.session.state().list().failure());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+    }
+
+    /** The certificate file, for example, may have been replaced by another one with the same name. */
+    @Test
+    public void afterAFailureAnyChangeOfTheSettingsEndsThePause()
+    {
+        kit.sonar.statuses.put("*", 500);
+        kit.activate();
+        kit.sonar.statuses.clear();
+        long asked = attempts();
+        changeSettings();
+        assertEquals(asked + 1, attempts());
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+        kit.scheduler.advance(10 * RETRY);
+        assertEquals("the planned repetition is dropped", asked + 1, attempts());
+    }
+
+    @Test
+    public void aGoodListIsLoadedAgainOnlyForAnotherToken()
+    {
+        kit.activate();
+        long loads = kit.sonar.requests(SEARCH);
+        changeSettings();
+        assertEquals("nothing that matters has changed", loads, kit.sonar.requests(SEARCH));
+        kit.host.token = "new-token";
+        changeSettings();
+        assertEquals(loads + 1, kit.sonar.requests(SEARCH));
+        changeSettings();
+        assertEquals(loads + 1, kit.sonar.requests(SEARCH));
+    }
+
+    /** The settings page stores the address before the token, so a load may have begun in between. */
+    @Test
+    public void aLoadWithTheOldTokenGivesWayToOneWithTheNew()
+    {
+        kit.host.afterToken.set(() ->
+        {
+            kit.host.token = "new-token";
+            changeSettings();
+        });
+        kit.activate();
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+        String last = kit.sonar.http.authHeaders().getLast();
+        assertTrue(last, last.contains("new-token"));
+    }
+
+    @Test
+    public void aPassiveSessionDoesNotAskTheServerForANewToken()
+    {
+        kit.session.start();
+        kit.scheduler.run();
+        kit.host.token = "new-token";
+        changeSettings();
+        assertEquals(List.of(), kit.sonar.http.requests());
+    }
+
+    @Test
+    public void anotherTokenMayFindOtherProjects()
+    {
+        propose();
+        kit.activate();
+        assertEquals(1, kit.host.searches);
+        changeSettings();
+        assertEquals(1, kit.host.searches);
+        kit.host.token = "new-token";
+        changeSettings();
+        assertEquals(2, kit.host.searches);
+    }
+
     @Test
     public void refreshesByTheTimerOfTheSettings()
     {

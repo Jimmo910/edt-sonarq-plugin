@@ -369,7 +369,10 @@ public final class ProjectSession
 
     // What the workspace tells.
 
-    /** Reads the settings and the binding again. To be called when any of them may have changed. */
+    /**
+     * Reads the settings and the binding again. To be called when any of them may have changed. The list is loaded
+     * again after a failure and with another token, certificate or timeout.
+     */
     public void settingsChanged()
     {
         post(this::readSurroundings);
@@ -568,7 +571,8 @@ public final class ProjectSession
             GitHead head = GitHead.read(folder).orElse(null);
             SessionSettings settings = host.settings();
             boolean withSourceFolder = Files.isDirectory(folder.resolve(SOURCE_FOLDER));
-            return new Surroundings(settings, host.storedBinding(settings.serverUrl()), head, withSourceFolder);
+            return new Surroundings(settings, host.server().revision(), host.storedBinding(settings.serverUrl()),
+                head, withSourceFolder);
         }, (read, failure) ->
         {
             readingSurroundings = false;
@@ -613,18 +617,26 @@ public final class ProjectSession
         boolean load = refreshNow;
         refreshNow = false;
         boolean anew = before == null || !read.hasSameBinding(before);
+        boolean otherAccess = before != null && !read.access().equals(before.access());
         if (anew || !binding.isDecided())
         {
-            rebind(anew || load);
+            rebind(anew || load || otherAccess);
         }
-        else if (load)
+        else if (load || active && (otherAccess || lists.hasFailed()))
         {
             if (binding.kind() == BindingState.Kind.BOUND)
             {
                 // Forgets that another project could not be chosen.
                 binding = BindingState.bound(binding.binding());
             }
-            lists.load();
+            if (otherAccess)
+            {
+                lists.reload();
+            }
+            else
+            {
+                lists.load();
+            }
         }
         updatePermissions();
         if (newHead != null)
@@ -1028,21 +1040,22 @@ public final class ProjectSession
      * What a session finds around it.
      *
      * @param settings the settings
+     * @param access the {@linkplain ServerAccess#revision() revision} of the token and the like
      * @param binding the stored binding, possibly not configured
      * @param head what is checked out; {@code null} when it could not be read now
      * @param withSourceFolder whether the project has a folder for its sources
      */
-    private record Surroundings(SessionSettings settings, ProjectBinding binding, GitHead head,
+    private record Surroundings(SessionSettings settings, Object access, ProjectBinding binding, GitHead head,
         boolean withSourceFolder)
     {
         Surroundings withHead(GitHead newHead)
         {
-            return new Surroundings(settings, binding, newHead, withSourceFolder);
+            return new Surroundings(settings, access, binding, newHead, withSourceFolder);
         }
 
         Surroundings withBinding(ProjectBinding newBinding)
         {
-            return new Surroundings(settings, newBinding, head, withSourceFolder);
+            return new Surroundings(settings, access, newBinding, head, withSourceFolder);
         }
 
         boolean hasSameBinding(Surroundings other)

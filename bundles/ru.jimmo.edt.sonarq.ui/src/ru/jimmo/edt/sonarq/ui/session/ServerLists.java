@@ -239,6 +239,28 @@ final class ServerLists
         }
     }
 
+    /** Loads with another token or certificate: a running load uses the old one, and earlier failures do not count. */
+    void reload()
+    {
+        if (run != null && !run.cacheOnly)
+        {
+            run.cancellation.cancel();
+            // It may not have come to show the lists on the disk.
+            cacheWanted |= layers.isEmpty();
+        }
+        backoff.succeeded();
+        pauseUntil = context.scheduler().now();
+        load();
+    }
+
+    /**
+     * @return whether the last load failed
+     */
+    boolean hasFailed()
+    {
+        return list.failure() != null || scope.problem() != null;
+    }
+
     /** Loads unless the last failure is too fresh; then the repetition is planned already. */
     void loadUnlessPaused()
     {

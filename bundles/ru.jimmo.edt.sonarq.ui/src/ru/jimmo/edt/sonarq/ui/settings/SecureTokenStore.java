@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.equinox.security.storage.ISecurePreferences;
 import org.eclipse.equinox.security.storage.SecurePreferencesFactory;
@@ -71,6 +72,9 @@ public final class SecureTokenStore
 
     private static final String EMPTY = ""; //$NON-NLS-1$
 
+    /** How often a token was changed since the start. */
+    private static final AtomicLong TOKEN_CHANGES = new AtomicLong();
+
     private final ISecretNode node;
 
     /** Creates a store backed by the platform secure storage. */
@@ -89,6 +93,16 @@ public final class SecureTokenStore
     SecureTokenStore(ISecretNode node)
     {
         this.node = node;
+    }
+
+    /**
+     * Tells whether a token was changed, without telling anything about the token.
+     *
+     * @return a number that grows whenever a stored token is replaced by another one or removed
+     */
+    public static long tokenChanges()
+    {
+        return TOKEN_CHANGES.get();
     }
 
     /**
@@ -113,7 +127,19 @@ public final class SecureTokenStore
      */
     public void saveToken(String serverUrl, String token) throws StorageException, IOException
     {
-        save(scopedKey(KEY_TOKEN, serverUrl), serverUrl, token);
+        boolean same = loadToken(serverUrl).equals(token);
+        try
+        {
+            save(scopedKey(KEY_TOKEN, serverUrl), serverUrl, token);
+        }
+        finally
+        {
+            // A token that could not be written to the disk is in use all the same.
+            if (!same)
+            {
+                TOKEN_CHANGES.incrementAndGet();
+            }
+        }
     }
 
     /**
@@ -191,6 +217,10 @@ public final class SecureTokenStore
     {
         node.remove(entry.key());
         node.remove(KEY_URL_PREFIX + entry.key());
+        if (entry.kind() == SecretKind.TOKEN)
+        {
+            TOKEN_CHANGES.incrementAndGet();
+        }
     }
 
     /**

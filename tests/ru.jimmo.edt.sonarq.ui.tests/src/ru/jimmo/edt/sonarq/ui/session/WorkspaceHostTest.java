@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.session;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -66,6 +67,8 @@ public class WorkspaceHostTest
         preferences.remove(PreferenceConstants.PREF_AUTO_SYNC);
         preferences.remove(PreferenceConstants.PREF_AUTO_SYNC_MINUTES);
         preferences.remove(PreferenceConstants.PREF_WITHOUT_SERVER);
+        preferences.remove(PreferenceConstants.PREF_TIMEOUT_SECONDS);
+        preferences.remove(PreferenceConstants.PREF_CERTIFICATE_FILE);
         preferences.remove(PreferenceConstants.PREF_LIVE_ANALYSIS);
         preferences.remove(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS);
         preferences.node("withoutServer").removeNode();
@@ -89,6 +92,20 @@ public class WorkspaceHostTest
         assertEquals(5 * 60_000L, settings.refreshMillis());
         assertFalse(settings.liveAnalysis());
         assertEquals(Set.of("Typo", "LineLength"), settings.disabledRules());
+    }
+
+    @Test
+    public void onlyWhatTheRequestsDependOnMakesAnotherRevision()
+    {
+        Object first = host.revision();
+        preferences.putBoolean(PreferenceConstants.PREF_LIVE_ANALYSIS, false);
+        assertEquals(first, host.revision());
+        preferences.putInt(PreferenceConstants.PREF_TIMEOUT_SECONDS,
+            PreferenceConstants.DEFAULT_TIMEOUT_SECONDS + 1);
+        Object second = host.revision();
+        assertNotEquals(first, second);
+        preferences.put(PreferenceConstants.PREF_CERTIFICATE_FILE, "company.pem");
+        assertNotEquals(second, host.revision());
     }
 
     @Test
