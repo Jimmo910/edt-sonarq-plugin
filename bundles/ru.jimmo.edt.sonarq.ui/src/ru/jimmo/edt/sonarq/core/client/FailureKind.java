@@ -11,6 +11,8 @@ public enum FailureKind
 {
     /** The configured server URL is not a usable HTTP(S) address. */
     INVALID_URL,
+    /** The configured server URL carries a user name or a password, which would leak with the address. */
+    URL_WITH_CREDENTIALS,
     /** The token cannot be sent at all: it contains characters an HTTP header does not allow. */
     INVALID_TOKEN,
     /** The server host name cannot be resolved. */

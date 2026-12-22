@@ -54,8 +54,8 @@ public class AnalysisRequestTest
     {
         AnalysisLaunchConfig config = new AnalysisLaunchConfig(AnalysisLaunchMode.CI_TRIGGER, "",
             "https://gitlab.example.com/api/v4/projects/1/trigger/pipeline?token=" + CI_URL_TOKEN, "");
-        return new AnalysisRequest(project, new ProjectBinding("proj", "", ""),
-            SonarConnection.of("https://sonar.example.com", TOKEN, 30), config, "main", true, CI_SECRET,
+        return new AnalysisRequest(project, new ProjectBinding("proj", "main", ""),
+            SonarConnection.of("https://sonar.example.com", TOKEN, 30), config, CI_SECRET,
             Path.of("state"), null);
     }
 

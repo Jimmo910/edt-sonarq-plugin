@@ -30,6 +30,7 @@ public final class ServerFailureMessages
         return switch (e.getKind())
         {
             case INVALID_URL -> Messages.ServerFailure_InvalidUrl;
+            case URL_WITH_CREDENTIALS -> Messages.ServerFailure_UrlWithCredentials;
             case INVALID_TOKEN -> Messages.ServerFailure_InvalidToken;
             case UNKNOWN_HOST -> Messages.ServerFailure_UnknownHost;
             case CONNECTION_REFUSED -> Messages.ServerFailure_ConnectionRefused;

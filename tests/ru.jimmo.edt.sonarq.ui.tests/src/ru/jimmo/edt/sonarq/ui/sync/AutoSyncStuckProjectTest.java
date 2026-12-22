@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -41,6 +42,8 @@ import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 public class AutoSyncStuckProjectTest
 {
     private static final long TEST_TIMEOUT_MILLIS = 120_000L;
+
+    private static final long LATCH_SECONDS = 30L;
 
     private final List<IProject> projects = new ArrayList<>();
 
@@ -111,18 +114,20 @@ public class AutoSyncStuckProjectTest
     @Test(timeout = TEST_TIMEOUT_MILLIS)
     public void aJobThatOutlivesTheLimitIsCancelled() throws Exception
     {
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch cancelled = new CountDownLatch(1);
-        Job job = endlessJob(cancelled);
+        Job job = endlessJob(started, cancelled);
         job.schedule();
+        // A job cancelled while it is still queued never runs, and so never reports the cancellation.
+        assertTrue(started.await(LATCH_SECONDS, TimeUnit.SECONDS));
         assertFalse(AutoSyncScheduler.joinOrCancel(job, 200, new NullProgressMonitor()));
-        cancelled.await();
+        assertTrue(cancelled.await(LATCH_SECONDS, TimeUnit.SECONDS));
     }
 
     @Test(timeout = TEST_TIMEOUT_MILLIS)
     public void cancellingTheCycleCancelsTheRunningRefresh() throws Exception
     {
-        CountDownLatch cancelled = new CountDownLatch(1);
-        Job job = endlessJob(cancelled);
+        Job job = endlessJob(new CountDownLatch(1), new CountDownLatch(1));
         IProgressMonitor monitor = new NullProgressMonitor();
         monitor.setCanceled(true);
         job.schedule();
@@ -132,10 +137,11 @@ public class AutoSyncStuckProjectTest
         assertTrue(job.getState() == Job.NONE);
     }
 
-    private static Job endlessJob(CountDownLatch cancelled)
+    private static Job endlessJob(CountDownLatch started, CountDownLatch cancelled)
     {
         return Job.create("endless", monitor ->
         {
+            started.countDown();
             while (!monitor.isCanceled())
             {
                 Thread.onSpinWait();

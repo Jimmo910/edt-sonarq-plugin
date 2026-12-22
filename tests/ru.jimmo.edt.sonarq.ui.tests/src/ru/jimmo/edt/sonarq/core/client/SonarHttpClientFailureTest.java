@@ -40,6 +40,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.sun.net.httpserver.HttpHandler;
+
 /** Tests how {@link SonarHttpClient} behaves when the server, the network or the settings are bad. */
 public class SonarHttpClientFailureTest
 {
@@ -51,6 +53,10 @@ public class SonarHttpClientFailureTest
     private static final String VERSION = "/api/server/version";
 
     private static final String LANGUAGES = "/api/languages/list";
+
+    private static final String EDITION = "/api/navigation/global";
+
+    private static final String BRANCHES = "/api/project_branches/list";
 
     private static final String VALIDATE = "/api/authentication/validate";
 
@@ -413,7 +419,12 @@ public class SonarHttpClientFailureTest
 
     private void redirect(String path, String location)
     {
-        server.on(path, exchange ->
+        redirect(server, path, location);
+    }
+
+    private static void redirect(StubSonarServer from, String path, String location)
+    {
+        from.on(path, exchange ->
         {
             exchange.getResponseHeaders().add("Location", location);
             StubSonarServer.answer(exchange, 302, "");
@@ -421,10 +432,12 @@ public class SonarHttpClientFailureTest
     }
 
     @Test
-    public void originComparisonUsesSchemeHostAndEffectivePort()
+    public void originComparisonFollowsTheJdkRuleForDroppingTheToken()
     {
         URI base = URI.create("http://sonar.example.com/api");
-        assertFalse(SonarHttpClient.leftOrigin(base, URI.create("http://SONAR.example.com:80/other")));
+        assertFalse(SonarHttpClient.leftOrigin(base, URI.create("HTTP://sonar.example.com/other")));
+        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://sonar.example.com:80/api")));
+        assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://SONAR.example.com/api")));
         assertTrue(SonarHttpClient.leftOrigin(base, URI.create("https://sonar.example.com/api")));
         assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://other.example.com/api")));
         assertTrue(SonarHttpClient.leftOrigin(base, URI.create("http://sonar.example.com:9000/api")));
@@ -468,5 +481,146 @@ public class SonarHttpClientFailureTest
             assertTrue(client.validateToken());
         }
         assertEquals(List.of("null"), server.authHeaders());
+    }
+
+    /** An empty edition would hide that the configured address is the wrong one. */
+    @Test
+    public void theEditionRequestReportsARedirectToAnotherServer() throws Exception
+    {
+        try (StubSonarServer target = new StubSonarServer();
+            SonarHttpClient client = client(server.url(), 10))
+        {
+            redirect(EDITION, target.url() + EDITION);
+            target.respond(EDITION, 401, "");
+            assertEquals(FailureKind.REDIRECTED,
+                assertThrows(SonarServerException.class, client::serverEdition).getKind());
+        }
+    }
+
+    /** The JDK drops the token at the first redirect and does not restore it when the next one leads back. */
+    @Test
+    public void tokenValidationNoticesARedirectThroughAnotherServer() throws Exception
+    {
+        try (StubSonarServer other = new StubSonarServer();
+            SonarHttpClient client = client(server.url(), 10))
+        {
+            redirect(VALIDATE, other.url() + "/hop");
+            redirect(other, "/hop", server.url() + "/back");
+            server.respond("/back", 200, "{\"valid\":true}");
+            assertEquals(FailureKind.REDIRECTED,
+                assertThrows(SonarServerException.class, client::validateToken).getKind());
+            assertEquals("null", server.authHeaders().get(1));
+        }
+    }
+
+    @Test
+    public void tokenValidationNoticesARedirectOfTheBasicAttempt() throws Exception
+    {
+        try (StubSonarServer target = new StubSonarServer();
+            SonarHttpClient client = client(server.url(), 10))
+        {
+            target.respond(VALIDATE, 200, "{\"valid\":true}");
+            onBasicAttempt(exchange ->
+            {
+                exchange.getResponseHeaders().add("Location", target.url() + VALIDATE);
+                StubSonarServer.answer(exchange, 302, "");
+            });
+            assertEquals(FailureKind.REDIRECTED,
+                assertThrows(SonarServerException.class, client::validateToken).getKind());
+        }
+    }
+
+    /** A busy server says nothing about the token. */
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void anHttpErrorOfTheBasicAttemptIsNotAVerdict() throws Exception
+    {
+        AtomicInteger status = new AtomicInteger();
+        onBasicAttempt(exchange ->
+        {
+            exchange.getResponseHeaders().add("Retry-After", "0");
+            StubSonarServer.answer(exchange, status.get(), "");
+        });
+        for (int code : new int[] { 429, 503 })
+        {
+            status.set(code);
+            try (SonarHttpClient client = client(server.url(), 10))
+            {
+                assertEquals(code,
+                    assertThrows(SonarServerException.class, client::validateToken).getStatusCode());
+            }
+        }
+    }
+
+    private void onBasicAttempt(HttpHandler handler)
+    {
+        server.on(VALIDATE, exchange ->
+        {
+            if (exchange.getRequestHeaders().getFirst("Authorization").startsWith("Basic "))
+            {
+                handler.handle(exchange);
+                return;
+            }
+            StubSonarServer.answer(exchange, 200, "{\"valid\":false}");
+        });
+    }
+
+    @Test
+    public void aUrlWithUserInformationIsRefused()
+    {
+        for (String url : List.of("http://user:s3cret@127.0.0.1:1", "https://s3cret@sonar.example.com/ctx",
+            "http://user:s3cret@bad_host", "http://user:s3cret%@127.0.0.1"))
+        {
+            assertWithoutSecret(FailureKind.URL_WITH_CREDENTIALS, failureOf(client(url, 10)));
+        }
+    }
+
+    @Test
+    public void anInvalidUrlIsNotQuoted()
+    {
+        for (String url : List.of("http://bad host?key=s3cret", "ftp://example.com?key=s3cret"))
+        {
+            assertWithoutSecret(FailureKind.INVALID_URL, failureOf(client(url, 10)));
+        }
+    }
+
+    /** The JDK quotes the whole address when it cannot parse it. */
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void aMalformedRedirectAddressIsNotQuoted()
+    {
+        redirect(LANGUAGES, "http://user:s3cret@bad host/?ticket=s3cret");
+        assertWithoutSecret(FailureKind.NETWORK, failureOf(client(server.url(), 10)));
+    }
+
+    private static void assertWithoutSecret(FailureKind kind, SonarServerException e)
+    {
+        assertEquals(e.getMessage(), kind, e.getKind());
+        assertFalse(e.getMessage(), e.getMessage().contains("s3cret"));
+        assertNull("the cause is logged too", e.getCause());
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void failuresAreReportedWithoutTheQuery() throws Exception
+    {
+        AtomicInteger calls = new AtomicInteger();
+        server.on(BRANCHES, exchange ->
+        {
+            switch (calls.incrementAndGet())
+            {
+                case 1 -> StubSonarServer.answer(exchange, 500, "");
+                case 2 -> StubSonarServer.answer(exchange, 200, "<html>");
+                case 3 -> exchange.close();
+                default -> server.stall(exchange);
+            }
+        });
+        try (SonarHttpClient client = client(server.url(), 1))
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                String message =
+                    assertThrows(SonarServerException.class, () -> client.listBranches("secret-key")).getMessage();
+                assertTrue(message, message.contains(BRANCHES));
+                assertFalse(message, message.contains("secret-key"));
+            }
+        }
     }
 }
