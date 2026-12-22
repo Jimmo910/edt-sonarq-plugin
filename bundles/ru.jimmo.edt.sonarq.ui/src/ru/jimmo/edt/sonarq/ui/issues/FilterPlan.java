@@ -9,14 +9,14 @@ package ru.jimmo.edt.sonarq.ui.issues;
 /**
  * The layout of the tabs, the search and the severity switches: one line when everything fits, otherwise the tabs
  * get a line of their own, and in a very narrow panel the search does too. The switches lose their names before the
- * search gets too short, the tabs are shortened last.
+ * search gets too short, then the tabs are shortened, and the switches lose their counts last.
  *
  * @param lines the number of lines, from one to three
  * @param shortTabs whether the tabs have short names
- * @param shortChips whether the severity switches and the grouping have no names
+ * @param chips what the severity switches and the grouping show
  * @param search the width of the search field
  */
-public record FilterPlan(int lines, boolean shortTabs, boolean shortChips, int search)
+public record FilterPlan(int lines, boolean shortTabs, ChipForm chips, int search)
 {
     private static final int MIN_SEARCH = 160;
 
@@ -24,6 +24,17 @@ public record FilterPlan(int lines, boolean shortTabs, boolean shortChips, int s
     private static final int TINY_SEARCH = 90;
 
     private static final int MAX_SEARCH = 250;
+
+    /** The forms of the switches. */
+    public enum ChipForm
+    {
+        /** An icon, a name and a count. */
+        NAMES,
+        /** An icon and a count. */
+        COUNTS,
+        /** Only an icon. */
+        ICONS
+    }
 
     /**
      * The widths the parts need, with the gaps after them.
@@ -45,17 +56,19 @@ public record FilterPlan(int lines, boolean shortTabs, boolean shortChips, int s
     {
         if (needs.tabs() + needs.chips() + MIN_SEARCH <= width)
         {
-            return new FilterPlan(1, false, false,
+            return new FilterPlan(1, false, ChipForm.NAMES,
                 Math.min(MAX_SEARCH, width - needs.tabs() - needs.chips()));
         }
         if (needs.tabs() + needs.shortChips() + MIN_SEARCH <= width)
         {
-            return new FilterPlan(1, false, true,
+            return new FilterPlan(1, false, ChipForm.COUNTS,
                 Math.min(MAX_SEARCH, width - needs.tabs() - needs.shortChips()));
         }
         boolean shortChips = needs.chips() + MIN_SEARCH > width;
         int search = width - (shortChips ? needs.shortChips() : needs.chips());
         boolean ownLine = search < TINY_SEARCH;
-        return new FilterPlan(ownLine ? 3 : 2, needs.tabs() > width, shortChips, ownLine ? width : search);
+        ChipForm chips = !shortChips ? ChipForm.NAMES
+            : needs.shortChips() <= width ? ChipForm.COUNTS : ChipForm.ICONS;
+        return new FilterPlan(ownLine ? 3 : 2, needs.tabs() > width, chips, ownLine ? width : search);
     }
 }

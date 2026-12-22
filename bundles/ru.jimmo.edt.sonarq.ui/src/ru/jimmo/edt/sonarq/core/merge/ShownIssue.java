@@ -23,6 +23,7 @@ final class ShownIssue
 
     private boolean unconfirmed;
 
+    /** Whether the place comes from a live result of an older text. */
     private boolean outdatedPlace;
 
     /**
@@ -32,7 +33,7 @@ final class ShownIssue
      * @param liveIndex the index of the live diagnostic of the same issue, or {@link IssuePairing#NONE}
      * @param mergeRequestKey the key in the merge request, or {@code null}
      * @param unconfirmed whether the last list of the server lacks the issue without proving it resolved
-     * @param outdatedPlace whether the place comes from an outdated live result
+     * @param outdatedPlace whether the place comes from a live result of an older text
      */
     ShownIssue(SonarIssue server, LayerMerge layer, Placement placement, int liveIndex, String mergeRequestKey,
         boolean unconfirmed, boolean outdatedPlace)
@@ -94,13 +95,13 @@ final class ShownIssue
      *
      * @param index its index
      * @param place its placement, not {@code null}
-     * @param outdated whether the live result is outdated
+     * @param outdated whether the diagnostic is about an older text
      */
     void claimPlace(int index, Placement place, boolean outdated)
     {
+        outdatedPlace = outdated;
         liveIndex = index;
         placement = place.of(server);
-        outdatedPlace = outdated;
     }
 
     /**
@@ -112,10 +113,11 @@ final class ShownIssue
     {
         mergeRequestKey = other.mergeRequestKey;
         unconfirmed &= other.unconfirmed;
-        if (unknownPlace() && !other.unknownPlace())
+        if (unknownPlace() && !other.unknownPlace()
+            || outdatedPlace && !other.outdatedPlace && other.placement.known())
         {
-            placement = other.placement.of(server);
             outdatedPlace = other.outdatedPlace;
+            placement = other.placement.of(server);
         }
         if (liveIndex < 0)
         {
@@ -124,6 +126,9 @@ final class ShownIssue
     }
 
     /**
+     * An unfinished live analysis does not make the issue outdated, because the server still reports it; only a place
+     * taken from an older live result does.
+     *
      * @param path the path of the current file, {@code null} when the issue has no file
      * @return the merged issue, never {@code null}
      */

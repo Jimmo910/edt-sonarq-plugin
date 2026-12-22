@@ -110,15 +110,15 @@ final class PagePresenter
                 ViewAction.primary(IssuesMessages.Action_Connect, UserCommand.CONNECT),
                 ViewAction.link(IssuesMessages.Action_WithoutServer, UserCommand.WORK_WITHOUT_SERVER))
                 .withSteps(connectSteps(input.connection().server()));
-            case STARTING -> PageModel.whole(IssuesMessages.Page_Starting, List.of())
+            case STARTING -> PageModel.whole(IssuesMessages.format(IssuesMessages.Page_Starting, project), List.of())
                 .withProgress(new RefreshProgress(0, 0));
-            case SEARCHING -> PageModel.whole(IssuesMessages.Page_Searching,
+            case SEARCHING -> PageModel.whole(IssuesMessages.format(IssuesMessages.Page_Searching, project),
                 List.of(IssuesMessages.Page_Searching_Text),
                 ViewAction.button(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT))
                 .withProgress(new RefreshProgress(0, 0));
-            case NOT_BOUND -> PageModel.whole(IssuesMessages.Page_NotBound,
+            case NOT_BOUND -> PageModel.whole(IssuesMessages.format(IssuesMessages.Page_NotBound, project),
                 List.of(input.connection().problem() != null ? sentence(input.connection().problem())
-                    : IssuesMessages.format(IssuesMessages.Page_NotBound_Text, project)),
+                    : IssuesMessages.Page_NotBound_Text),
                 ViewAction.primary(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT),
                 ViewAction.link(IssuesMessages.Action_WithoutServer, UserCommand.WORK_WITHOUT_SERVER));
             case PROPOSED -> PageModel.whole(IssuesMessages.Page_Proposed,
@@ -237,7 +237,7 @@ final class PagePresenter
 
     private static PageModel projectCleanPage(ViewInput input, IssueProjection projection)
     {
-        if (input.listSource() == ListSource.NONE && input.withoutServer())
+        if (input.listSource() == ListSource.UNCHECKED)
         {
             return PageModel.insteadOfRows(IssuesMessages.Page_ProjectUnchecked,
                 List.of(IssuesMessages.Page_ProjectUnchecked_Text),
@@ -270,7 +270,7 @@ final class PagePresenter
         {
             case SERVER -> serverTitle;
             case CHECK -> IssuesMessages.Page_CheckClean;
-            case NONE -> IssuesMessages.Page_NotFinished;
+            case NONE, UNCHECKED -> IssuesMessages.Page_NotFinished;
         };
         List<ViewAction> actions = new ArrayList<>();
         String later = IssuesMessages.Page_MineClean_NotLive;
@@ -397,9 +397,15 @@ final class PagePresenter
                 whole(input)), actions.toArray(ViewAction[]::new));
     }
 
-    private static PageModel unknownChangesPage(ViewInput input)
+    /** Says why only the modules changed in this session are shown. */
+    static String editedOnly(ViewInput input)
     {
-        String reason = switch (input.changesProblem())
+        return joined(changesProblem(input), IssuesMessages.Status_EditedOnly);
+    }
+
+    private static String changesProblem(ViewInput input)
+    {
+        return switch (input.changesProblem())
         {
             case NONE, FAILED -> IssuesMessages.Page_MineUnknown_Failed;
             case CALCULATING -> IssuesMessages.Page_Calculating_Text;
@@ -409,9 +415,20 @@ final class PagePresenter
             case SHALLOW_CLONE -> IssuesMessages.Page_MineUnknown_Shallow;
             case NO_COMMON_HISTORY -> IssuesMessages.Page_MineUnknown_NoHistory;
         };
-        String title = input.changesProblem() == ChangesProblem.CALCULATING ? IssuesMessages.Page_Calculating
-            : IssuesMessages.Page_MineUnknown;
-        return PageModel.insteadOfRows(title, lines(reason, whole(input)), showWhole(input));
+    }
+
+    private static PageModel unknownChangesPage(ViewInput input)
+    {
+        boolean calculating = input.changesProblem() == ChangesProblem.CALCULATING;
+        String title = calculating ? IssuesMessages.Page_Calculating : IssuesMessages.Page_MineUnknown;
+        String text = calculating ? changesProblem(input)
+            : joined(changesProblem(input), IssuesMessages.Page_MineUnknown_Later);
+        if (input.listSource() == ListSource.UNCHECKED && !calculating)
+        {
+            return PageModel.insteadOfRows(title, lines(text, IssuesMessages.Status_ProjectUnchecked),
+                ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
+        }
+        return PageModel.insteadOfRows(title, lines(text, whole(input)), showWhole(input));
     }
 
     /** Says that there are no issues only as far as it is known. */
@@ -434,8 +451,11 @@ final class PagePresenter
         }
         int modules = Coverage.of(projection.files()).checked();
         String checked = modules > 0 ? IssuesMessages.format(IssuesMessages.Page_Checked, modules) : ""; //$NON-NLS-1$
-        return PageModel.insteadOfRows(IssuesMessages.Page_MineClean,
-            lines(joined(checked, whole(input)), incomplete(input)), showWhole(input));
+        return PageModel.insteadOfRows(
+            input.editedOnly() ? IssuesMessages.Page_EditedClean : IssuesMessages.Page_MineClean,
+            lines(joined(checked, whole(input)), incomplete(input),
+                input.editedOnly() ? changesProblem(input) : ""), //$NON-NLS-1$
+            showWhole(input));
     }
 
     private static ViewAction[] showWhole(ViewInput input)
@@ -447,7 +467,7 @@ final class PagePresenter
 
     private static String whole(ViewInput input)
     {
-        int total = input.issues().whole(input.changes()).counts().total();
+        int total = input.hasList() ? input.issues().whole(input.changes()).counts().total() : 0;
         return total == 0 ? "" : IssuesMessages.format(IssuesMessages.Page_WholeCount, //$NON-NLS-1$
             IssuesMessages.count(total, IssuesMessages.Plural_Issues));
     }

@@ -9,12 +9,17 @@ package ru.jimmo.edt.sonarq.ui.views;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
 import ru.jimmo.edt.sonarq.core.binding.BindingConfidence;
 import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.LiveMode;
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
@@ -63,6 +68,13 @@ public final class SessionPictures
                         new BindingCandidate("b", "Торговля (копия)", false)),
                     List.of("Торговля")),
                 null)), ProjectIssuesSnapshot.EMPTY));
+        inputs.put("41-session-without-git",
+            SessionViewMapper.map(SessionSamples.withoutGit(Set.of()), ProjectIssuesSnapshot.EMPTY));
+        FileIssues edited = Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0,
+            Samples.unverified(Samples.ORDER));
+        inputs.put("42-session-without-git-edited", SessionViewMapper.map(
+            SessionSamples.withoutGit(Set.of(Samples.ORDER)),
+            Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(edited))));
         return inputs;
     }
 }

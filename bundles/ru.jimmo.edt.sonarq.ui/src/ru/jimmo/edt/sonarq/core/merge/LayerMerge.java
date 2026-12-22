@@ -109,7 +109,8 @@ final class LayerMerge
             return;
         }
         Placement livePlace = live >= 0 ? livePlaces.at(live) : null;
-        boolean useLive = livePlace != null && livePlace.known();
+        // The way from the analysed to the current text proves more than one by way of an older text.
+        boolean useLive = livePlace != null && livePlace.known() && !(livePlaces.outdated() && own.known());
         if (!useLive && own.isDeleted())
         {
             hidden.add(issue);

@@ -8,7 +8,6 @@ package ru.jimmo.edt.sonarq.ui.session;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -412,29 +411,28 @@ public final class ProjectSession
     }
 
     /**
-     * Records that files were written, created or deleted on the disk.
+     * Records that files were written, created, moved or deleted on the disk.
      *
-     * @param paths the project-relative paths of modules and metadata, not {@code null}
-     * @param structure whether some of them were created or deleted
+     * @param changes the changed modules and metadata, not {@code null}
      */
-    public void filesChanged(Collection<String> paths, boolean structure)
+    public void filesChanged(FileChanges changes)
     {
-        Set<String> copy = Set.copyOf(paths);
+        Set<String> paths = changes.paths();
         post(() ->
         {
-            List<String> metadata = copy.stream().filter(path -> path.endsWith(METADATA_SUFFIX)).toList();
-            List<String> texts = copy.stream().filter(path -> !path.endsWith(METADATA_SUFFIX)).toList();
-            if (!texts.isEmpty())
+            List<String> metadata = paths.stream().filter(path -> path.endsWith(METADATA_SUFFIX)).toList();
+            if (metadata.size() < paths.size())
             {
-                modules.saved(texts);
+                modules.saved(changes.only(path -> !path.endsWith(METADATA_SUFFIX)));
             }
+            boolean structure = changes.structure();
             if (structure || !metadata.isEmpty())
             {
                 engine.metadataChanged(structure || metadata.stream().anyMatch(path -> path.contains(COMMON_MODULES)));
             }
             if (active)
             {
-                scan.filesChanged(copy);
+                scan.filesChanged(paths);
             }
         });
     }

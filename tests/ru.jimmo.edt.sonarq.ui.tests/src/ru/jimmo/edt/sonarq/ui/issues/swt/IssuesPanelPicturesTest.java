@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Tree;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -22,6 +23,7 @@ import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveMode;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.LayerStatus;
@@ -76,15 +78,40 @@ public class IssuesPanelPicturesTest
         shoot("02-main-narrow", NARROW, Samples.input(), ViewChoices.DEFAULT);
         shoot("03-main-medium", new Point(1000, 400), Samples.input(), ViewChoices.DEFAULT);
         shoot("04-main-tiny", new Point(360, 420), Samples.input(), ViewChoices.DEFAULT);
-        shoot("05-details-narrow", NARROW, Samples.input(), ViewChoices.DEFAULT, window ->
+        shoot("05-details-narrow", NARROW, Samples.input(), ViewChoices.DEFAULT,
+            IssuesPanelPicturesTest::openDetails);
+        shoot("06-details-low", new Point(650, 270), Samples.input(), ViewChoices.DEFAULT,
+            IssuesPanelPicturesTest::openDetails);
+        shoot("07-open-module", NARROW, Samples.input(), ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE));
+        ViewInput large = Samples.input().withSnapshot(Samples.large(10_000));
+        shoot("08-large-counts-tiny", new Point(327, 420), large, ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+    }
+
+    private static void openDetails(PanelShell window)
+    {
+        for (Control child : window.panel.getChildren())
         {
-            for (Control child : window.panel.getChildren())
+            if (child instanceof FilterBar bar)
             {
-                if (child instanceof FilterBar bar)
-                {
-                    bar.pressDetails();
-                }
+                bar.pressDetails();
             }
+        }
+    }
+
+    @Test
+    public void longTitlesOfGroups() throws IOException
+    {
+        String path = "src/BusinessProcesses/СогласованиеЗаказовПоставщикам/Forms/ФормаВыбораОтветственногоИсполнителя"
+            + "/Module.bsl";
+        ViewInput input = Samples.input().withChanges(ChangeScope.of(Set.of(path, Samples.ORDERS)))
+            .withSnapshot(Samples.snapshot(Samples.loaded(6), List.of(), List.of(Samples.orders(),
+                Samples.file(path, LiveState.COMPLETE, 0,
+                    List.of(Samples.live(path, SonarSeverity.MAJOR, "Метод не описан", 12, "MissingDescription"))))));
+        shoot("09-long-title", NARROW, input, ViewChoices.DEFAULT);
+        shoot("18-long-title-selected", NARROW, input, ViewChoices.DEFAULT, window ->
+        {
+            Tree tree = window.panel.table().control();
+            tree.setSelection(tree.getItem(0));
         });
     }
 

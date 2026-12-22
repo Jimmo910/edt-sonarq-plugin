@@ -45,14 +45,21 @@ final class TextStyles
      * Shows a rule description.
      *
      * @param text the widget, not {@code null}
+     * @param notes the lines before the description, in the colour of secondary text, not {@code null}
      * @param blocks the description, not {@code null}
      * @param palette the colours, not {@code null}
      */
-    static void show(StyledText text, List<TextBlock> blocks, Palette palette)
+    static void show(StyledText text, List<String> notes, List<TextBlock> blocks, Palette palette)
     {
         StringBuilder content = new StringBuilder();
         List<StyleRange> ranges = new ArrayList<>();
         Font code = Fonts.code();
+        for (String note : notes)
+        {
+            content.append(content.isEmpty() ? "" : "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            ranges.add(new StyleRange(content.length(), note.length(), palette.dim(), null));
+            content.append(note);
+        }
         for (TextBlock block : blocks)
         {
             content.append(content.isEmpty() ? "" : "\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -64,7 +71,7 @@ final class TextStyles
         }
         text.setText(content.toString());
         text.setStyleRanges(ranges.toArray(StyleRange[]::new));
-        int line = 0;
+        int line = notes.size();
         for (TextBlock block : blocks)
         {
             int lines = (int)block.text().chars().filter(character -> character == '\n').count() + 1;

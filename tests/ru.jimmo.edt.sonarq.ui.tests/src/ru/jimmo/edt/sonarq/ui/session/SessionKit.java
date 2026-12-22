@@ -97,7 +97,7 @@ final class SessionKit implements AutoCloseable
     void save(String path, String text) throws IOException
     {
         repository.write(path, text);
-        session.filesChanged(List.of(path), false);
+        session.filesChanged(FileChanges.written(path));
         scheduler.run();
     }
 

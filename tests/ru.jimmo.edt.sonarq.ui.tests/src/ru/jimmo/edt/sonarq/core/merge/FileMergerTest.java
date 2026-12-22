@@ -247,6 +247,39 @@ public class FileMergerTest
     }
 
     @Test
+    public void aSyntaxErrorDoesNotMakeTheIssuesOfTheServerOutdated()
+    {
+        List<String> parsed = insert(MODULE, 1, "// Скидки");
+        FileIssues merged = new MergeCase()
+            .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
+            .current(insert(parsed, 1, "Если Тогда ("))
+            .live(LiveState.FAILED, analysis(parsed, live(MAGIC, 3), live(UNUSED, 9))).merge();
+
+        assertEquals("only the live one is of an earlier text", "k1@4 +UnusedLocalVariable@10~", describe(merged));
+        assertEquals(LiveState.FAILED, merged.liveState());
+    }
+
+    @Test
+    public void aDirectPlaceWinsOverThatOfAnOutdatedResult()
+    {
+        List<String> renamed = replace(MODULE, 2, "    Тариф = 5;");
+        List<String> restored = insert(insert(renamed, 2, "    Ставка = 5;"), 12, "Если Тогда (");
+        assertEquals("k1@2", describe(new MergeCase()
+            .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
+            .current(restored).live(LiveState.FAILED, analysis(renamed, live(MAGIC, 2))).merge()));
+    }
+
+    @Test
+    public void aPlaceKnownOnlyFromAnOutdatedResultIsMarked()
+    {
+        List<String> renamed = replace(MODULE, 2, "    Тариф = 5;");
+        assertEquals("k1@3~", describe(new MergeCase()
+            .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
+            .current(insert(renamed, 1, "// Скидки"))
+            .live(LiveState.FAILED, analysis(renamed, live(MAGIC, 2))).merge()));
+    }
+
+    @Test
     public void lineRestoredAfterAnOutdatedResultShowsItsIssueAgain()
     {
         assertEquals("k1@3", describe(new MergeCase()
