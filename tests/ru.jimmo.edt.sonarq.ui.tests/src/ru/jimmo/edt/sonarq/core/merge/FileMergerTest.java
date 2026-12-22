@@ -247,6 +247,19 @@ public class FileMergerTest
     }
 
     @Test
+    public void aSyntaxErrorDoesNotMakeTheIssuesOfTheServerOutdated()
+    {
+        List<String> parsed = insert(MODULE, 1, "// Скидки");
+        FileIssues merged = new MergeCase()
+            .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
+            .current(insert(parsed, 1, "Если Тогда ("))
+            .live(LiveState.FAILED, analysis(parsed, live(MAGIC, 3), live(UNUSED, 9))).merge();
+
+        assertEquals("only the live one is of an earlier text", "k1@4 +UnusedLocalVariable@10~", describe(merged));
+        assertEquals(LiveState.FAILED, merged.liveState());
+    }
+
+    @Test
     public void lineRestoredAfterAnOutdatedResultShowsItsIssueAgain()
     {
         assertEquals("k1@3", describe(new MergeCase()

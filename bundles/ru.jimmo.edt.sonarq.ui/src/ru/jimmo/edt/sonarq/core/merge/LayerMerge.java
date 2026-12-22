@@ -117,7 +117,7 @@ final class LayerMerge
         }
         shown.add(new ShownIssue(issue, this, useLive ? livePlace.of(issue) : own,
             Math.max(live, IssuePairing.NONE), inMergeRequest ? issue.key() : null,
-            layer.listed().isUnconfirmed(issue), useLive && livePlaces.outdated()));
+            layer.listed().isUnconfirmed(issue)));
     }
 
     private Placement place(SonarIssue issue)

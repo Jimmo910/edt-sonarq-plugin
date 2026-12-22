@@ -57,7 +57,7 @@ public final class FileMerger
         this.live = usableLive(input);
         this.stale = live != null && (input.liveState() != LiveState.COMPLETE || !live.text().sameLines(text)
             || layers(input).anyMatch(layer -> layer.analysed().liveState() == LiveState.STALE));
-        this.livePlaces = new LivePlaces(live, text, stale);
+        this.livePlaces = new LivePlaces(live, text);
         this.baseline = merge(input.baseline(), false);
         this.mergeRequest = merge(input.mergeRequest(), true);
     }
@@ -93,7 +93,7 @@ public final class FileMerger
     {
         return listed.all().stream().map(issue -> new ShownIssue(issue, null,
             new Placement(placeOf.apply(issue), issue), IssuePairing.NONE, inMergeRequest ? issue.key() : null,
-            listed.isUnconfirmed(issue), false)).toList();
+            listed.isUnconfirmed(issue))).toList();
     }
 
     /** All code of a deleted file is gone, which needs no confirmation by the engine. */
@@ -220,7 +220,7 @@ public final class FileMerger
         {
             if (issues.size() == 1)
             {
-                issues.get(0).claimPlace(index, livePlaces.at(index), stale);
+                issues.get(0).claimPlace(index, livePlaces.at(index));
                 claimed[index] = true;
             }
         });

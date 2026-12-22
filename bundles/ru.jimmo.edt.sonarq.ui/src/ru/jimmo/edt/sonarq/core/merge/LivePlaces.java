@@ -15,16 +15,12 @@ final class LivePlaces
 {
     private final List<Placement> places;
 
-    private final boolean outdated;
-
     /**
      * @param live the live result, or {@code null} when there is none
      * @param text the current text, or {@code null} when it is not known
-     * @param outdated whether the result is of an older text, engine or profile
      */
-    LivePlaces(LiveAnalysis live, SourceText text, boolean outdated)
+    LivePlaces(LiveAnalysis live, SourceText text)
     {
-        this.outdated = outdated;
         if (live == null || text == null)
         {
             this.places = List.of();
@@ -42,11 +38,6 @@ final class LivePlaces
     int size()
     {
         return places.size();
-    }
-
-    boolean outdated()
-    {
-        return outdated;
     }
 
     /**
