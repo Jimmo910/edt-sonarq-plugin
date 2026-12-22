@@ -149,7 +149,8 @@ final class PagePresenter
         if (input.progress() != null)
         {
             return PageModel.belowHeader(IssuesMessages.Page_CheckingProject,
-                List.of(IssuesMessages.Page_CheckingProject_Text),
+                List.of(input.progress().note() != null ? sentence(input.progress().note())
+                    : IssuesMessages.Page_CheckingProject_Text),
                 ViewAction.button(IssuesMessages.Action_Cancel, UserCommand.CANCEL)).withProgress(input.progress());
         }
         boolean changed = input.snapshot() != null && !input.snapshot().files().isEmpty();

@@ -412,6 +412,26 @@ public class SessionViewMapperTest
     }
 
     @Test
+    public void aCheckThatWaitsForTheEngineShowsTheDownload()
+    {
+        ListState installing = new ListState(ListState.Kind.EMPTY, new ListState.Progress(0, 0, true), null, "");
+        ViewInput input = map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
+            SessionSamples.scopes(null, null), installing, SessionSamples.READY));
+        IssuesPresenter presenter = new IssuesPresenter(Samples.rules(), Samples.clock());
+        ViewModel empty = presenter.present(input.withSnapshot(null), ViewChoices.DEFAULT);
+        assertEquals("Проверяем весь проект", empty.page().title());
+        assertEquals(List.of("Скачиваем движок, около 170 МБ."), empty.page().lines());
+        assertEquals("Скачиваем движок, около 170 МБ",
+            presenter.present(input, ViewChoices.DEFAULT).header().state());
+
+        EngineStatus live =
+            new EngineStatus(EngineStatus.Kind.INSTALLING, null, null, null, "", 45_300_000, 170_000_000);
+        assertEquals("Скачиваем движок: скачано 45 из 170 МБ",
+            map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
+                SessionSamples.scopes(null, null), installing, live)).progress().note());
+    }
+
+    @Test
     public void theProgressOfTheListIsPassedOn()
     {
         ListState loading =

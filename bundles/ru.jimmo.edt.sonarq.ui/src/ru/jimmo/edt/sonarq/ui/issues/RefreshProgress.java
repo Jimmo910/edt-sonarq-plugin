@@ -12,11 +12,12 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param loaded the number of issues read so far
  * @param total the number of issues to read, {@code 0} when it is not known yet
  * @param stopping whether it was cancelled and only its end is awaited
+ * @param note what happens before the work itself, for example the download of the engine, or {@code null}
  */
-public record RefreshProgress(int loaded, int total, boolean stopping)
+public record RefreshProgress(int loaded, int total, boolean stopping, String note)
 {
     /** The check was cancelled, but still runs. */
-    public static final RefreshProgress STOPPING = new RefreshProgress(0, 0, true);
+    public static final RefreshProgress STOPPING = new RefreshProgress(0, 0, true, null);
 
     /**
      * @param loaded the number of issues read so far
@@ -24,6 +25,15 @@ public record RefreshProgress(int loaded, int total, boolean stopping)
      */
     public RefreshProgress(int loaded, int total)
     {
-        this(loaded, total, false);
+        this(loaded, total, false, null);
+    }
+
+    /**
+     * @param note what is being prepared for the check, not {@code null}
+     * @return the progress of a check that has not begun, never {@code null}
+     */
+    public static RefreshProgress preparing(String note)
+    {
+        return new RefreshProgress(0, 0, false, note);
     }
 }

@@ -43,6 +43,8 @@ final class WholeCheck
 
     private final SessionContext context;
 
+    private final EngineHost engines;
+
     private final Consumer<Map<Layer, OldTexts>> layers;
 
     private ListState list = ListState.EMPTY;
@@ -52,11 +54,13 @@ final class WholeCheck
 
     /**
      * @param context the session, not {@code null}
+     * @param engines tells whether the engine has to be downloaded first, not {@code null}
      * @param layers gets the texts behind the accepted list, not {@code null}
      */
-    WholeCheck(SessionContext context, Consumer<Map<Layer, OldTexts>> layers)
+    WholeCheck(SessionContext context, EngineHost engines, Consumer<Map<Layer, OldTexts>> layers)
     {
         this.context = context;
+        this.engines = engines;
         this.layers = layers;
     }
 
@@ -89,9 +93,14 @@ final class WholeCheck
 
     private Result check(Collection<String> changed, Instant requestedAt, Cancellation monitor) throws Exception
     {
+        if (!engines.isInstalled(context.host().settings()))
+        {
+            showInstallation(monitor, true);
+        }
         AtomicReference<CheckedTexts> texts = new AtomicReference<>();
         ProjectCheck check = context.host().checkWholeProject(() ->
         {
+            showInstallation(monitor, false);
             try
             {
                 texts.set(CheckedTexts.start(context.host(), changed, requestedAt, monitor));
@@ -102,6 +111,18 @@ final class WholeCheck
             }
         }, monitor);
         return new Result(texts.get().end(monitor), check);
+    }
+
+    private void showInstallation(Cancellation check, boolean installing)
+    {
+        context.lane().execute(() ->
+        {
+            if (running == check && !check.isCanceled())
+            {
+                list = installing ? list.installing() : list.loading(0, 0);
+                context.stateChanged().run();
+            }
+        });
     }
 
     /** Stops the running check; the earlier list stays. */

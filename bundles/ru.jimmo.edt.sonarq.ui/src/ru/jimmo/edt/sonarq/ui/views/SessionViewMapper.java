@@ -71,7 +71,7 @@ public final class SessionViewMapper
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
-            .withProgress(progress(list)).withUncovered(list.uncovered())
+            .withProgress(progress(list, state.engine())).withUncovered(list.uncovered())
             .withModules(state.changes().chosen(), state.changes().skipped());
         if (!state.scope().candidates().isEmpty())
         {
@@ -81,11 +81,16 @@ public final class SessionViewMapper
         return withChanges(input, state.changes());
     }
 
-    private static RefreshProgress progress(ListState list)
+    private static RefreshProgress progress(ListState list, EngineStatus engine)
     {
         if (!list.isLoading())
         {
             return null;
+        }
+        if (list.progress().installing())
+        {
+            // The live analysis may be downloading it already; then it knows how far it is.
+            return RefreshProgress.preparing(installing(engine));
         }
         return list.stopping() ? RefreshProgress.STOPPING
             : new RefreshProgress(list.progress().loaded(), list.progress().total());
