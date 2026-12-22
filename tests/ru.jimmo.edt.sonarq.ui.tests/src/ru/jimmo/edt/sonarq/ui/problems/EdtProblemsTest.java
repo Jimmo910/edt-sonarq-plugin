@@ -493,6 +493,23 @@ public class EdtProblemsTest
     }
 
     @Test
+    public void aRemovalThisVersionCannotDoIsNotForgotten() throws Exception
+    {
+        ProblemJournal journal = new ProblemJournal(node);
+        journal.add(project);
+        SafeStore safe = new SafeStore(() -> new FakeStore(project)
+        {
+            @Override
+            public void removeAll(IProject where)
+            {
+                throw new NoSuchMethodError("removeAll");
+            }
+        });
+        assertFalse(EdtProblems.removeFrom(project, safe, journal));
+        assertTrue(journal.contains(project));
+    }
+
+    @Test
     public void aListenerIsRemovedLaterWhenEdtRefusesAtTheFailure() throws Exception
     {
         FakeStore refusing = new FakeStore(project)

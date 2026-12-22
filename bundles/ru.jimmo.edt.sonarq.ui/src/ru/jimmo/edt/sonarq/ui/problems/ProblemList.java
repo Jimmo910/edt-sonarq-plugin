@@ -25,6 +25,9 @@ final class ProblemList
     static final Comparator<EdtProblem> ORDER = Comparator.comparingInt(EdtProblem::offset)
         .thenComparingInt(EdtProblem::length).thenComparing(EdtProblem::message).thenComparing(EdtProblem::level);
 
+    /** The longest message. The index of EDT refuses too long values and then drops changes of EDT as well. */
+    static final int MAX_MESSAGE = 1_000;
+
     private ProblemList()
     {
     }
@@ -71,6 +74,11 @@ final class ProblemList
     private static Optional<EdtProblem> problemOf(SonarIssue issue, TextOffsets offsets)
     {
         return offsets.locate(issue.line(), issue.range()).map(range -> new EdtProblem(issue.line(), range.start(),
-            range.length(), EdtProblem.Level.of(issue.severity()), IssueMarkers.displayMessage(issue)));
+            range.length(), EdtProblem.Level.of(issue.severity()), shorten(IssueMarkers.displayMessage(issue))));
+    }
+
+    private static String shorten(String message)
+    {
+        return message.length() <= MAX_MESSAGE ? message : message.substring(0, MAX_MESSAGE - 3) + "..."; //$NON-NLS-1$
     }
 }

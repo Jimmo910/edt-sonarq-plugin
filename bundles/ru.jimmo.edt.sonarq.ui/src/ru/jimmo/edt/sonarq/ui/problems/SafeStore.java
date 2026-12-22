@@ -135,10 +135,19 @@ final class SafeStore implements EdtProblemStore
         run(target -> target.write(project, problems));
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws IllegalStateException if this version of EDT cannot do it, so that nobody takes the problems for removed
+     */
     @Override
     public void removeAll(IProject project)
     {
         run(target -> target.removeAll(project));
+        if (!isSupported())
+        {
+            throw new IllegalStateException("This version of EDT cannot remove the issues"); //$NON-NLS-1$
+        }
     }
 
     @Override

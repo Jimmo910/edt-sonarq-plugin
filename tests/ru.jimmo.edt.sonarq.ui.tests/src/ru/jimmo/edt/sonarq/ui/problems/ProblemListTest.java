@@ -102,6 +102,16 @@ public class ProblemListTest
     }
 
     @Test
+    public void aLongMessageIsCut()
+    {
+        String key = "k".repeat(40_000);
+        String message = ProblemList.of(IssueSamples.file("a.bsl", TEXT, IssueSamples.live(key, 1, TEXT)), TEXT)
+            .get(0).message();
+        assertEquals(ProblemList.MAX_MESSAGE, message.length());
+        assertTrue(message.endsWith("..."));
+    }
+
+    @Test
     public void equalProblemsAreShownOnce()
     {
         MergedIssue issue = IssueSamples.live("k", 1, TEXT);
