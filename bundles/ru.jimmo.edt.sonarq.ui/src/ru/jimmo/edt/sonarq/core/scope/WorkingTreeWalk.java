@@ -88,9 +88,10 @@ final class WorkingTreeWalk
         boolean onDisk = walk.getRawMode(DISK) != FileMode.TYPE_MISSING;
         DirCacheIterator index = walk.getTree(INDEX, DirCacheIterator.class);
         DirCacheEntry entry = index != null ? index.getDirCacheEntry() : null;
-        if (entry != null && entry.getStage() != DirCacheEntry.STAGE_0)
+        if (onDisk && entry != null && entry.getStage() != DirCacheEntry.STAGE_0)
         {
-            return Kind.MODIFIED;
+            // In conflict: no hash in the index is that of the file.
+            return committed ? Kind.MODIFIED : Kind.ADDED;
         }
         if (!onDisk && entry != null && entry.isSkipWorkTree())
         {

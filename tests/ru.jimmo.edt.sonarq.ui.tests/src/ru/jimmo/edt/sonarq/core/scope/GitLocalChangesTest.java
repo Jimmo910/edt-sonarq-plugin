@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
+import org.eclipse.jgit.api.MergeResult;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -161,6 +162,40 @@ public class GitLocalChangesTest
         assertEquals(ChangeScope.of(Set.of("moved/b2.bsl", "b.bsl")), untracked.toChangeScope());
         repository.commit();
         assertEquals(untracked.files(), find().files());
+    }
+
+    @Test
+    public void filesLeftOutOfASparseCheckoutAreNotDeleted() throws Exception
+    {
+        repository.write("conf/a.bsl", "of the feature\n");
+        repository.commit();
+        repository.leaveOut(Set.of("conf/a.bsl", "conf/b.bsl"));
+        Files.delete(repository.root().resolve("conf/c.bsl"));
+        assertEquals("only the content in the index counts", Map.of("a.bsl", Kind.MODIFIED, "c.bsl", Kind.DELETED),
+            kinds(find()));
+    }
+
+    @Test
+    public void filesInConflictAreMine() throws Exception
+    {
+        repository.write("conf/a.bsl", "mine\n");
+        repository.write("conf/c.bsl", "mine\n");
+        repository.write("conf/new.bsl", "mine\n");
+        repository.commit();
+        repository.checkout("main");
+        repository.write("conf/a.bsl", "theirs\n");
+        repository.write("conf/c.bsl", "theirs\n");
+        repository.write("conf/new.bsl", "theirs\n");
+        repository.commit();
+        repository.checkout("feature");
+        MergeResult merge = repository.git().merge().include(repository.git().getRepository().resolve("main")).call();
+        assertEquals(MergeResult.MergeStatus.CONFLICTING, merge.getMergeStatus());
+        Files.delete(repository.root().resolve("conf/c.bsl"));
+
+        LocalChanges changes = find();
+
+        assertEquals(Map.of("a.bsl", Kind.MODIFIED, "c.bsl", Kind.DELETED, "new.bsl", Kind.ADDED), kinds(changes));
+        assertEquals("the merge base has no such file", null, changes.files().get("new.bsl").oldPath());
     }
 
     @Test
