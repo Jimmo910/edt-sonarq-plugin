@@ -17,7 +17,7 @@ public enum FailureKind
     UNKNOWN_HOST,
     /** The host is known, but nothing accepts connections there. */
     CONNECTION_REFUSED,
-    /** The call did not complete, headers and body, within the configured timeout. */
+    /** The server stayed silent for the configured timeout, or the whole call took too long. */
     TIMEOUT,
     /** No secure connection could be established, typically because of an untrusted certificate. */
     TLS,

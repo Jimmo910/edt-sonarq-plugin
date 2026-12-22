@@ -51,9 +51,11 @@ import ru.jimmo.edt.sonarq.core.model.IssuesPage;
  * one per connection configuration - and released through {@link #close()} rather than left to the garbage
  * collector.
  *
- * <p>One API call - headers, body, the authentication fallback and the retries together - never takes longer
- * than the connection timeout, and is aborted earlier when the monitor bound by {@link RequestCancellation}
- * is cancelled or the calling thread is interrupted. Only {@link #validateToken()} may need two such periods.
+ * <p>The connection timeout limits how long the server may stay silent: before the response headers, and
+ * then between two chunks of the body. A large answer over a slow link may therefore take longer than the
+ * timeout. One API call as a whole - with its authentication fallback and retries - is limited to
+ * {@value #CALL_LIMIT_FACTOR} timeouts, so a server that trickles cannot hold a job forever. A call is aborted
+ * earlier when the monitor bound by {@link RequestCancellation} is cancelled or the thread is interrupted.
  */
 public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 {
@@ -61,6 +63,9 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 
     /** How often a waiting call looks at its monitor. */
     private static final long POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+
+    /** The longest one API call may take, in connection timeouts. */
+    private static final int CALL_LIMIT_FACTOR = 10;
 
     private static final int MAX_RETRIES = 2;
 
@@ -75,6 +80,7 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 
     private final SonarConnection connection;
     private final HttpClient http;
+    private final Duration callLimit;
     private volatile boolean useBasicAuth;
     private volatile boolean closed;
 
@@ -85,8 +91,20 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
      */
     public SonarHttpClient(SonarConnection connection)
     {
+        this(connection, Duration.ofSeconds(connection.timeoutSeconds()).multipliedBy(CALL_LIMIT_FACTOR));
+    }
+
+    /**
+     * Creates a client with an explicit limit for a whole API call; lets the tests keep it short.
+     *
+     * @param connection the connection settings, not {@code null}
+     * @param callLimit the longest one API call may take, not {@code null}
+     */
+    SonarHttpClient(SonarConnection connection, Duration callLimit)
+    {
         this.connection = connection;
         this.http = newHttpClient(connection);
+        this.callLimit = callLimit;
     }
 
     /**
@@ -121,7 +139,7 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
      * <p>Uses {@link HttpClient#shutdownNow()} rather than {@link HttpClient#close()}: {@code close()} blocks
      * until every in-flight exchange finishes, which would let a hung server stall whoever is disposing the
      * client (a preference page being closed, or the plug-in stopping). Idempotent; the instance must not be
-     * used afterwards. Per-call deadlines and job cancellation are unaffected - this is a teardown call,
+     * used afterwards. Timeouts and job cancellation are unaffected - this is a teardown call,
      * never made while the client is still an active refresh's client (see {@link SonarHttpClients}).
      */
     @Override
@@ -161,6 +179,8 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
      * request without credentials {@code valid} does not describe any token: it is {@code true} when the
      * server allows anonymous access and {@code false} when it forces authentication. No credentials are sent
      * when the token is empty, so the caller has to read the result that way.
+     *
+     * <p>Makes up to two API calls, each with its own limit.
      *
      * @return {@code true} if the token - or, for an empty token, anonymous access - is accepted
      * @throws SonarServerException if the call fails, or a redirect to another server dropped the token
@@ -302,7 +322,7 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
 
     private long newDeadline()
     {
-        return System.nanoTime() + TimeUnit.SECONDS.toNanos(connection.timeoutSeconds());
+        return System.nanoTime() + callLimit.toNanos();
     }
 
     private HttpResponse<String> sendWithRetries(URI uri, boolean basicAuth, long deadline)
@@ -375,7 +395,7 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     }
 
     /**
-     * Sends one request and waits for the whole answer.
+     * Sends one request and waits for the whole answer, as long as the server keeps sending it.
      *
      * <p>Asynchronously, because neither the request timeout of the JDK client, which ends with the response
      * headers, nor its blocking {@code send} can be told to stop when a body stalls or a monitor is cancelled.
@@ -384,23 +404,32 @@ public final class SonarHttpClient implements ISonarServerClient, AutoCloseable
     {
         HttpRequest request = newRequest(uri, basicAuth);
         RequestCancellation.check();
+        long timeout = TimeUnit.SECONDS.toNanos(connection.timeoutSeconds());
+        ActivityTracker activity = new ActivityTracker();
         CompletableFuture<HttpResponse<String>> future =
-            http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            http.sendAsync(request, activity.track(HttpResponse.BodyHandlers.ofString()));
         try
         {
             while (true)
             {
                 RequestCancellation.check();
-                long left = deadline - System.nanoTime();
-                if (left <= 0)
+                long idleLeft = timeout - activity.idleNanos();
+                if (idleLeft <= 0)
                 {
                     throw new SonarServerException(FailureKind.TIMEOUT,
-                        "No complete answer within " + connection.timeoutSeconds() //$NON-NLS-1$
+                        "Nothing received for " + connection.timeoutSeconds() //$NON-NLS-1$
                             + " s: " + uri, null); //$NON-NLS-1$
+                }
+                long callLeft = deadline - System.nanoTime();
+                if (callLeft <= 0)
+                {
+                    throw new SonarServerException(FailureKind.TIMEOUT,
+                        "No complete answer within " + callLimit.toSeconds() + " s: " + uri, //$NON-NLS-1$ //$NON-NLS-2$
+                        null);
                 }
                 try
                 {
-                    return future.get(Math.min(left, POLL_NANOS), TimeUnit.NANOSECONDS);
+                    return future.get(Math.min(POLL_NANOS, Math.min(idleLeft, callLeft)), TimeUnit.NANOSECONDS);
                 }
                 catch (TimeoutException e)
                 {

@@ -81,6 +81,28 @@ public final class StubSonarServer implements AutoCloseable
         hang();
     }
 
+    /** Sends a body as separate chunks with a pause before each of them. */
+    public static void answerSlowly(HttpExchange exchange, Iterable<String> chunks, long pauseMillis)
+        throws IOException
+    {
+        exchange.sendResponseHeaders(200, 0);
+        for (String chunk : chunks)
+        {
+            try
+            {
+                Thread.sleep(pauseMillis);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            exchange.getResponseBody().write(chunk.getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+        }
+        exchange.close();
+    }
+
     /** Blocks the calling handler until the server is closed. */
     public void hang()
     {

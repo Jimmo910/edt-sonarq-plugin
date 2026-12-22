@@ -19,9 +19,13 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpConnectTimeoutException;
 import java.nio.channels.UnresolvedAddressException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,7 +90,7 @@ public class SonarHttpClientFailureTest
 
     /** The JDK request timeout ends with the headers, so a body that stalled used to hang the job forever. */
     @Test(timeout = TEST_TIMEOUT_MILLIS)
-    public void deadlineCoversABodyThatStalls()
+    public void timeoutCoversABodyThatStalls()
     {
         server.stall(LANGUAGES);
         long start = System.nanoTime();
@@ -95,10 +99,52 @@ public class SonarHttpClientFailureTest
     }
 
     @Test(timeout = TEST_TIMEOUT_MILLIS)
-    public void deadlineCoversMissingHeaders()
+    public void timeoutCoversMissingHeaders()
     {
         server.on(LANGUAGES, exchange -> server.hang());
         assertEquals(FailureKind.TIMEOUT, failureOf(client(server.url(), 1)).getKind());
+    }
+
+    /** A large page over a slow link is healthy as long as data keeps arriving. */
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void aBodyThatKeepsArrivingMayTakeLongerThanTheTimeout() throws Exception
+    {
+        List<String> chunks = new ArrayList<>(Collections.nCopies(8, " "));
+        chunks.add("{\"languages\":[{\"key\":\"bsl\"}]}");
+        server.on(LANGUAGES, exchange -> StubSonarServer.answerSlowly(exchange, chunks, 300));
+        long start = System.nanoTime();
+        try (SonarHttpClient client = client(server.url(), 2))
+        {
+            assertEquals(Set.of("bsl"), client.serverLanguages());
+        }
+        assertTrue("the answer must outlast the timeout", millisSince(start) > 2_000);
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void aTricklingBodyIsStoppedByTheCallLimit()
+    {
+        server.on(LANGUAGES,
+            exchange -> StubSonarServer.answerSlowly(exchange, Collections.nCopies(1_000, " "), 50));
+        long start = System.nanoTime();
+        assertEquals(FailureKind.TIMEOUT, failureOf(limitedClient(Duration.ofSeconds(1))).getKind());
+        assertTrue(millisSince(start) < 1_000 + PROMPT_MILLIS);
+    }
+
+    @Test(timeout = TEST_TIMEOUT_MILLIS)
+    public void aRetryThatDoesNotFitInTheCallLimitIsNotMade()
+    {
+        server.on(LANGUAGES, exchange ->
+        {
+            exchange.getResponseHeaders().add("Retry-After", "4");
+            StubSonarServer.answer(exchange, 503, "");
+        });
+        assertEquals(503, failureOf(limitedClient(Duration.ofSeconds(3))).getStatusCode());
+        assertEquals(1, server.requests().size());
+    }
+
+    private SonarHttpClient limitedClient(Duration callLimit)
+    {
+        return new SonarHttpClient(SonarConnection.of(server.url(), "secret-token", 30), callLimit);
     }
 
     @Test(timeout = TEST_TIMEOUT_MILLIS)

@@ -142,7 +142,8 @@ Also in the view:
   in the secure storage (including ones for URLs you no longer use) and removes only the
   entries you tick, after a confirmation. The storage is shared by every workspace of the
   installation, so nothing is ever pruned automatically.
-- **Timeout (seconds)** — the HTTP request timeout.
+- **Timeout (seconds)** — how long to wait while the server is silent. A download goes on as long as
+  data keeps arriving, but one request never takes longer than ten timeouts.
 - **Test Connection** verifies the URL and token and reports the server version.
 
 
