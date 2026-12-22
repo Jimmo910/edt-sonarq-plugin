@@ -45,3 +45,10 @@ jobs:
           path: repositories/ru.jimmo.edt.sonarq.repository/target/ru.jimmo.edt.sonarq.repository.zip
           if-no-files-found: error
           retention-days: 7
+
+  version:
+    name: Version is the same in all files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/version.py check
