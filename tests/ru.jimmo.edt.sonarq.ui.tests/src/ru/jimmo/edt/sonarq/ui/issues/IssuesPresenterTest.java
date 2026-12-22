@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.junit.After;
 import org.junit.Before;
@@ -827,6 +828,44 @@ public class IssuesPresenterTest
         BannerModel banner = mine(Samples.input().withConnection(connection)).banner();
         assertEquals("Проект на сервере ещё не анализировался.", banner.title());
         assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS), commands(banner.actions()));
+    }
+
+    @Test
+    public void aMergeRequestAloneDoesNotMakeTheProjectClean()
+    {
+        ViewInput alone = Samples.input().withSnapshot(layers(LayerStatus.NOT_LOADED, Samples.loaded(0)));
+        assertNotCleanProject(alone);
+        assertNotCleanProject(alone.withConnection(ConnectionStatus.failed(Kind.NOT_ANALYSED, "x")));
+
+        ViewInput both = Samples.input().withSnapshot(layers(Samples.loaded(0), Samples.loaded(0)));
+        assertEquals("В проекте замечаний нет", presenter.present(both, WHOLE).page().title());
+        assertEquals("Весь проект 0", presenter.present(both, WHOLE).tabs().getLast().label());
+    }
+
+    @Test
+    public void anOutdatedEmptyListDoesNotMakeTheProjectClean()
+    {
+        LayerStatus old = new LayerStatus("main", "1", "abc", Completeness.COMPLETE, Completeness.COMPLETE, true, 0, 0,
+            Samples.LOADED);
+        ViewInput input = Samples.input().withSnapshot(layers(old, LayerStatus.NOT_LOADED));
+        assertNotCleanProject(input.withConnection(ConnectionStatus.failed(Kind.UNREACHABLE, "x")));
+        assertNotCleanProject(input.withConnection(ConnectionStatus.WITHOUT_SERVER));
+        ViewInput changed = input.withConnection(ConnectionStatus.WITHOUT_SERVER).withLive(LiveStatus.DISABLED)
+            .withChanges(ChangeScope.of(Set.of(Samples.ORDERS)));
+        assertEquals("Проверка не закончена", mine(changed).page().title());
+    }
+
+    private static ProjectIssuesSnapshot layers(LayerStatus baseline, LayerStatus mergeRequest)
+    {
+        return new ProjectIssuesSnapshot(1, new TreeMap<>(), List.of(), baseline, mergeRequest);
+    }
+
+    private void assertNotCleanProject(ViewInput input)
+    {
+        ViewModel model = presenter.present(input, WHOLE);
+        assertFalse(model.page().title(), model.page().title().endsWith("замечаний нет"));
+        assertEquals("no zero either", "Весь проект", model.tabs().getLast().label());
+        assertFalse(model.status(), model.status().contains("Во всём проекте"));
     }
 
     @Test

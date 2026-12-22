@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
 
 /**
@@ -294,11 +295,22 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     }
 
     /**
-     * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
+     * @return whether the silence of the full list means that there are no issues: it has the list of the branch, or
+     *     of the check of the whole project, not only that of a merge request; and it is not an empty one that a later
+     *     failure or another checkout has made outdated
+     */
+    boolean provesClean()
+    {
+        LayerStatus branch = issues().baseline();
+        return branch.isLoaded() && (branch.loaded() > 0 || !branch.stale());
+    }
+
+    /**
+     * @return whether the list of a server is expected but proves nothing, so that nothing can be called clean
      */
     boolean lacksList()
     {
-        return !hasList() && !withoutServer();
+        return !provesClean() && !withoutServer();
     }
 
     /**

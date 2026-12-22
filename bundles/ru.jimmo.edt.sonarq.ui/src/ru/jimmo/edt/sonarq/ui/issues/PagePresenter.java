@@ -261,7 +261,8 @@ final class PagePresenter
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ProjectServerClean, false);
         }
-        if (unproven == null && input.withoutServer() && (!isComplete(input) || !input.unchecked().isEmpty()))
+        if (unproven == null && input.withoutServer()
+            && (!input.provesClean() || !isComplete(input) || !input.unchecked().isEmpty()))
         {
             unproven = PageModel.insteadOfRows(IssuesMessages.Page_ProjectPartlyChecked, lines(incomplete(input)),
                 ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
@@ -280,7 +281,8 @@ final class PagePresenter
         String title = switch (input.listSource())
         {
             case SERVER -> serverTitle;
-            case CHECK -> IssuesMessages.Page_CheckClean;
+            // An outdated empty check says nothing.
+            case CHECK -> input.provesClean() ? IssuesMessages.Page_CheckClean : IssuesMessages.Page_NotFinished;
             case NONE, UNCHECKED -> IssuesMessages.Page_NotFinished;
         };
         List<ViewAction> actions = new ArrayList<>();

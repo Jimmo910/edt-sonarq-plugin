@@ -174,9 +174,9 @@ public final class IssuesPresenter
         return switch (tab)
         {
             case OPEN_MODULE -> input.openFile() != null
-                && (input.hasList() || input.isCheckedLive(input.openFile()));
+                && (input.provesClean() || input.isCheckedLive(input.openFile()));
             case MY_CHANGES -> true;
-            case WHOLE_PROJECT -> input.hasList();
+            case WHOLE_PROJECT -> input.provesClean();
         };
     }
 
@@ -223,7 +223,7 @@ public final class IssuesPresenter
         else if (parts.getFirst().isEmpty() && input.listSource() != ListSource.UNCHECKED)
         {
             int total = input.issues().whole(input.changes()).counts().total();
-            parts.add(total > 0 || coverage.full() && input.hasList()
+            parts.add(total > 0 || coverage.full() && input.provesClean()
                 ? IssuesMessages.format(IssuesMessages.Status_Whole, issues(total)) : ""); //$NON-NLS-1$
         }
         if (input.listSource() == ListSource.UNCHECKED
