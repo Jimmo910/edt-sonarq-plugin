@@ -128,11 +128,23 @@ public final class IssuesPresenter
         for (IssuesTab tab : IssuesTab.values())
         {
             IssueProjection projection = projection(input, tab);
-            boolean known = projection.known() && (tab != IssuesTab.OPEN_MODULE || input.openFile() != null);
+            boolean known = projection.known() && (projection.counts().total() > 0 || isResult(input, tab));
             tabs.add(new TabModel(tab, title(tab), shortTitle(tab),
                 known ? projection.counts().total() : TabModel.UNKNOWN, tab == selected));
         }
         return tabs;
+    }
+
+    /** Tells whether zero issues in a tab are a result, and not the lack of one. */
+    private static boolean isResult(ViewInput input, IssuesTab tab)
+    {
+        return switch (tab)
+        {
+            case OPEN_MODULE -> input.openFile() != null
+                && (input.hasList() || input.isCheckedLive(input.openFile()));
+            case MY_CHANGES -> true;
+            case WHOLE_PROJECT -> input.hasList();
+        };
     }
 
     private static String title(IssuesTab tab)
@@ -173,19 +185,25 @@ public final class IssuesPresenter
             boolean clean = coverage.full() && !input.lacksList();
             parts.add(mine.counts().total() > 0 || clean ? mineInWords(input, mine) : ""); //$NON-NLS-1$
             // In a narrow panel there is room for only one of the two.
-            parts.add(brief && !coverage.full() ? "" : fixedInWords(input, mine, coverage, brief)); //$NON-NLS-1$
+            parts.add(brief && !coverage.full() ? "" : fixedInWords(input, mine, brief)); //$NON-NLS-1$
         }
-        else if (parts.getFirst().isEmpty())
+        else if (parts.getFirst().isEmpty() && input.listSource() != ListSource.UNCHECKED)
         {
             int total = input.issues().whole(input.changes()).counts().total();
-            parts.add(total > 0 || coverage.full()
+            parts.add(total > 0 || coverage.full() && input.hasList()
                 ? IssuesMessages.format(IssuesMessages.Status_Whole, issues(total)) : ""); //$NON-NLS-1$
+        }
+        if (input.listSource() == ListSource.UNCHECKED
+            && (!mine.known() || choices.tab() == IssuesTab.WHOLE_PROJECT))
+        {
+            parts.add(IssuesMessages.Status_ProjectUnchecked);
         }
         parts.add(coverage.note(brief));
         if (!brief)
         {
             parts.add(input.live().kind() == LiveStatus.Kind.READY ? PagePresenter.sentence(input.live().note())
                 : ""); //$NON-NLS-1$
+            parts.add(input.editedOnly() ? PagePresenter.editedOnly(input) : ""); //$NON-NLS-1$
             parts.add(PagePresenter.sentence(input.scopeNote()));
         }
         parts.removeIf(String::isEmpty);
@@ -224,11 +242,10 @@ public final class IssuesPresenter
     }
 
     /** Counts only what a current result confirms: an outdated one may be wrong about the present text. */
-    private static String fixedInWords(ViewInput input, IssueProjection mine, Coverage coverage, boolean brief)
+    private static String fixedInWords(ViewInput input, IssueProjection mine, boolean brief)
     {
         int fixed = mine.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
-        boolean checked = coverage.full() && input.live().kind() != LiveStatus.Kind.DISABLED;
-        return !input.hasList() || fixed == 0 && !checked ? "" //$NON-NLS-1$
+        return !input.hasList() || fixed == 0 ? "" //$NON-NLS-1$
             : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }
 

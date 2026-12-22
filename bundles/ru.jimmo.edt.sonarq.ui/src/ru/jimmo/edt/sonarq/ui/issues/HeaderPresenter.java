@@ -84,7 +84,7 @@ final class HeaderPresenter
         }
         if (input.connection().kind() == ConnectionStatus.Kind.SEARCHING)
         {
-            return new State(Dot.BUSY, IssuesMessages.Page_Searching, IssuesMessages.Page_Searching);
+            return new State(Dot.BUSY, IssuesMessages.State_Searching, IssuesMessages.State_Searching);
         }
         if (!input.hasList())
         {

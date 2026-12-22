@@ -25,7 +25,7 @@ import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
  * @param snapshot the issues, or {@code null} when nothing was loaded
  * @param openFile the project-relative path of the module in the active editor, or {@code null}
  * @param changes the files the user changed, not {@code null}
- * @param changesProblem why {@code changes} are unknown, not {@code null}
+ * @param changesProblem why {@code changes} are unknown, or known only for this session; not {@code null}
  * @param connection the state of the connection, not {@code null}
  * @param live the state of the live analysis, not {@code null}
  * @param progress the progress of the running refresh, or {@code null} when none is running
@@ -115,6 +115,17 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withUnknownChanges(ChangesProblem problem)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, ChangeScope.unknown(), problem,
+            connection, live, progress, scopeNote, notice, uncovered);
+    }
+
+    /**
+     * @param paths the modules changed in this session, not {@code null}
+     * @param problem why the other changes are not known, not {@code null}
+     * @return the changed copy, never {@code null}
+     */
+    public ViewInput withEditedOnly(Set<String> paths, ChangesProblem problem)
+    {
+        return new ViewInput(project, projects, scope, scopes, snapshot, openFile, ChangeScope.of(paths), problem,
             connection, live, progress, scopeNote, notice, uncovered);
     }
 
@@ -215,6 +226,14 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     }
 
     /**
+     * @return whether only the changes of this session are known
+     */
+    boolean editedOnly()
+    {
+        return changes.known() && changesProblem != ChangesProblem.NONE;
+    }
+
+    /**
      * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
      */
     boolean lacksList()
@@ -237,7 +256,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     {
         if (!hasList())
         {
-            return ListSource.NONE;
+            return withoutServer() ? ListSource.UNCHECKED : ListSource.NONE;
         }
         return withoutServer() ? ListSource.CHECK : ListSource.SERVER;
     }

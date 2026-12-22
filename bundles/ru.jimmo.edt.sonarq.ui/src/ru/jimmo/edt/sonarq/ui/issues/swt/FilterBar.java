@@ -21,6 +21,7 @@ import org.eclipse.swt.widgets.Text;
 
 import ru.jimmo.edt.sonarq.ui.issues.ChipModel;
 import ru.jimmo.edt.sonarq.ui.issues.FilterPlan;
+import ru.jimmo.edt.sonarq.ui.issues.FilterPlan.ChipForm;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesMessages;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
@@ -180,8 +181,9 @@ final class FilterBar extends Composite
             button.setTexts(title + ' ' + chip.count(), String.valueOf(chip.count()));
             button.setAccessibleName(title + ' ' + chip.count());
             button.setChosen(chip.enabled());
-            button.setToolTipText(IssuesMessages
-                .format(chip.enabled() ? IssuesMessages.Severity_Hide : IssuesMessages.Severity_Show, title));
+            button.setToolTipText(IssuesMessages.format(
+                chip.enabled() ? IssuesMessages.Severity_Hide : IssuesMessages.Severity_Show,
+                title + ' ' + chip.count()));
         }
         grouping = newGrouping;
         groupings.setTexts(title(grouping), ""); //$NON-NLS-1$
@@ -274,7 +276,7 @@ final class FilterBar extends Composite
         private FilterPlan plan(int width)
         {
             return FilterPlan.compute(width,
-                new FilterPlan.Needs(tabsWidth(false) + GAP, right(false), right(true)));
+                new FilterPlan.Needs(tabsWidth(false) + GAP, right(ChipForm.NAMES), right(ChipForm.COUNTS)));
         }
 
         private int tabsWidth(boolean brief)
@@ -294,10 +296,15 @@ final class FilterBar extends Composite
             return controls;
         }
 
-        private int right(boolean brief)
+        private int right(ChipForm form)
         {
-            return rightControls().stream()
-                .mapToInt(control -> control.widthOf(brief || control == details) + GAP).sum();
+            return rightControls().stream().mapToInt(control -> widthOf(control, form) + GAP).sum();
+        }
+
+        private int widthOf(FlatButton control, ChipForm form)
+        {
+            return form == ChipForm.ICONS && chips.containsValue(control) ? control.iconWidth()
+                : control.widthOf(form != ChipForm.NAMES || control == details);
         }
 
         @Override
@@ -316,9 +323,9 @@ final class FilterBar extends Composite
             int x = area.width - MARGIN;
             for (FlatButton control : rightControls().reversed())
             {
-                boolean brief = plan.shortChips() || control == details;
-                control.setShortForm(brief);
-                int needed = control.widthOf(brief);
+                control.setShortForm(plan.chips() != ChipForm.NAMES || control == details);
+                control.setIconOnly(plan.chips() == ChipForm.ICONS && chips.containsValue(control));
+                int needed = widthOf(control, plan.chips());
                 x -= needed;
                 control.setBounds(x, last + (height - control.height()) / 2, needed, control.height());
                 x -= GAP;
