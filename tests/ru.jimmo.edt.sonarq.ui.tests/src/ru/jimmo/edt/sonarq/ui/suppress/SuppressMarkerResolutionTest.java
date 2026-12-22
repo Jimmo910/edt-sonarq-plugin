@@ -38,20 +38,8 @@ import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
-import ru.jimmo.edt.sonarq.ui.markers.MarkerSyncJob;
-import ru.jimmo.edt.sonarq.ui.resources.IssueAnchors;
-import ru.jimmo.edt.sonarq.ui.views.IssueEntry;
 
-/**
- * Tests the Problems-view quick fix on its own, the way it runs when the SonarQube Issues view is closed or
- * bound to another project: headless, with no workbench at all, so {@code SuppressMarkerResolution} takes the
- * file-buffer path and its view notification is a no-op.
- *
- * <p>That is the configuration the markers have to survive by themselves. They outlive the view - the
- * background auto-sync creates them for every configured project, and closing the view does not delete them -
- * so before the renumbering was done on the markers themselves, a second quick fix in the same file wrapped
- * the code two lines above the flagged one and committed it straight to disk, unguarded and with no undo.
- */
+/** Tests the quick fix of the Problems view without a workbench, so it changes the file through a buffer. */
 public class SuppressMarkerResolutionTest
 {
     private static final String RELATIVE_PATH = "src/Module.bsl";
@@ -193,46 +181,22 @@ public class SuppressMarkerResolutionTest
     }
 
     /**
-     * The whole path, as it runs in production: the marker synchronization fingerprints the flagged lines
-     * and stores the fingerprints on the markers, and the quick fix verifies its line against them.
-     *
-     * <p>The scenario is the one no amount of renumbering could fix. One suppression grows the file by two
-     * lines; a server-mode refresh then re-synchronizes the markers from the line numbers SonarQube recorded
-     * at its last analysis, which know nothing about that edit - so the second marker is back on its pre-edit
-     * line 20, two lines above its own statement. The carried anchor is what makes the second quick fix wrap
+     * The markers may still have the lines from before the last edit. The anchor makes the quick fix wrap
      * {@code L20;} anyway, instead of {@code L18;}.
      */
     @Test
-    public void quickFixFollowsTheAnchorTheMarkerSyncStoredAfterARefreshRestoredPreEditLines() throws Exception
+    public void quickFixFollowsTheAnchorWhenTheMarkerHasAnOldLine() throws Exception
     {
-        syncMarkers(issue("k1", "R1", 10), issue("k2", "R2", 20));
+        writeMarkers(issue("k1", "R1", 10), issue("k2", "R2", 20));
 
         new SuppressMarkerResolution("R1").run(markerOf("k1"));
-        // The refresh: the same pre-edit line numbers, re-synchronized onto the already-edited file.
-        syncMarkers(issue("k1", "R1", 10), issue("k2", "R2", 20));
-        assertEquals("the refresh restored the pre-edit line number", 20,
+        writeMarkers(issue("k1", "R1", 10), issue("k2", "R2", 20));
+        assertEquals("the line from before the edit", 20,
             markerOf("k2").getAttribute(IMarker.LINE_NUMBER, -1));
 
         new SuppressMarkerResolution("R2").run(markerOf("k2"));
 
         assertEquals(expected(Map.of(10, "R1", 20, "R2")), onDisk());
-    }
-
-    /**
-     * The marker sync stores the multi-level anchor of the line the issue was reported on, and it survives
-     * the round trip through the marker attribute unchanged - that attribute is the only carrier the
-     * Problems-view quick fix has.
-     */
-    @Test
-    public void markerSyncStoresTheAnchorOfTheFlaggedLine() throws Exception
-    {
-        syncMarkers(issue("k1", "R1", 10));
-
-        String stored = markerOf("k1").getAttribute(IssueMarkers.ATTR_LINE_ANCHOR, "");
-
-        assertEquals(LineAnchor.of(new Document(source()), 10), stored);
-        assertTrue(stored, stored.startsWith("v3:"));
-        assertEquals(10, LineAnchor.resolveLine(new Document(source()), 10, stored));
     }
 
     /**
@@ -250,22 +214,6 @@ public class SuppressMarkerResolutionTest
 
         assertTrue("a refused quick fix must not resolve the marker", stale.exists());
         assertEquals(untouched, onDisk());
-    }
-
-    /**
-     * The identity handed to the issues view is the marker's project together with its issue key. Two
-     * projects that hold the same relative module path produce equal local-analysis keys, so the key alone
-     * would let a quick fix here renumber the snapshot of a view showing the other project.
-     */
-    @Test
-    public void theViewNotificationCarriesTheMarkersProject() throws Exception
-    {
-        syncMarkers(issue("k1", "R1", 10));
-
-        SuppressedIssue suppressed = SuppressedIssue.of(markerOf("k1"));
-
-        assertEquals(project, suppressed.project());
-        assertEquals("k1", suppressed.issueKey());
     }
 
     /**
@@ -315,24 +263,18 @@ public class SuppressMarkerResolutionTest
     }
 
     /**
-     * Runs a marker synchronization exactly as the issues view and the background auto-sync do, and waits
-     * for it: the job is what fingerprints the lines.
-     *
-     * @param issues the issues to materialize as markers
-     * @throws InterruptedException when the wait is interrupted
+     * Writes the markers as {@code MarkerProjector} does: with the anchor of the verified line and the line the
+     * issue has.
      */
-    private void syncMarkers(SonarIssue... issues) throws InterruptedException
+    private void writeMarkers(SonarIssue... issues) throws CoreException, IOException
     {
-        List<IssueEntry> mapped = List.of(issues).stream()
-            .map(issue -> new IssueEntry(issue, RELATIVE_PATH))
-            .toList();
-        // Anchored before the synchronization, exactly as production does it: the refresh job reconciles a
-        // snapshot once and both the issues view and the marker sync consume the result (see
-        // ru.jimmo.edt.sonarq.ui.views.RefreshIssuesJob). The marker sync itself no longer anchors anything.
-        List<IssueEntry> entries = IssueAnchors.anchor(project, mapped);
-        MarkerSyncJob job = new MarkerSyncJob(project, () -> entries);
-        job.schedule();
-        job.join();
+        file.deleteMarkers(IssueMarkers.MARKER_TYPE, true, IResource.DEPTH_ZERO);
+        for (SonarIssue issue : issues)
+        {
+            IMarker marker = file.createMarker(IssueMarkers.MARKER_TYPE);
+            String anchor = LineAnchor.of(new Document(source()), issue.line());
+            marker.setAttributes(IssueMarkers.attributesOf(issue.withAnchor(anchor), null, null));
+        }
     }
 
     /**

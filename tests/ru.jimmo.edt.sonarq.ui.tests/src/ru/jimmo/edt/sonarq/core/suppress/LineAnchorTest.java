@@ -148,8 +148,6 @@ public class LineAnchorTest
 
         assertEquals(LineAnchor.NO_ANCHOR, LineAnchor.resolveLine(document, 2, LineAnchor.NONE));
         assertFalse(LineAnchor.isResolved(LineAnchor.NO_ANCHOR));
-        assertFalse("an issue with no anchor is not 'findable' either",
-            LineAnchor.isFindable(LineAnchor.NO_ANCHOR));
     }
 
     /** The everyday case: nothing moved, everything around the line is where it was. */
@@ -420,7 +418,6 @@ public class LineAnchorTest
         IDocument document = document("L1;", "L2;", "L3;");
 
         assertEquals(LineAnchor.NOT_FOUND, LineAnchor.resolveLine(document, 2, LineAnchor.of("gone;")));
-        assertFalse(LineAnchor.isFindable(LineAnchor.NOT_FOUND));
     }
 
     /** A file that shrank leaves the recorded number outside the document; the search must still work. */
@@ -430,20 +427,6 @@ public class LineAnchorTest
         IDocument document = document("L1;", "target;", "L3;");
 
         assertEquals(2, LineAnchor.resolveLine(document, 12, LineAnchor.of("target;")));
-    }
-
-    /**
-     * A refusal that still found the anchored code is not a reason to throw the anchor away: the code is
-     * there, and re-fingerprinting whatever line the server named would replace a checkable anchor with a
-     * confident one nobody verified (see {@code IssueAnchors}).
-     */
-    @Test
-    public void findabilityIsNotTheSameQuestionAsResolvability()
-    {
-        assertTrue(LineAnchor.isFindable(LineAnchor.AMBIGUOUS));
-        assertTrue(LineAnchor.isFindable(LineAnchor.WEAK_EVIDENCE));
-        assertTrue(LineAnchor.isFindable(7));
-        assertFalse(LineAnchor.isFindable(LineAnchor.NOT_FOUND));
     }
 
     /**

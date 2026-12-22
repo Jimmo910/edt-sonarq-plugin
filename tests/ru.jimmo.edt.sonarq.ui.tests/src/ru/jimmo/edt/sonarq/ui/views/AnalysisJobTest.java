@@ -51,9 +51,6 @@ import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
-import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
@@ -152,18 +149,6 @@ public class AnalysisJobTest
             }
             return branchesFromTheSecondCall != null && listedProjects.size() > 1 ? branchesFromTheSecondCall
                 : branches;
-        }
-
-        @Override
-        public IssuesPage searchIssuesPage(IssueQuery query, int page)
-        {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public List<ComponentInfo> searchProjects(String namePart)
-        {
-            throw new UnsupportedOperationException();
         }
     }
 

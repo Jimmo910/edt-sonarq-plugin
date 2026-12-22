@@ -7,107 +7,81 @@
 package ru.jimmo.edt.sonarq.ui.views;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Platform;
-import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
-import org.eclipse.ui.IEditorPart;
+import org.eclipse.jface.text.IRegion;
+import org.eclipse.jface.text.Region;
 import org.eclipse.ui.IWorkbenchPage;
-import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.ui.editors.IssueActions;
 import ru.jimmo.edt.sonarq.ui.editors.TextEditors;
+import ru.jimmo.edt.sonarq.ui.issues.IssueList.Position;
+import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
+import ru.jimmo.edt.sonarq.ui.markers.TextOffsets;
 import ru.jimmo.edt.sonarq.ui.resources.WorkspaceFiles;
 
-/** Opens the module editor at the issue line. */
-public final class IssueNavigation
+/** Opens modules at the places of issues. Must be used in the UI thread. */
+final class IssueNavigation
 {
     private IssueNavigation()
     {
     }
 
-    /** What {@link IssueNavigation#open} did, so the caller can tell the user why nothing opened. */
-    public enum OpenOutcome
-    {
-        /** The editor was opened (and the issue line revealed, when the editor is a text editor). */
-        OPENED,
-
-        /** The issue maps to no file in the project, or to a path that does not exist on disk. */
-        FILE_UNAVAILABLE,
-
-        /** The file exists but the editor refused to open; the failure has been logged. */
-        EDITOR_FAILED
-    }
-
     /**
-     * Opens the file of the issue in an editor and reveals the issue line.
+     * Opens the module of an issue and selects its code.
      *
-     * <p>A file that exists on disk but is not in the resource tree yet - written behind the workspace's
-     * back, e.g. by a git checkout run outside EDT - is refreshed into it first (see
-     * {@link WorkspaceFiles#existsAfterRefresh}) rather than reported as missing. That reconciliation used to
-     * happen only as a side effect of marker synchronization, so with the <em>Show issues in the standard
-     * Problems view</em> preference off, double-clicking such an issue did nothing at all (review minor M11).
-     *
-     * @param page the active workbench page, not {@code null}
-     * @param project the project the issue belongs to, not {@code null}
-     * @param entry the issue entry, not {@code null}
-     * @return what happened, never {@code null}
+     * @param page the page to open the editor in, not {@code null}
+     * @param file the file of the issue, not {@code null}
+     * @param issue the issue, not {@code null}
+     * @return whether an editor was opened; {@code false} when the file does not exist or no editor could open it
      */
-    public static OpenOutcome open(IWorkbenchPage page, IProject project, IssueEntry entry)
+    static boolean open(IWorkbenchPage page, IFile file, MergedIssue issue)
     {
-        if (entry.relativePath() == null)
-        {
-            return OpenOutcome.FILE_UNAVAILABLE;
-        }
-        IFile file = project.getFile(new Path(entry.relativePath()));
         try
         {
+            // A file written outside of EDT may not be known to the workspace yet.
             if (!WorkspaceFiles.existsAfterRefresh(file))
             {
-                return OpenOutcome.FILE_UNAVAILABLE;
+                return false;
             }
-            IEditorPart editor = IDE.openEditor(page, file, true);
-            revealLine(editor, entry.issue().line());
-            return OpenOutcome.OPENED;
-        }
-        catch (PartInitException e)
-        {
-            Platform.getLog(IssueNavigation.class).warn(e.getMessage(), e);
-            return OpenOutcome.EDITOR_FAILED;
+            ITextEditor editor = TextEditors.of(IDE.openEditor(page, file, true));
+            IDocument document = editor != null
+                ? editor.getDocumentProvider().getDocument(editor.getEditorInput()) : null;
+            if (document != null)
+            {
+                IRegion region = placeOf(document, IssueActions.placeInEditor(file, issue), issue);
+                editor.selectAndReveal(region.getOffset(), region.getLength());
+            }
+            return true;
         }
         catch (CoreException e)
         {
-            // The refresh failed (the project closed underneath us, the path is not accessible): the file
-            // cannot be shown, which is what the caller reports - the cause goes to the log.
             Platform.getLog(IssueNavigation.class).warn(e.getMessage(), e);
-            return OpenOutcome.FILE_UNAVAILABLE;
+            return false;
         }
     }
 
-    private static void revealLine(IEditorPart editor, int line)
+    /**
+     * Finds the code of an issue: where its annotation moved with the edits, else where the issue says it is.
+     *
+     * @param document the text of the module, not {@code null}
+     * @param annotation the place of the annotation, or {@code null} when there is none
+     * @param issue the issue, not {@code null}
+     * @return the code, the beginning of the text when the line is not known, never {@code null}
+     */
+    static IRegion placeOf(IDocument document, Position annotation, MergedIssue issue)
     {
-        ITextEditor textEditor = TextEditors.of(editor);
-        if (textEditor == null || line <= 0)
+        if (annotation != null)
         {
-            return;
+            return new Region(annotation.getOffset(), annotation.getLength());
         }
-        IDocument document = textEditor.getDocumentProvider().getDocument(textEditor.getEditorInput());
-        if (document == null)
-        {
-            return;
-        }
-        try
-        {
-            int offset = document.getLineOffset(line - 1);
-            int length = Math.max(0, document.getLineLength(line - 1) - 1);
-            textEditor.selectAndReveal(offset, length);
-        }
-        catch (BadLocationException e)
-        {
-            textEditor.selectAndReveal(0, 0);
-        }
+        return IssueMarkers.hasLine(issue.place())
+            ? TextOffsets.of(document.get()).locate(issue.issue().line(), issue.issue().range())
+                .<IRegion> map(range -> new Region(range.start(), range.length())).orElse(new Region(0, 0))
+            : new Region(0, 0);
     }
 }

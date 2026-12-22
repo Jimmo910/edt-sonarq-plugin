@@ -270,25 +270,6 @@ public final class LineAnchor
     }
 
     /**
-     * Tells whether the anchored code is still <em>somewhere</em> near the recorded line, even if no single
-     * line may be edited on the strength of it.
-     *
-     * <p>Not the same question as {@link #isResolved}, and asked by a different caller: the anchoring of a
-     * fresh generation of issues (see {@code ru.jimmo.edt.sonarq.ui.resources.IssueAnchors}) keeps a carried
-     * anchor while this holds, and re-fingerprints the reported line only once the anchored code is really
-     * gone. A refusal to <em>edit</em> - ambiguity, or a rewritten neighbourhood - is emphatically not a
-     * reason to replace a checkable anchor with a fresh fingerprint of whatever line the server named, which
-     * would turn a safe refusal into a confident edit of a line nobody verified.
-     *
-     * @param resolved the value {@link #resolveLine} returned
-     * @return {@code true} for a resolved line and for the refusals that still found the anchored text
-     */
-    public static boolean isFindable(int resolved)
-    {
-        return isResolved(resolved) || resolved == AMBIGUOUS || resolved == WEAK_EVIDENCE;
-    }
-
-    /**
      * Finds the line an issue's anchor points at, starting from the line number recorded for it.
      *
      * <p>The rules, in the order they are applied:

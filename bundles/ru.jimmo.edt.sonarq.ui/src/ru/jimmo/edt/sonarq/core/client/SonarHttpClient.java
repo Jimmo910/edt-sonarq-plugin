@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.regex.Pattern;
-
 import javax.net.ssl.SSLException;
 
 import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
@@ -42,8 +41,6 @@ import ru.jimmo.edt.sonarq.core.model.AlmBinding;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 import ru.jimmo.edt.sonarq.core.model.ResultPage;
 
 /**
@@ -266,27 +263,6 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
             }
             throw e;
         }
-    }
-
-    @Override
-    public IssuesPage searchIssuesPage(IssueQuery query, int page) throws SonarServerException
-    {
-        StringBuilder url = new StringBuilder("/api/issues/search?resolved=false&ps=") //$NON-NLS-1$
-            .append(PAGE_SIZE)
-            .append("&p=").append(page) //$NON-NLS-1$
-            .append("&componentKeys=").append(encode(query.projectKey())); //$NON-NLS-1$
-        if (query.branch() != null && !query.branch().isEmpty())
-        {
-            url.append("&branch=").append(encode(query.branch())); //$NON-NLS-1$
-        }
-        return getJson(url.toString(), SonarJsonParser::parseIssuesPage);
-    }
-
-    @Override
-    public List<ComponentInfo> searchProjects(String namePart) throws SonarServerException
-    {
-        return getJson("/api/components/search?qualifiers=TRK&q=" + encode(namePart), //$NON-NLS-1$
-            SonarJsonParser::parseComponents);
     }
 
     @Override

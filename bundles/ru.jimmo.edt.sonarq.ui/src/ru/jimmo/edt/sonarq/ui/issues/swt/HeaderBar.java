@@ -78,8 +78,10 @@ final class HeaderBar extends Composite
      */
     void show(HeaderModel newModel, ViewInput newInput)
     {
+        boolean sameChoices = input != null && input.projects().size() == newInput.projects().size()
+            && input.scopes().size() == newInput.scopes().size();
         input = newInput;
-        if (newModel.equals(model))
+        if (sameChoices && newModel.equals(model))
         {
             return;
         }

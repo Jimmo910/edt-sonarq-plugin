@@ -22,7 +22,6 @@ import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.editors.EditorDocument;
 import ru.jimmo.edt.sonarq.ui.editors.OpenEditors;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
-import ru.jimmo.edt.sonarq.ui.resources.AnchorMemory;
 
 /**
  * Suppresses an issue in the source text and tells the user when that is not possible. Must be used in the UI
@@ -96,8 +95,6 @@ public final class IssueSuppression
             : SuppressionApplier.apply(file, line, ruleKey, anchor, null);
         if (result.inserted() && !unsaved)
         {
-            AnchorMemory.suppressionApplied(file.getProject(), file.getProjectRelativePath().toString(),
-                issue.id().value(), result.line());
             updateMarkers(file, issue.id().value(), result.line());
         }
         return result;

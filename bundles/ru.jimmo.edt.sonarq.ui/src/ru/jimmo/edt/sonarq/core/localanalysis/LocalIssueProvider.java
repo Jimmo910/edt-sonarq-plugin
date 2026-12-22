@@ -15,29 +15,25 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.NullProgressMonitor;
-import org.eclipse.core.runtime.ProgressMonitorWrapper;
 
 import com.google.gson.JsonParseException;
 
 import ru.jimmo.edt.sonarq.core.analysis.TimeoutDownloads;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
-import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
-import ru.jimmo.edt.sonarq.core.provider.IIssueProvider;
 import ru.jimmo.edt.sonarq.core.scope.ChangedLines;
 import ru.jimmo.edt.sonarq.core.scope.ChangedLinesIssueFilter;
 import ru.jimmo.edt.sonarq.core.scope.GitChangedLines;
+import ru.jimmo.edt.sonarq.ui.Messages;
+
 // Layering compromise: this "core" package has no NLS/logging facility of its own (see the class javadoc),
 // but the progress phase text it reports is user-visible, so it borrows the UI bundle's Messages rather than
 // showing English text on a Russian EDT (issue #4).
-import ru.jimmo.edt.sonarq.ui.Messages;
 
 /**
  * Loads issues by running the BSL Language Server locally against a project's sources, instead of
@@ -55,8 +51,7 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * executable (a user override, or a managed download via {@link BslServerInstaller}), rewrites the
  * bundled launcher's pinned JVM heap limit to {@link #maxHeapGb} (best-effort - see
  * {@link BslServerInstaller#configureHeap}), recreates a clean report directory, runs the analysis and
- * parses the resulting report. Branches are not a local-analysis concept: {@link #listBranches(String)}
- * always returns an empty list and {@link #branchAnalysisSupported()} always returns {@code false}.
+ * parses the resulting report.
  *
  * <p>The report is streamed off disk rather than read into memory, and at most {@link #MAX_ISSUES} issues
  * are kept; a report that holds more yields a snapshot the view renders as truncated, the same way an
@@ -84,10 +79,10 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * into the generated {@code configPath} configuration and is therefore skipped whenever a project-local
  * configuration file takes priority, exactly like the disabled-diagnostics filter.
  */
-public final class LocalIssueProvider implements IIssueProvider
+public final class LocalIssueProvider
 {
     /**
-     * The most issues one local analysis snapshot carries, mirroring {@code ServerIssueProvider.MAX_ISSUES}.
+     * The most issues one local analysis snapshot carries, the same number a server gives out.
      *
      * <p>A local run has no server-side paging limit of its own: a full-checks analysis of an ERP-class 1C
      * configuration can report hundreds of thousands of findings, and materializing all of them - in this
@@ -115,8 +110,6 @@ public final class LocalIssueProvider implements IIssueProvider
     private final BslUpdateChannel channel;
     private final AnalyzeRunner runner;
     private final BiFunction<File, String, ChangedLines> changedLinesSource;
-    private volatile Consumer<String> phaseListener;
-
     /**
      * Creates the provider.
      *
@@ -185,19 +178,15 @@ public final class LocalIssueProvider implements IIssueProvider
     }
 
     /**
-     * Sets a listener for the phases reported to the progress monitor (downloading, unpacking, analyzing).
+     * Runs the analysis and reads its report.
      *
-     * @param listener receives each phase name in the fetching thread, {@code null} for none
+     * @param query names the project; passed on to the result, not {@code null}
+     * @param monitor the progress monitor, may be {@code null}
+     * @return the found issues, never {@code null}
+     * @throws SonarServerException when the analysis fails; its message is meant for the user
      */
-    public void setPhaseListener(Consumer<String> listener)
+    public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor monitor) throws SonarServerException
     {
-        phaseListener = listener;
-    }
-
-    @Override
-    public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor progress) throws SonarServerException
-    {
-        IProgressMonitor monitor = listenedMonitor(progress);
         beginProgress(monitor);
         try
         {
@@ -251,30 +240,6 @@ public final class LocalIssueProvider implements IIssueProvider
                 monitor.done();
             }
         }
-    }
-
-    /**
-     * Makes the phases reported to a monitor reach {@link #phaseListener} as well.
-     *
-     * @param progress the caller's monitor, may be {@code null}
-     * @return the monitor to report to, {@code progress} itself when nobody listens
-     */
-    private IProgressMonitor listenedMonitor(IProgressMonitor progress)
-    {
-        Consumer<String> listener = phaseListener;
-        if (listener == null)
-        {
-            return progress;
-        }
-        return new ProgressMonitorWrapper(progress != null ? progress : new NullProgressMonitor())
-        {
-            @Override
-            public void subTask(String name)
-            {
-                super.subTask(name);
-                listener.accept(name);
-            }
-        };
     }
 
     /**
@@ -384,18 +349,6 @@ public final class LocalIssueProvider implements IIssueProvider
     public BslUpdateChannel channel()
     {
         return channel;
-    }
-
-    @Override
-    public List<BranchInfo> listBranches(String projectKeyArg)
-    {
-        return List.of();
-    }
-
-    @Override
-    public boolean branchAnalysisSupported()
-    {
-        return false;
     }
 
     /**

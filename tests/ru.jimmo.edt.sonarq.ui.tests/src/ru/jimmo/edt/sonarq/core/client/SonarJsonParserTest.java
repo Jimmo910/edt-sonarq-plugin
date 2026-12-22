@@ -10,15 +10,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
 import org.junit.Test;
 
+import com.google.gson.JsonParser;
+
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
+import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 
@@ -27,7 +30,6 @@ public class SonarJsonParserTest
 {
     private static final String ISSUES_JSON = """
         {
-          "paging": { "pageIndex": 1, "pageSize": 500, "total": 2 },
           "issues": [
             {
               "key": "AY1", "rule": "bsl:MethodSize", "severity": "MAJOR", "type": "CODE_SMELL",
@@ -42,26 +44,31 @@ public class SonarJsonParserTest
           ]
         }""";
 
-    @Test
-    public void parsesIssuesPageWithPagingAndFields()
+    private static List<SonarIssue> issues(String json)
     {
-        IssuesPage page = SonarJsonParser.parseIssuesPage(ISSUES_JSON);
-        assertEquals(2, page.total());
-        assertEquals(1, page.pageIndex());
-        assertEquals(500, page.pageSize());
-        assertEquals(2, page.issues().size());
-        assertEquals("bsl:MethodSize", page.issues().get(0).ruleKey());
-        assertEquals(SonarSeverity.MAJOR, page.issues().get(0).severity());
-        assertEquals(42, page.issues().get(0).line());
+        List<SonarIssue> issues = new ArrayList<>();
+        JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("issues")
+            .forEach(issue -> issues.add(SonarJsonParser.parseIssue(issue.getAsJsonObject())));
+        return issues;
+    }
+
+    @Test
+    public void parsesTheFieldsOfAnIssue()
+    {
+        List<SonarIssue> issues = issues(ISSUES_JSON);
+        assertEquals(2, issues.size());
+        assertEquals("bsl:MethodSize", issues.get(0).ruleKey());
+        assertEquals(SonarSeverity.MAJOR, issues.get(0).severity());
+        assertEquals(42, issues.get(0).line());
     }
 
     @Test
     public void unknownSeverityAndTypeFallBackToDefaults()
     {
-        IssuesPage page = SonarJsonParser.parseIssuesPage(ISSUES_JSON);
-        assertEquals(SonarSeverity.INFO, page.issues().get(1).severity());
-        assertEquals(SonarIssueType.UNKNOWN, page.issues().get(1).type());
-        assertEquals(0, page.issues().get(1).line());
+        List<SonarIssue> issues = issues(ISSUES_JSON);
+        assertEquals(SonarSeverity.INFO, issues.get(1).severity());
+        assertEquals(SonarIssueType.UNKNOWN, issues.get(1).type());
+        assertEquals(0, issues.get(1).line());
     }
 
     @Test
@@ -76,17 +83,8 @@ public class SonarJsonParserTest
                 }
               ]
             }""";
-        IssuesPage page = SonarJsonParser.parseIssuesPage(json);
-        assertEquals(0, page.issues().get(0).line());
-    }
-
-    @Test
-    public void pagingWithoutTotalParsesAsZero()
-    {
-        String json = """
-            { "paging": { "pageIndex": 1, "pageSize": 500 }, "issues": [] }""";
-        IssuesPage page = SonarJsonParser.parseIssuesPage(json);
-        assertEquals(0, page.total());
+        List<SonarIssue> issues = issues(json);
+        assertEquals(0, issues.get(0).line());
     }
 
     @Test
@@ -129,7 +127,7 @@ public class SonarJsonParserTest
     {
         String json = """
             { "components": [ { "key": "TestConfiguration", "name": "Test Configuration" } ] }""";
-        List<ComponentInfo> components = SonarJsonParser.parseComponents(json);
+        List<ComponentInfo> components = SonarJsonParser.parseComponentsPage(json).items();
         assertEquals(1, components.size());
         assertEquals("TestConfiguration", components.get(0).key());
     }

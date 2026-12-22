@@ -209,7 +209,7 @@ public final class IssuesPanel extends Composite
      * @param text the text, not {@code null}
      * @return whether the text was copied
      */
-    static boolean copy(Clipboard clipboard, String text)
+    public static boolean copy(Clipboard clipboard, String text)
     {
         try
         {

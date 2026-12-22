@@ -26,9 +26,34 @@
       <category id="ru.jimmo.edt.sonarq.ui.category" name="%viewCategoryName"/>
       <view id="ru.jimmo.edt.sonarq.ui.views.issues"
             category="ru.jimmo.edt.sonarq.ui.category"
-            class="ru.jimmo.edt.sonarq.ui.views.SonarIssuesView"
+            class="ru.jimmo.edt.sonarq.ui.views.IssuesView"
             icon="icons/sonarqube.png"
             name="%issuesViewName"/>
+   </extension>
+   <!-- The EDT perspective: the view is offered in "Show View" and opens beside "Configuration Problems", but is not
+        forced open. -->
+   <extension point="org.eclipse.ui.perspectiveExtensions">
+      <perspectiveExtension targetID="com._1c.g5.v8.dt.ui2.perspective">
+         <viewShortcut id="ru.jimmo.edt.sonarq.ui.views.issues"/>
+         <view id="ru.jimmo.edt.sonarq.ui.views.issues"
+               relationship="stack"
+               relative="com._1c.g5.v8.dt.ui.problemView"
+               visible="false"/>
+      </perspectiveExtension>
+   </extension>
+   <extension point="org.eclipse.ui.commands">
+      <category id="ru.jimmo.edt.sonarq.ui.commands" name="%viewCategoryName"/>
+      <command id="ru.jimmo.edt.sonarq.ui.commands.showIssues"
+               categoryId="ru.jimmo.edt.sonarq.ui.commands"
+               defaultHandler="ru.jimmo.edt.sonarq.ui.views.ShowIssuesHandler"
+               name="%showIssuesName"/>
+   </extension>
+   <!-- As the other views of Eclipse: Alt+Shift+Q and a letter. -->
+   <extension point="org.eclipse.ui.bindings">
+      <key commandId="ru.jimmo.edt.sonarq.ui.commands.showIssues"
+           contextId="org.eclipse.ui.contexts.window"
+           schemeId="org.eclipse.ui.defaultAcceleratorConfiguration"
+           sequence="M2+M3+Q U"/>
    </extension>
    <extension point="org.eclipse.ui.startup">
       <startup class="ru.jimmo.edt.sonarq.ui.SonarqStartup"/>

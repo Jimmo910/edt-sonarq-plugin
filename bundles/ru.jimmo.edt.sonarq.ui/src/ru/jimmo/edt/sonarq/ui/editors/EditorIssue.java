@@ -23,6 +23,8 @@ import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
+import ru.jimmo.edt.sonarq.ui.session.BindingState;
+import ru.jimmo.edt.sonarq.ui.session.SessionManager;
 
 /**
  * An issue as the user meets it: in an editor or in the Problems view, with or without a marker.
@@ -124,6 +126,16 @@ public record EditorIssue(IFile file, String key, String ruleKey, SonarSeverity 
             }
         });
         return exact.isEmpty() ? inLine : exact;
+    }
+
+    /**
+     * @param file a file, not {@code null}
+     * @return whether its project is used without a server, so that nothing comes from one
+     */
+    static boolean isWithoutServer(IFile file)
+    {
+        return SessionManager.getInstance().flatMap(manager -> manager.find(file.getProject()))
+            .map(session -> session.state().binding().kind() == BindingState.Kind.WITHOUT_SERVER).orElse(false);
     }
 
     /**

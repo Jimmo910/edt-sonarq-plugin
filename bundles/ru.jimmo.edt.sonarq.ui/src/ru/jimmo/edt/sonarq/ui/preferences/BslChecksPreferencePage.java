@@ -7,10 +7,8 @@
 package ru.jimmo.edt.sonarq.ui.preferences;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,7 +17,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -62,19 +59,14 @@ import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.IWorkbenchPreferencePage;
 import org.osgi.service.prefs.BackingStoreException;
 
-import ru.jimmo.edt.sonarq.core.analysis.TimeoutDownloads;
 import ru.jimmo.edt.sonarq.core.checks.CategoryEntry;
 import ru.jimmo.edt.sonarq.core.checks.DiagnosticCategories;
 import ru.jimmo.edt.sonarq.core.checks.DiagnosticCategory;
-import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
-import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.core.localanalysis.DiagnosticsCatalog;
-import ru.jimmo.edt.sonarq.core.localanalysis.ProcessAnalyzeRunner;
-import ru.jimmo.edt.sonarq.core.localanalysis.SarifParser;
-import ru.jimmo.edt.sonarq.core.localanalysis.SarifReport;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
+import ru.jimmo.edt.sonarq.ui.settings.RuleCatalog;
 
 /**
  * Workspace preference page for choosing which BSL Language Server diagnostics local analysis reports.
@@ -115,9 +107,6 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
     private static final String EMPTY_TEXT = ""; //$NON-NLS-1$
     private static final String LIST_SEPARATOR = ","; //$NON-NLS-1$
     private static final String TAG_SEPARATOR = ", "; //$NON-NLS-1$
-    private static final String TEMP_SRC_PREFIX = "sonarq-bsl-checks-src"; //$NON-NLS-1$
-    private static final String TEMP_REPORT_PREFIX = "sonarq-bsl-checks-report"; //$NON-NLS-1$
-    private static final String CATALOG_PROJECT_KEY = "bsl-checks-catalog"; //$NON-NLS-1$
     private static final String LINK_OPEN = "<a>"; //$NON-NLS-1$
     private static final String LINK_CLOSE = "</a>"; //$NON-NLS-1$
 
@@ -729,7 +718,7 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
             }
         }
         Path stateDir = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
-        fetchedCatalog = DiagnosticsCatalog.load(stateDir.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME));
+        fetchedCatalog = RuleCatalog.load(stateDir);
         rebuildDisplayedKeys();
     }
 
@@ -1040,7 +1029,7 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
     }
 
     /**
-     * Runs on the job thread: fetches the catalog (see {@link #fetchCatalogEntries(Path, IProgressMonitor)})
+     * Runs on the job thread: fetches the catalog (see {@link RuleCatalog#fetch})
      * and either applies it to the tree or reports the failure, both on the UI thread. Tolerates the page
      * having been closed in the meantime (see {@link #applyFetchedCatalog(List)} and
      * {@link #reportFetchError(String)}).
@@ -1053,7 +1042,7 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
      */
     private IStatus runFetchJob(Path stateDir, IProgressMonitor monitor)
     {
-        FetchOutcome outcome = fetchOutcome(stateDir, monitor, BslChecksPreferencePage::fetchCatalogEntries);
+        FetchOutcome outcome = fetchOutcome(stateDir, monitor, RuleCatalog::fetch);
         if (outcome.cancelled())
         {
             return Status.CANCEL_STATUS;
@@ -1123,45 +1112,6 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
         return message != null && !message.isBlank() ? message : String.valueOf(failure);
     }
 
-    /**
-     * Does the actual fetch on the job thread: installs the language server if needed, analyzes an empty
-     * temporary source directory (yielding the full rule catalog with zero issues), parses the resulting
-     * SARIF report into a catalog and persists it.
-     *
-     * @param stateDir the plugin state directory, not {@code null}
-     * @param monitor the job's progress monitor, not {@code null}
-     * @return the fetched catalog entries, never {@code null}
-     * @throws IOException if the server cannot be installed, run, or its report read
-     * @throws InterruptedException if the analyzer process wait is interrupted
-     */
-    private static List<DiagnosticsCatalog.Entry> fetchCatalogEntries(Path stateDir, IProgressMonitor monitor)
-        throws IOException, InterruptedException
-    {
-        Path emptySrcDir = null;
-        Path reportDir = null;
-        try
-        {
-            IPreferencesService service = Platform.getPreferencesService();
-            String storedChannel = service.getString(SonarqPlugin.PLUGIN_ID,
-                PreferenceConstants.PREF_BSL_LS_UPDATE_CHANNEL, PreferenceConstants.DEFAULT_BSL_LS_UPDATE_CHANNEL,
-                null);
-            BslUpdateChannel channel = PreferenceConstants.channelFromPreference(storedChannel);
-            Path executable = BslServerInstaller.ensureServer(stateDir, TimeoutDownloads::open, channel, monitor);
-            emptySrcDir = Files.createTempDirectory(TEMP_SRC_PREFIX);
-            reportDir = Files.createTempDirectory(TEMP_REPORT_PREFIX);
-            Path sarif = new ProcessAnalyzeRunner().analyze(executable, emptySrcDir, reportDir, null, monitor);
-            SarifReport report = SarifParser.parse(sarif, CATALOG_PROJECT_KEY);
-            List<DiagnosticsCatalog.Entry> fetched = DiagnosticsCatalog.fromReport(report);
-            DiagnosticsCatalog.save(stateDir.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME), fetched);
-            return fetched;
-        }
-        finally
-        {
-            deleteQuietly(emptySrcDir);
-            deleteQuietly(reportDir);
-        }
-    }
-
     /** Performs one diagnostics-catalog fetch; separated from its error handling so both are testable. */
     @FunctionalInterface
     interface CatalogFetcher
@@ -1225,28 +1175,6 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
                 statusLabel.setText(NLS.bind(Messages.BslChecksPage_FetchFailed, message));
             }
         });
-    }
-
-    /**
-     * Recursively deletes a throwaway temporary directory, best-effort: a failure to clean up leftover
-     * temp files must never fail the fetch job itself.
-     *
-     * @param dir the directory to delete, or {@code null}
-     */
-    private static void deleteQuietly(Path dir)
-    {
-        if (dir == null || !Files.isDirectory(dir))
-        {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(dir))
-        {
-            walk.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-        }
-        catch (IOException e)
-        {
-            // Best-effort cleanup of a throwaway temp directory; nothing actionable to report here.
-        }
     }
 
     @Override

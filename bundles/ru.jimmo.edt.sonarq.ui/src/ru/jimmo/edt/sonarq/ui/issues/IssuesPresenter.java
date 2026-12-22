@@ -101,6 +101,15 @@ public final class IssuesPresenter
         return formatter.copyText(issue, input.listSource());
     }
 
+    /**
+     * @param issue an issue, not {@code null}
+     * @return whether a suppression comment can be placed
+     */
+    public static boolean canSuppress(MergedIssue issue)
+    {
+        return IssueFormatter.canSuppress(issue);
+    }
+
     private static IssueProjection projection(ViewInput input, IssuesTab tab)
     {
         ProjectIssuesSnapshot snapshot = input.issues();

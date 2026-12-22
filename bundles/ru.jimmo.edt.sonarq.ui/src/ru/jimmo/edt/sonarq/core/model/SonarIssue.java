@@ -22,8 +22,8 @@ import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
  *     or {@link LineAnchor#NONE} when it could not be computed - the issue is then unverifiable, and a
  *     quick-suppress refuses it rather than editing {@code line} unchecked. Issue producers (the server JSON
  *     and SARIF parsers)
- *     do not have the file at hand and leave it empty; it is filled in where issues are mapped to workspace
- *     files (see {@code ru.jimmo.edt.sonarq.ui.resources.IssueAnchors}). Never {@code null}: the canonical
+ *     do not have the file at hand and leave it empty; it is filled in when the issue is brought to its
+ *     place in the present text. Never {@code null}: the canonical
  *     constructor normalizes {@code null} to {@link LineAnchor#NONE}
  * @param range the exact text range, or {@code null} when it is not known
  * @param lineHash the server's hash of the reported line (MD5 of the line without spaces and tabs), empty

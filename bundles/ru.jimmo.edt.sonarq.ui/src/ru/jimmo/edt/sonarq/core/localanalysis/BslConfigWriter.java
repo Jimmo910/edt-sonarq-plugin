@@ -63,9 +63,8 @@ public final class BslConfigWriter
      * filesystem raw. Each project keeps a single, stable file - nothing accumulates per run - and the
      * superseded workspace-wide file is removed on the first write.
      *
-     * <p>This is called from {@code RefreshInputsFactory} on every project refresh once any diagnostic is
-     * disabled or a subsystem filter is configured - on the UI thread for a manually triggered refresh -
-     * so, before writing, the existing file (if any) is read and compared byte-for-byte against the
+     * <p>This is called for every check of a project once any diagnostic is disabled or a subsystem filter is
+     * configured, so, before writing, the existing file (if any) is read and compared byte-for-byte against the
      * computed content; the write is skipped when they already match, turning the common case (neither
      * input has changed since the last refresh) into a small read and compare instead of a synchronous
      * file write on every refresh.

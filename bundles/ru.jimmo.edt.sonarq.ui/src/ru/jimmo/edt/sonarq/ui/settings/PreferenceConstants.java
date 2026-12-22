@@ -118,4 +118,18 @@ public final class PreferenceConstants
         }
         return BslUpdateChannel.STABLE;
     }
+
+    /**
+     * @param channel the channel, not {@code null}
+     * @return the value of {@link #PREF_BSL_LS_UPDATE_CHANNEL} for it, never {@code null}
+     */
+    public static String preferenceOf(BslUpdateChannel channel)
+    {
+        return switch (channel)
+        {
+            case FIXED -> UPDATE_CHANNEL_FIXED;
+            case STABLE -> UPDATE_CHANNEL_STABLE;
+            case PRERELEASE -> UPDATE_CHANNEL_PRERELEASE;
+        };
+    }
 }
