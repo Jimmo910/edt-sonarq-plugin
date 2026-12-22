@@ -189,6 +189,7 @@ public final class Messages extends NLS
     public static String ServerFailure_Timeout;
     public static String ServerFailure_Tls;
     public static String ServerFailure_UnknownHost;
+    public static String ServerFailure_UrlWithCredentials;
     public static String SonarPrefs_BslEngine_InstalledVersion;
     public static String SonarPrefs_BslLsUpdateChannel_Fixed;
     public static String SonarPrefs_BslLsUpdateChannel_Label;

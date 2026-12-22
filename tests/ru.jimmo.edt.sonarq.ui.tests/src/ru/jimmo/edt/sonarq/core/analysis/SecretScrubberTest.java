@@ -118,4 +118,20 @@ public class SecretScrubberTest
         assertNull(SecretScrubber.scrub(null));
         assertEquals("", SecretScrubber.scrub(""));
     }
+
+    @Test
+    public void redactsAuthorizationHeaderValues()
+    {
+        assertEquals("sent Bearer *** to the server", SecretScrubber.scrub("sent Bearer abc.d-e to the server"));
+        assertEquals("basic ***", SecretScrubber.scrub("basic c3F1X3Rva2VuOg=="));
+        assertFalse(SecretScrubber.scrub("Authorization: Bearer " + TOKEN).contains(TOKEN));
+    }
+
+    /** A token with a line break is what makes the JDK quote the header value in the first place. */
+    @Test
+    public void redactsAQuotedHeaderValueUpToTheClosingQuote()
+    {
+        assertEquals("invalid header value: \"Bearer ***\"",
+            SecretScrubber.scrub("invalid header value: \"Bearer first\nsecond\""));
+    }
 }
