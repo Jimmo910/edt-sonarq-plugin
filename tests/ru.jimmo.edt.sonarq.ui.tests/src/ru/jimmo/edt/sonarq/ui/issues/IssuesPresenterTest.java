@@ -802,6 +802,20 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void insteadOfAMissingProjectAnotherOneCanBeChosen()
+    {
+        ConnectionStatus connection = ConnectionStatus.failed(Kind.MISSING, "x");
+        PageModel page = mine(empty().withConnection(connection)).page();
+        assertEquals("Проект на сервере не найден", page.title());
+        assertEquals(List.of(UserCommand.CHOOSE_SERVER_PROJECT, UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS),
+            commands(page.actions()));
+        BannerModel banner = mine(Samples.input().withConnection(connection)).banner();
+        assertEquals("Проект на сервере не найден.", banner.title());
+        assertEquals(List.of(UserCommand.CHOOSE_SERVER_PROJECT, UserCommand.SERVER_DETAILS),
+            commands(banner.actions()));
+    }
+
+    @Test
     public void aProjectWithoutAnAnalysisIsNotCalledClean()
     {
         ConnectionStatus connection = ConnectionStatus.failed(Kind.NOT_ANALYSED, "x");

@@ -19,6 +19,7 @@ import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
+import ru.jimmo.edt.sonarq.core.serverdata.UnknownScopeReason;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.issues.BannerModel;
@@ -163,6 +164,12 @@ public final class SessionViewMapper
     private static ConnectionStatus bound(SessionState state)
     {
         ScopeState scope = state.scope();
+        if (state.list().failure() == FailureKind.NOT_FOUND && scope.problem() != UnknownScopeReason.EDITION_UNKNOWN)
+        {
+            // Without the edition nothing was found at the address itself, so another project would not help.
+            return ConnectionStatus.failed(ConnectionStatus.Kind.MISSING,
+                ServerFailureMessages.headline(FailureKind.NOT_FOUND, state.list().subject()));
+        }
         if (state.list().failure() != null)
         {
             return failed(state.list().failure(), state.list().subject());

@@ -190,6 +190,8 @@ final class HeaderPresenter
                 PagePresenter.failure(connection));
             case DENIED -> new BannerModel(IssuesMessages.Banner_Denied,
                 IssuesMessages.Banner_Denied_Text + SPACE + shown, PagePresenter.failure(connection));
+            case MISSING -> new BannerModel(IssuesMessages.Banner_Missing,
+                IssuesMessages.Page_Missing_Text + SPACE + shown, PagePresenter.failure(connection));
             case NOT_ANALYSED -> new BannerModel(IssuesMessages.Banner_NotAnalysed,
                 IssuesMessages.Page_NotAnalysed_Text + SPACE + shown, PagePresenter.failure(connection));
             case FAILED -> new BannerModel(IssuesMessages.Banner_Failed, (problem + SPACE + shown).strip(),

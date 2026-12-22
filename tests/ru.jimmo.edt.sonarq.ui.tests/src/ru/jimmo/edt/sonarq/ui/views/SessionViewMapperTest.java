@@ -137,7 +137,7 @@ public class SessionViewMapperTest
         Map<FailureKind, Kind> special = Map.of(FailureKind.UNKNOWN_HOST, Kind.UNREACHABLE,
             FailureKind.CONNECTION_REFUSED, Kind.UNREACHABLE, FailureKind.TIMEOUT, Kind.UNREACHABLE,
             FailureKind.NETWORK, Kind.UNREACHABLE, FailureKind.UNAUTHORIZED, Kind.DENIED, FailureKind.INVALID_TOKEN,
-            Kind.DENIED, FailureKind.NOT_ANALYSED, Kind.NOT_ANALYSED);
+            Kind.DENIED, FailureKind.NOT_ANALYSED, Kind.NOT_ANALYSED, FailureKind.NOT_FOUND, Kind.MISSING);
         for (FailureKind failure : FailureKind.values())
         {
             // Behind a proxy that does not work the server cannot be reached.
@@ -149,6 +149,20 @@ public class SessionViewMapperTest
             assertFalse(status.problem(), status.problem().isBlank() || status.problem().contains("{")
                 || status.problem().contains("HTTP") || status.problem().contains(failure.name()));
         }
+    }
+
+    /** With a wrong path in the address everything is "not found", and choosing a project is no way out. */
+    @Test
+    public void aWrongAddressIsNotAMissingProject()
+    {
+        ScopeState unknown = new ScopeState(null, List.of(), List.of(), List.of(), null,
+            UnknownScopeReason.EDITION_UNKNOWN, FailureKind.NOT_FOUND);
+        assertEquals(Kind.FAILED, map(SessionSamples.state(SessionSamples.BOUND, unknown,
+            SessionSamples.list(FailureKind.NOT_FOUND, ""), SessionSamples.READY)).connection().kind());
+        ScopeState refused = new ScopeState(null, List.of(), List.of(), List.of(), null,
+            UnknownScopeReason.BRANCHES_UNAVAILABLE, FailureKind.NOT_FOUND);
+        assertEquals(Kind.MISSING, map(SessionSamples.state(SessionSamples.BOUND, refused,
+            SessionSamples.list(FailureKind.NOT_FOUND, ""), SessionSamples.READY)).connection().kind());
     }
 
     @Test

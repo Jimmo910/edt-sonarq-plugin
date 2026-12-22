@@ -33,9 +33,12 @@ final class PagePresenter
      */
     static List<ViewAction> failure(ConnectionStatus connection)
     {
-        ViewAction first = connection.kind() == ConnectionStatus.Kind.DENIED
-            ? ViewAction.link(IssuesMessages.Action_Settings, UserCommand.CONNECT)
-            : ViewAction.link(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER);
+        ViewAction first = switch (connection.kind())
+        {
+            case DENIED -> ViewAction.link(IssuesMessages.Action_Settings, UserCommand.CONNECT);
+            case MISSING -> ViewAction.link(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT);
+            default -> ViewAction.link(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER);
+        };
         return List.of(first, ViewAction.link(IssuesMessages.Action_Details, UserCommand.SERVER_DETAILS));
     }
 
@@ -126,7 +129,7 @@ final class PagePresenter
                     input.connection().proposedProject()), sentence(input.connection().problem())),
                 ViewAction.primary(IssuesMessages.Action_Yes, UserCommand.CONFIRM_PROJECT),
                 ViewAction.button(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT));
-            case CONNECTED, UNREACHABLE, DENIED, NOT_ANALYSED, FAILED, WITHOUT_SERVER -> null;
+            case CONNECTED, UNREACHABLE, DENIED, MISSING, NOT_ANALYSED, FAILED, WITHOUT_SERVER -> null;
         };
     }
 
@@ -197,6 +200,10 @@ final class PagePresenter
             case DENIED -> PageModel.belowHeader(IssuesMessages.Page_Denied,
                 lines(problem, IssuesMessages.Page_Denied_Text),
                 ViewAction.primary(IssuesMessages.Action_Settings, UserCommand.CONNECT), details);
+            case MISSING -> PageModel.belowHeader(IssuesMessages.Page_Missing,
+                List.of(IssuesMessages.Page_Missing_Text),
+                ViewAction.primary(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT),
+                ViewAction.button(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER), details);
             case NOT_ANALYSED -> PageModel.belowHeader(IssuesMessages.Page_NotAnalysed,
                 List.of(IssuesMessages.Page_NotAnalysed_Text),
                 ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER),
