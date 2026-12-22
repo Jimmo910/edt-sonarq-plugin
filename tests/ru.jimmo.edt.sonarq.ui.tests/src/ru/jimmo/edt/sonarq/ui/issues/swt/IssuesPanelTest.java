@@ -32,6 +32,7 @@ import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
+import org.eclipse.swt.widgets.TreeColumn;
 import org.eclipse.swt.widgets.TreeItem;
 import org.junit.After;
 import org.junit.Before;
@@ -48,6 +49,7 @@ import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
 import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
+import ru.jimmo.edt.sonarq.ui.issues.ScopeOption;
 import ru.jimmo.edt.sonarq.ui.issues.ViewChoices;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
 
@@ -198,6 +200,73 @@ public class IssuesPanelTest
                 find(window.panel, FilterBar.class).getFirst()))
             {
                 checkOverlap(bar, width);
+            }
+        }
+    }
+
+    @Test
+    public void theFilterFitsIntoATinyPanelWithLargeCounts()
+    {
+        open(600, 400, Samples.input().withSnapshot(Samples.large(10_000)));
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        for (int width = 600; width >= 270; width -= 11)
+        {
+            window.shell.setSize(width, 400);
+            window.settle();
+            checkOverlap(find(window.panel, FilterBar.class).getFirst(), width);
+        }
+    }
+
+    /** On macOS a column without a width leaves a gap in the rows and makes the list wider than its window. */
+    @Test
+    public void theColumnsFillTheListAndNoneIsEmpty()
+    {
+        open(1600, 400, Samples.input());
+        for (Grouping grouping : Grouping.values())
+        {
+            window.panel.setChoices(ViewChoices.DEFAULT.withGrouping(grouping));
+            for (int width : new int[] { 1600, 1000, 590, 327, 1300 })
+            {
+                window.shell.setSize(width, 400);
+                window.settle();
+                int sum = 0;
+                for (TreeColumn column : tree().getColumns())
+                {
+                    assertTrue(grouping + " " + width, column.getWidth() > 0);
+                    sum += column.getWidth();
+                }
+                assertEquals(grouping + " " + width, tree().getClientArea().width, sum);
+                assertEquals("Запрос выполняется в цикле", window.panel.getSelectedIssue().issue().message());
+            }
+        }
+    }
+
+    /**
+     * On macOS TreeItem.setExpanded marks a row of a virtual tree as filled. A row expanded before it got its texts
+     * would stay without them.
+     */
+    @Test
+    public void aGroupGetsItsTextsBeforeItIsExpanded()
+    {
+        open(1200, 400, Samples.input());
+        List<String> late = new ArrayList<>();
+        tree().addListener(SWT.SetData, event ->
+        {
+            TreeItem item = (TreeItem)event.item;
+            if (item.getParentItem() == null && item.getExpanded())
+            {
+                late.add(item.getText());
+            }
+        });
+        for (Grouping grouping : List.of(Grouping.RULE, Grouping.SEVERITY, Grouping.MODULE))
+        {
+            window.panel.setChoices(ViewChoices.DEFAULT.withGrouping(grouping));
+            window.settle();
+            assertEquals(grouping.toString(), List.of(), late);
+            for (TreeItem group : tree().getItems())
+            {
+                assertTrue(group.getExpanded());
+                assertFalse(group.getText().isEmpty());
             }
         }
     }
@@ -438,6 +507,36 @@ public class IssuesPanelTest
         };
         assertFalse(IssuesPanel.copy(busy, "text"));
         assertTrue(busy.isDisposed());
+    }
+
+    @Test
+    public void aLowPaneScrollsTheTextBelowTheButtons()
+    {
+        open(650, 270, Samples.input());
+        button("Подробности замечания").press();
+        window.settle();
+        DetailsPane pane = find(window.panel, DetailsPane.class).getFirst();
+        StyledText text = find(pane, StyledText.class).getFirst();
+        FlatButton open = button("Перейти к строке");
+        assertTrue(open.getParent().getBounds().y < text.getBounds().y);
+        assertTrue("some lines are visible: " + text.getSize(), text.getSize().y >= text.getLineHeight());
+        assertTrue(text.getBounds().y + text.getSize().y <= pane.getClientArea().height);
+        assertTrue(text.getText(), text.getText().startsWith("Общий модуль ЗаказыСервер\nКритичное, строка 47"));
+        assertTrue(text.getText(), text.getText().contains("обращается к базе"));
+    }
+
+    @Test
+    public void manyBranchesAreFilteredByAnyWordAndKeepTheirOrder()
+    {
+        List<ScopeOption> scopes = List.of(ScopeOption.mergeRequest("a", "148", "Склад"),
+            ScopeOption.mergeRequest("b", "99", "Остатки по складам"), ScopeOption.branch("c", "main"));
+        ScopeChooser.Words words = new ScopeChooser.Words();
+        words.setFilter(" складам 99 ", true, false);
+        assertEquals(List.of("b"), scopes.stream().filter(words::match).map(ScopeOption::id).toList());
+        words.setFilter("", true, false);
+        assertTrue(scopes.stream().allMatch(words::match));
+        assertEquals(scopes.stream().map(ScopeOption::label).toList(), scopes.stream().map(ScopeOption::label)
+            .sorted().sorted(ScopeChooser.order(scopes)).toList());
     }
 
     @Test

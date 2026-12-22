@@ -14,7 +14,9 @@ import static org.junit.Assert.assertTrue;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.After;
 import org.junit.Before;
@@ -26,6 +28,7 @@ import ru.jimmo.edt.sonarq.core.binding.BindingEvidence;
 import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.live.LiveFailure;
+import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
 import ru.jimmo.edt.sonarq.core.scope.LocalChanges;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
@@ -195,9 +198,10 @@ public class SessionViewMapperTest
     public void branchesAndMergeRequestsCanBeChosen()
     {
         ViewInput input = map(SessionSamples.good());
-        assertEquals(List.of("Merge request 147: Остатки по складам", "Merge request 148: feature", "Ветка main",
-            "Ветка release"), input.scopes().stream().map(ScopeOption::label).toList());
-        assertEquals(input.scope(), input.scopes().getFirst());
+        assertEquals("the newest first", List.of("Merge request 148: feature",
+            "Merge request 147: Остатки по складам", "Ветка main", "Ветка release"),
+            input.scopes().stream().map(ScopeOption::label).toList());
+        assertEquals(input.scope(), input.scopes().get(1));
         assertEquals(new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "147"),
             SessionViewMapper.choice(input.scope().id()));
         assertEquals(new ScopeChoice(ScopeChoice.Kind.BRANCH, "release"),
@@ -331,11 +335,36 @@ public class SessionViewMapperTest
 
     private static ChangesProblem changes(SessionState state, boolean calculated, LocalChanges.Problem problem)
     {
-        ChangesState changes = new ChangesState(calculated, problem, ChangeScope.unknown(), 0, 0);
+        ChangesState changes = new ChangesState(calculated, problem, ChangeScope.unknown(), Set.of(), 0, 0);
         ViewInput input = map(new SessionState(state.project(), state.serverUrl(), state.binding(), state.scope(),
             state.list(), changes, state.engine(), null));
         assertFalse(input.changes().known());
         return input.changesProblem();
+    }
+
+    @Test
+    public void withoutGitTheModulesOfThisSessionAreShown()
+    {
+        ViewInput input = map(SessionSamples.withoutGit(Set.of(Samples.ORDERS)));
+        assertEquals(Set.of(Samples.ORDERS), input.changes().paths());
+        assertEquals(ChangesProblem.NO_GIT, input.changesProblem());
+        ViewModel model = new IssuesPresenter(Samples.rules(), Samples.clock()).present(input, ViewChoices.DEFAULT);
+        assertEquals(4, model.list().shown());
+        assertTrue(model.status(), model.status().endsWith("Проекта нет в git, сравнить модули не с чем. "
+            + "Показаны только модули, изменённые в этом сеансе."));
+        assertFalse(map(SessionSamples.withoutGit(Set.of())).changes().known());
+    }
+
+    @Test
+    public void mergeRequestsAreOrderedByNumberNotByText()
+    {
+        ScopeState good = SessionSamples.good().scope();
+        List<MergeRequestInfo> requests = Stream.of("9", "x", "100", "20").map(SessionSamples::request).toList();
+        ScopeState scope = new ScopeState(good.scope(), good.branches(), requests, requests.subList(3, 4), null, null,
+            null);
+        assertEquals(List.of("20", "100", "9", "x"), map(SessionSamples.state(SessionSamples.BOUND, scope,
+            SessionSamples.list(null, ""), SessionSamples.READY)).scopes().stream().map(ScopeOption::mergeRequest)
+                .filter(Objects::nonNull).toList());
     }
 
     @Test

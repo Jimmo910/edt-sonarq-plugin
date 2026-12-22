@@ -13,6 +13,7 @@ import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.live.LiveFailure;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
+import ru.jimmo.edt.sonarq.core.scope.LocalChanges;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
@@ -64,7 +65,8 @@ final class SessionSamples
 
     static ChangesState changes(int modules, int analysed)
     {
-        return new ChangesState(true, null, ChangeScope.of(Set.of(Samples.ORDERS, Samples.ORDER)), modules, analysed);
+        return new ChangesState(true, null, ChangeScope.of(Set.of(Samples.ORDERS, Samples.ORDER)), Set.of(), modules,
+            analysed);
     }
 
     static EngineStatus off(EngineStatus.OffReason reason)
@@ -75,6 +77,23 @@ final class SessionSamples
     static EngineStatus failed(EngineStatus.Problem problem, LiveFailure failure)
     {
         return new EngineStatus(EngineStatus.Kind.FAILED, null, problem, failure, "java.io.IOException: disk", 0, 0);
+    }
+
+    static MergeRequestInfo request(String key)
+    {
+        return new MergeRequestInfo(key, "Доработка " + key, "feature-" + key, "main", "main", "", "");
+    }
+
+    /** Nobody works with a server, and the project is not in git; these modules were changed in this session. */
+    static SessionState withoutGit(Set<String> edited)
+    {
+        SessionState state = state(new BindingState(BindingState.Kind.WITHOUT_SERVER, null, null, null),
+            new ScopeState(null, List.of(), List.of(), List.of(), null, null, null),
+            new ListState(ListState.Kind.EMPTY, null, null, ""), READY);
+        ChangesState changes = new ChangesState(true, LocalChanges.Problem.NO_REPOSITORY, ChangeScope.unknown(), edited,
+            edited.size(), edited.size());
+        return new SessionState(state.project(), null, state.binding(), state.scope(), state.list(), changes,
+            state.engine(), null);
     }
 
     /** Everything works. */

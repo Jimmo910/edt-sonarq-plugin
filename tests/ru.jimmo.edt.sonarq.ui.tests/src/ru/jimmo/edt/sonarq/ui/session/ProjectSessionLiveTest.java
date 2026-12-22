@@ -351,7 +351,7 @@ public class ProjectSessionLiveTest
     }
 
     @Test
-    public void withoutAKnownBaseOnlyUnsavedModulesAreAnalysed() throws Exception
+    public void withoutAKnownBaseOnlyEditedModulesAreAnalysed() throws Exception
     {
         kit.sonar.branches.set(0, "gone");
         kit.sonar.put("gone", new Issue("a2", SessionKit.A, 2));
@@ -367,6 +367,12 @@ public class ProjectSessionLiveTest
         assertEquals(1, kit.session.state().changes().modules());
         assertEquals(1, kit.session.state().changes().analysed());
         assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertEquals(Set.of(SessionKit.A), kit.session.state().changes().edited());
+
+        kit.session.editorChanged(SessionKit.A, MORE, false);
+        kit.save(SessionKit.A, MORE);
+        kit.scan();
+        assertEquals("a saved one stays", Set.of(SessionKit.A), kit.session.state().changes().edited());
     }
 
     @Test

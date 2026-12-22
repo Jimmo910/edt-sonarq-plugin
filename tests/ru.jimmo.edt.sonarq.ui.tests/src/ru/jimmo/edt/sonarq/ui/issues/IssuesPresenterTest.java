@@ -173,6 +173,46 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void newIssuesComeFirstInMyChanges()
+    {
+        ViewInput input = changed(
+            Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0,
+                List.of(Samples.server(Samples.ORDERS, SonarSeverity.MAJOR, "Раз", 1, "Rule"))),
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, 0,
+                List.of(Samples.server(Samples.ORDER, SonarSeverity.MAJOR, "Два", 5, "Rule"),
+                    Samples.live(Samples.ORDER, SonarSeverity.MAJOR, "Три", 30, "Rule"),
+                    Samples.server(Samples.ORDER, SonarSeverity.MAJOR, "Четыре", 40, "Rule"),
+                    Samples.live(Samples.ORDER, SonarSeverity.MAJOR, "Пять", 50, "Rule"))));
+        assertEquals(List.of(List.of(30, 50, 5, 40), List.of(1)), lines(mine(input)));
+        assertEquals(List.of(List.of(30, 50, 1, 5, 40)),
+            lines(presenter.present(input, ViewChoices.DEFAULT.withGrouping(Grouping.RULE))));
+        assertEquals("the whole project keeps its order", List.of(1),
+            lines(presenter.present(input, WHOLE)).get(1));
+        assertEquals(List.of(5, 30, 40, 50), lines(presenter.present(input, WHOLE)).get(2));
+    }
+
+    private static List<List<Integer>> lines(ViewModel model)
+    {
+        return model.list().groups().stream()
+            .map(group -> group.issues().stream().map(issue -> issue.issue().line()).toList()).toList();
+    }
+
+    @Test
+    public void theOpenModuleNeedsNoGroup()
+    {
+        ViewChoices module = ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE);
+        IssueList list = presenter.present(Samples.input(), module).list();
+        assertTrue(list.flat());
+        assertEquals("a grouping by module, so its column is not shown", Grouping.MODULE, list.grouping());
+        assertEquals(List.of(List.of(47, 53, 88, 120)), lines(presenter.present(Samples.input(), module)));
+        assertTrue("the rows cannot be folded",
+            presenter.present(Samples.input(), module.withExpansion("all", false)).list().groups().getFirst()
+                .expanded());
+        assertFalse(presenter.present(Samples.input(), module.withGrouping(Grouping.RULE)).list().flat());
+        assertFalse(mine(Samples.input()).list().flat());
+    }
+
+    @Test
     public void switchesCountTheIssuesOfTheOpenTab()
     {
         assertEquals(List.of(1, 1, 3, 1), chips(mine(Samples.input())));
@@ -337,6 +377,65 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void withoutAServerALiveIssueIsNotCalledUnverified()
+    {
+        MergedIssue issue = Samples.unverified(Samples.ORDER).getFirst();
+        assertEquals("не проверено", row(issue).originName());
+        ViewInput checked = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        for (ViewInput input : List.of(checked, unchecked()))
+        {
+            assertEquals("на лету", presenter.row(issue, input).originName());
+            assertEquals("Найдено на лету в вашем тексте", presenter.row(issue, input).originHint());
+            assertEquals("Критичное, строка 12, найдено на лету.", presenter.details(issue, input).facts());
+        }
+    }
+
+    /** Nobody works with a server or has checked the project; the live analysis found issues in one module. */
+    private static ViewInput unchecked()
+    {
+        FileIssues file = Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0,
+            Samples.unverified(Samples.ORDER));
+        return Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER).withOpenFile(Samples.ORDER)
+            .withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(file)));
+    }
+
+    @Test
+    public void aProjectNobodyCheckedHasNoZero()
+    {
+        ViewInput nothing = unchecked().withOpenFile(null).withUnknownChanges(ChangesProblem.NO_GIT)
+            .withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of()));
+        ViewModel model = mine(nothing);
+        assertEquals(List.of("Открытый модуль", "Мои изменения", "Весь проект"),
+            model.tabs().stream().map(TabModel::label).toList());
+        assertEquals("Весь проект ещё не проверялся.", model.status());
+        assertEquals("Ваши изменения неизвестны", model.page().title());
+        assertEquals(List.of(UserCommand.CHECK_PROJECT), commands(model.page().actions()));
+        assertEquals(List.of("Проекта нет в git, сравнить модули не с чем. Здесь появятся модули, которые вы измените.",
+            "Весь проект ещё не проверялся."), model.page().lines());
+        assertEquals("Весь проект ещё не проверялся", presenter.present(nothing, WHOLE).page().title());
+
+        ViewModel live = presenter.present(unchecked(), WHOLE);
+        assertEquals("Весь проект 2", live.tabs().get(2).label());
+        assertTrue(live.status(), live.status().endsWith("Весь проект ещё не проверялся."));
+    }
+
+    @Test
+    public void withoutGitTheChangesOfThisSessionAreShown()
+    {
+        ViewInput input = unchecked().withEditedOnly(Set.of(Samples.ORDER), ChangesProblem.NO_GIT);
+        ViewModel model = mine(input);
+        assertEquals(2, model.list().shown());
+        assertEquals("Мои изменения 2", model.tabs().get(1).label());
+        assertEquals("В изменённых модулях: 2 замечания. Проекта нет в git, сравнить модули не с чем. "
+            + "Показаны только модули, изменённые в этом сеансе.", model.status());
+        PageModel clean = mine(input.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(),
+            List.of(Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of())))))
+                .page();
+        assertEquals("В модулях, изменённых в этом сеансе, замечаний нет", clean.title());
+        assertEquals("Проекта нет в git, сравнить модули не с чем.", clean.lines().getLast());
+    }
+
+    @Test
     public void anIssueIsCopiedAsText()
     {
         assertEquals(String.join(System.lineSeparator(), "Критичное: Запрос выполняется в цикле",
@@ -356,6 +455,14 @@ public class IssuesPresenterTest
             mine(Samples.input()).shortStatus());
         assertEquals("Во всём проекте: 13 замечаний.",
             presenter.present(Samples.input().withUnknownChanges(ChangesProblem.NO_GIT), WHOLE).status());
+    }
+
+    @Test
+    public void nothingFixedIsNotMentioned()
+    {
+        ViewModel model = mine(changed(Samples.order()));
+        assertEquals("В изменённых модулях: 2 замечания.", model.status());
+        assertEquals("В изменённых модулях: 2 замечания.", model.shortStatus());
     }
 
     @Test
@@ -540,6 +647,23 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void everyFullPageNamesTheProject()
+    {
+        for (Kind kind : Kind.values())
+        {
+            for (String problem : new String[] { null, "Нашлось несколько похожих проектов: А, Б" })
+            {
+                ConnectionStatus connection = new ConnectionStatus(kind, null, "trade", problem);
+                PageModel page = mine(empty().withConnection(connection)).page();
+                assertTrue(kind + ": " + page,
+                    page == null || page.withHeader() || (page.title() + page.lines()).contains("\"Торговля\""));
+            }
+        }
+        assertEquals("Выберите проект на сервере для \"Торговля\"",
+            mine(empty().withConnection(ConnectionStatus.of(Kind.NOT_BOUND))).page().title());
+    }
+
+    @Test
     public void theFirstLoadingShowsItsProgress()
     {
         PageModel page = mine(empty().withProgress(new RefreshProgress(2100, 4560))).page();
@@ -657,7 +781,7 @@ public class IssuesPresenterTest
         ViewInput unchecked = alone.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(),
             List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()))));
         PageModel page = presenter.present(unchecked, WHOLE).page();
-        assertEquals("Весь проект ещё не проверен", page.title());
+        assertEquals("Весь проект ещё не проверялся", page.title());
         assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.CONNECT), commands(page.actions()));
         PageModel progress = mine(empty().withConnection(ConnectionStatus.WITHOUT_SERVER)
             .withProgress(new RefreshProgress(0, 0))).page();
@@ -774,7 +898,7 @@ public class IssuesPresenterTest
             assertEquals(List.of(UserCommand.SHOW_WHOLE_PROJECT), commands(model.page().actions()));
             assertEquals("Мои изменения", model.tabs().get(1).label());
         }
-        assertEquals("Проекта нет в git, сравнить модули не с чем.",
+        assertEquals("Проекта нет в git, сравнить модули не с чем. Здесь появятся модули, которые вы измените.",
             mine(Samples.input().withUnknownChanges(ChangesProblem.NO_GIT)).page().lines().getFirst());
         assertEquals("Вы пока ничего не изменили",
             mine(Samples.input().withChanges(ChangeScope.of(Set.of()))).page().title());
