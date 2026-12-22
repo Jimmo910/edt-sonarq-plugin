@@ -29,11 +29,10 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.scope.ChangedLines;
 import ru.jimmo.edt.sonarq.core.scope.ChangedLinesIssueFilter;
 import ru.jimmo.edt.sonarq.core.scope.GitChangedLines;
-import ru.jimmo.edt.sonarq.ui.Messages;
-
 // Layering compromise: this "core" package has no NLS/logging facility of its own (see the class javadoc),
 // but the progress phase text it reports is user-visible, so it borrows the UI bundle's Messages rather than
 // showing English text on a Russian EDT (issue #4).
+import ru.jimmo.edt.sonarq.ui.Messages;
 
 /**
  * Loads issues by running the BSL Language Server locally against a project's sources, instead of
@@ -110,6 +109,7 @@ public final class LocalIssueProvider
     private final BslUpdateChannel channel;
     private final AnalyzeRunner runner;
     private final BiFunction<File, String, ChangedLines> changedLinesSource;
+
     /**
      * Creates the provider.
      *

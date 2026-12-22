@@ -139,7 +139,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
         settings = new ViewSettings(plugin.getDialogSettings());
         rules = new CatalogRules(Path.of(plugin.getStateLocation().toOSString()));
         actions = new SessionActions(this);
-        launcher = new AnalysisLauncher(display, this::showAnalysis, this::analysed);
+        launcher = new AnalysisLauncher(display, this::showAnalysis, IssuesView::analysed);
         panel = new IssuesPanel(parent, new IssuesPresenter(rules, Clock.systemDefaultZone()), actions);
         panel.setChoices(settings.choices());
         panel.onChoice(settings::store);

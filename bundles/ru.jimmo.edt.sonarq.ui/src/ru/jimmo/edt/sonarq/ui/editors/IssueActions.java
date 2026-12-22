@@ -16,6 +16,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.ui.IViewPart;
 import org.eclipse.ui.IWorkbenchPage;
@@ -25,7 +26,6 @@ import org.eclipse.ui.PlatformUI;
 
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.suppress.BslSuppression;
-import ru.jimmo.edt.sonarq.ui.issues.IssueList.Position;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 import ru.jimmo.edt.sonarq.ui.suppress.IssueSuppression;
 import ru.jimmo.edt.sonarq.ui.views.IssuesView;
