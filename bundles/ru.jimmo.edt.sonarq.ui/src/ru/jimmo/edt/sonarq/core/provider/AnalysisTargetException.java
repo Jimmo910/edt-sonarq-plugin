@@ -18,7 +18,10 @@ public class AnalysisTargetException extends Exception
         EDITION_UNKNOWN,
 
         /** The server supports branches but did not report the main branch of the project. */
-        MAIN_BRANCH_UNKNOWN
+        MAIN_BRANCH_UNKNOWN,
+
+        /** The scanner would replace a <code>${...}</code> in the branch name or the project key. */
+        EXPANDABLE_NAME
     }
 
     private final Reason reason;

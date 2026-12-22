@@ -8,6 +8,8 @@ package ru.jimmo.edt.sonarq.core.provider;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -16,7 +18,9 @@ import java.util.List;
 
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.ISonarServerClient;
+import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 
 /** Tests for {@link AnalysisTargetResolver}: what the server does not say is never guessed. */
@@ -61,7 +65,8 @@ public class AnalysisTargetResolverTest
         {
             AnalysisTarget target = resolve(edition, BRANCHES, "feature/x");
 
-            assertEquals(new AnalysisTarget(AnalysisTarget.Kind.NEW_BRANCH, "feature/x", "feature/x"), target);
+            assertEquals(new AnalysisTarget(AnalysisTarget.Kind.NEW_BRANCH, "feature/x", "feature/x", "trunk"),
+                target);
             assertFalse(target.needsConfirmation());
         }
     }
@@ -71,7 +76,8 @@ public class AnalysisTargetResolverTest
     {
         AnalysisTarget target = resolve("developer", BRANCHES, "develop");
 
-        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.EXISTING_BRANCH, "develop", "develop"), target);
+        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.EXISTING_BRANCH, "develop", "develop", "trunk"),
+            target);
         assertTrue(target.needsConfirmation());
     }
 
@@ -80,7 +86,7 @@ public class AnalysisTargetResolverTest
     {
         AnalysisTarget target = resolve("developer", BRANCHES, "trunk");
 
-        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "trunk", "trunk"), target);
+        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "trunk", "trunk", "trunk"), target);
         assertTrue(target.needsConfirmation());
         assertEquals("a branch merely called main is not the main one here", AnalysisTarget.Kind.NEW_BRANCH,
             resolve("developer", BRANCHES, "main").kind());
@@ -89,7 +95,7 @@ public class AnalysisTargetResolverTest
     @Test
     public void anUnknownLocalBranchMeansMainWithAQuestion() throws Exception
     {
-        AnalysisTarget expected = new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "trunk", null);
+        AnalysisTarget expected = new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "trunk", null, "trunk");
 
         assertEquals(expected, resolve("developer", BRANCHES, null));
         assertEquals(expected, resolve("developer", BRANCHES, ""));
@@ -99,11 +105,72 @@ public class AnalysisTargetResolverTest
     @Test
     public void communityHasASingleAnalysisAndAlwaysAsks() throws Exception
     {
-        AnalysisTarget target = resolve("community", List.of(), "feature/x");
+        AnalysisTarget target = resolve("community", BRANCHES, "feature/x");
 
-        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x"), target);
+        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x", "trunk"), target);
         assertTrue(target.needsConfirmation());
         assertEquals("feature/x", target.ciBranch());
+    }
+
+    /** Older servers without branches may not answer the branch request. */
+    @Test
+    public void communityWithoutAMainBranchNameStillAsks() throws Exception
+    {
+        AnalysisTarget expected = new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x", null);
+
+        assertEquals(expected, resolve("community", List.of(), "feature/x"));
+        assertEquals(expected, AnalysisTargetResolver.resolve(
+            failingClient(new SonarServerException(403, "HTTP 403")), "proj", "feature/x"));
+        assertTrue(expected.needsConfirmation());
+    }
+
+    @Test
+    public void anInterruptedBranchRequestIsNotTakenForAnOldServer()
+    {
+        SonarServerException interrupted = new SonarServerException(FailureKind.INTERRUPTED, "stop", null);
+
+        assertSame(interrupted, assertThrows(SonarServerException.class,
+            () -> AnalysisTargetResolver.resolve(failingClient(interrupted), "proj", "feature/x")));
+    }
+
+    /** A community server that fails to list its branches. */
+    private static ISonarServerClient failingClient(SonarServerException failure)
+    {
+        return (ISonarServerClient)Proxy.newProxyInstance(AnalysisTargetResolverTest.class.getClassLoader(),
+            new Class<?>[] { ISonarServerClient.class }, (proxy, method, args) ->
+            {
+                if ("serverEdition".equals(method.getName()))
+                {
+                    return "community";
+                }
+                throw failure;
+            });
+    }
+
+    /** The scanner would upload to whatever the property holds, not to the branch the user was told. */
+    @Test
+    public void namesTheScannerWouldExpandAreRefused()
+    {
+        assertExpandable("proj", "${sonar.projectVersion}", BRANCHES);
+        assertExpandable("proj-${env.X}", "develop", BRANCHES);
+        assertExpandable("proj", null, List.of(new BranchInfo("${x}", true)));
+    }
+
+    private static void assertExpandable(String projectKey, String local, List<BranchInfo> branches)
+    {
+        assertEquals(AnalysisTargetException.Reason.EXPANDABLE_NAME, assertThrows(AnalysisTargetException.class,
+            () -> AnalysisTargetResolver.resolve(client("developer", branches), projectKey, local)).reason());
+    }
+
+    @Test
+    public void anUploadIsTheSameOnlyWhileItOverwritesTheSameData()
+    {
+        AnalysisTarget fresh = new AnalysisTarget(AnalysisTarget.Kind.NEW_BRANCH, "x", "x", "trunk");
+        AnalysisTarget only = new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "x", "trunk");
+
+        assertTrue(fresh.sameUpload(new AnalysisTarget(AnalysisTarget.Kind.NEW_BRANCH, "x", "x", "renamed")));
+        assertFalse(fresh.sameUpload(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "x", "x", "x")));
+        assertFalse(only.sameUpload(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "x", "renamed")));
     }
 
     @Test

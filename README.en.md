@@ -198,8 +198,9 @@ and an analysis replaces the only analysis of the project.
 Before every launch (scanner or CI trigger) the plugin asks the server for its edition and the
 project's branches. If the result will overwrite the main branch, another analyzed branch or the
 only analysis, the plugin names it and asks you to confirm. If the server does not report its
-edition or the main branch, the analysis is not started. The server, project key and branch cannot
-be set in **Extra scanner arguments**; use the fixed branch in the project properties instead.
+edition or the main branch, the analysis is not started. If the **CI trigger URL** has no `{branch}`,
+the pipeline chooses the branch itself, so the plugin always asks. The server, project key and branch
+cannot be set in **Extra scanner arguments**; use the fixed branch in the project properties instead.
 
 ## Configuring local mode (no server)
 

@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.provider;
 import java.util.List;
 import java.util.Optional;
 
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.ISonarServerClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
@@ -18,11 +19,15 @@ import ru.jimmo.edt.sonarq.core.model.BranchInfo;
  *
  * <p>Anything the server does not say plainly is a refusal, never a guess: the client reports 401, 403 and 404
  * as an empty edition and a missing project as an empty branch list, and taking either for "no branch support"
- * would upload a feature branch over the main one.
+ * would upload a feature branch over the main one. Only the main branch name of a server without branches may
+ * stay unknown: it is shown to the user and decides nothing.
  */
 public final class AnalysisTargetResolver
 {
     private static final String COMMUNITY = "community"; //$NON-NLS-1$
+
+    /** The scanner expands property references in the values it is given, so such a name is not the target. */
+    private static final String PROPERTY_REFERENCE = "${"; //$NON-NLS-1$
 
     private static final List<String> EDITIONS_WITH_BRANCHES =
         List.of("developer", "enterprise", "datacenter"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -45,28 +50,62 @@ public final class AnalysisTargetResolver
         throws SonarServerException, AnalysisTargetException
     {
         String local = localBranch != null && !localBranch.isEmpty() ? localBranch : null;
+        checkName(projectKey);
+        checkName(local);
         String edition = client.serverEdition();
         if (COMMUNITY.equals(edition))
         {
-            return new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, local);
+            return new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, local,
+                mainBranchOrNull(client, projectKey));
         }
         if (edition == null || !EDITIONS_WITH_BRANCHES.contains(edition))
         {
             throw new AnalysisTargetException(AnalysisTargetException.Reason.EDITION_UNKNOWN);
         }
         List<BranchInfo> branches = client.listBranches(projectKey);
-        Optional<String> main = branches.stream().filter(BranchInfo::main).map(BranchInfo::name)
-            .filter(name -> !name.isEmpty()).findFirst();
+        Optional<String> main = mainBranchOf(branches);
         if (main.isEmpty())
         {
             throw new AnalysisTargetException(AnalysisTargetException.Reason.MAIN_BRANCH_UNKNOWN);
         }
         if (local == null || local.equals(main.get()))
         {
-            return new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, main.get(), local);
+            checkName(main.get());
+            return new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, main.get(), local, main.get());
         }
         boolean exists = branches.stream().anyMatch(branch -> local.equals(branch.name()));
         return new AnalysisTarget(
-            exists ? AnalysisTarget.Kind.EXISTING_BRANCH : AnalysisTarget.Kind.NEW_BRANCH, local, local);
+            exists ? AnalysisTarget.Kind.EXISTING_BRANCH : AnalysisTarget.Kind.NEW_BRANCH, local, local, main.get());
+    }
+
+    private static void checkName(String name) throws AnalysisTargetException
+    {
+        if (name != null && name.contains(PROPERTY_REFERENCE))
+        {
+            throw new AnalysisTargetException(AnalysisTargetException.Reason.EXPANDABLE_NAME);
+        }
+    }
+
+    private static Optional<String> mainBranchOf(List<BranchInfo> branches)
+    {
+        return branches.stream().filter(BranchInfo::main).map(BranchInfo::name)
+            .filter(name -> !name.isEmpty()).findFirst();
+    }
+
+    /** Older servers without branches may not answer this request, which must not prevent the analysis. */
+    private static String mainBranchOrNull(ISonarServerClient client, String projectKey) throws SonarServerException
+    {
+        try
+        {
+            return mainBranchOf(client.listBranches(projectKey)).orElse(null);
+        }
+        catch (SonarServerException e)
+        {
+            if (e.getKind() == FailureKind.INTERRUPTED)
+            {
+                throw e;
+            }
+            return null;
+        }
     }
 }

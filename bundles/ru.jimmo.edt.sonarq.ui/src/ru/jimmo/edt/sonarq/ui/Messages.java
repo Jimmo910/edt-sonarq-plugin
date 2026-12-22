@@ -28,11 +28,17 @@ public final class Messages extends NLS
     public static String Analysis_Confirm_MainUnknownBody;
     public static String Analysis_Confirm_OnlyBody;
     public static String Analysis_Confirm_OnlyTitle;
+    public static String Analysis_Confirm_OnlyMainBody;
     public static String Analysis_Confirm_OnlyUnknownBody;
+    public static String Analysis_Confirm_OnlyUnknownMainBody;
+    public static String Analysis_Confirm_PipelineBody;
+    public static String Analysis_Confirm_PipelineMainBody;
+    public static String Analysis_Confirm_PipelineTitle;
     public static String Analysis_Done;
     public static String Analysis_ExtraArgsTarget;
     public static String Analysis_NoBslOnServer;
     public static String Analysis_Refused_EditionUnknown;
+    public static String Analysis_Refused_ExpandableName;
     public static String Analysis_Refused_MainBranchUnknown;
     public static String Analysis_Refused_RequestFailed;
     public static String Analysis_ScannerFailed;
@@ -40,6 +46,7 @@ public final class Messages extends NLS
     public static String Analysis_ScannerRunning;
     public static String Analysis_ServerProcessing;
     public static String Analysis_ServerTimeout;
+    public static String Analysis_TargetChanged;
     public static String Analysis_WaitCancelled;
     public static String AnchorMemoryJob_Name;
     public static String AutoSyncJob_Name;

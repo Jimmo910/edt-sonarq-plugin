@@ -45,6 +45,7 @@ import ru.jimmo.edt.sonarq.core.analysis.ScannerLaunch;
 import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 import ru.jimmo.edt.sonarq.core.analysis.TimeoutDownloads;
 import ru.jimmo.edt.sonarq.core.analysis.Processes;
+import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.mapping.GitBranchDetector;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
@@ -53,6 +54,7 @@ import ru.jimmo.edt.sonarq.core.provider.AnalysisTargetException;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTargetResolver;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 
 /**
  * Runs a SonarQube analysis for one project as a user-visible background job.
@@ -65,8 +67,9 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  *
  * <p>Before anything is uploaded or triggered the job asks the server where the result would land (see
  * {@link AnalysisTargetResolver}). When that cannot be established the run is refused, and when the result
- * would overwrite existing data the {@link AnalysisConfirmation} decides. On a successful scanner run the
- * {@code onSuccess} callback is invoked from the job thread.
+ * would, or may, overwrite existing data the {@link AnalysisConfirmation} decides. A scanner run asks the
+ * server once more right before the start, because installing the scanner takes long enough for the answer to
+ * change. On a successful scanner run the {@code onSuccess} callback is invoked from the job thread.
  */
 public class AnalysisJob extends Job
 {
@@ -159,22 +162,26 @@ public class AnalysisJob extends Job
     {
         try
         {
-            if (request.config().mode() == AnalysisLaunchMode.CI_TRIGGER)
-            {
-                return runCiTrigger(monitor);
-            }
-            return runScanner(monitor);
+            return RequestCancellation.callWith(monitor,
+                () -> request.config().mode() == AnalysisLaunchMode.CI_TRIGGER ? runCiTrigger(monitor)
+                    : runScanner(monitor));
         }
         catch (OperationCanceledException e)
         {
             return Status.CANCEL_STATUS;
         }
+        catch (SonarServerException e)
+        {
+            report(failureText(e));
+            return Status.OK_STATUS;
+        }
         catch (RuntimeException e)
         {
-            // The CI path contains its own runtime failures (see runCiTrigger), so nothing reaching this
-            // handler carries the CI trigger URL; the text is still scrubbed as defence in depth.
-            String safe = SecretScrubber.scrub(String.valueOf(e));
-            Platform.getLog(getClass()).error(safe, e);
+            // The log prints the message of a logged exception too, so only its stack trace is passed on.
+            String safe = scrub(String.valueOf(e));
+            RuntimeException logged = new RuntimeException(safe);
+            logged.setStackTrace(e.getStackTrace());
+            Platform.getLog(getClass()).error(safe, logged);
             report(NLS.bind(Messages.IssuesView_Status_Error, safe));
             return Status.OK_STATUS;
         }
@@ -202,13 +209,33 @@ public class AnalysisJob extends Job
         {
             throw e;
         }
-        catch (SonarServerException | RuntimeException e)
+        catch (SonarServerException e)
         {
-            // RuntimeException: the server answered with something that is not the expected JSON.
-            Platform.getLog(getClass()).warn(SecretScrubber.scrub(detail(e)));
-            report(NLS.bind(Messages.Analysis_Refused_RequestFailed, SecretScrubber.scrub(detail(e))));
+            report(NLS.bind(Messages.Analysis_Refused_RequestFailed, failureText(e)));
+        }
+        catch (RuntimeException e)
+        {
+            Platform.getLog(getClass()).warn(scrub(detail(e)));
+            report(NLS.bind(Messages.Analysis_Refused_RequestFailed, scrub(detail(e))));
         }
         return null;
+    }
+
+    /**
+     * Logs a failed server call and explains it in one line for the status.
+     *
+     * @param e the failure, not {@code null}
+     * @return the localized explanation without credentials, never {@code null}
+     */
+    private String failureText(SonarServerException e)
+    {
+        Platform.getLog(getClass()).warn(scrub(ServerFailureMessages.describe(e)));
+        return scrub(ServerFailureMessages.headline(e));
+    }
+
+    private String scrub(String text)
+    {
+        return SecretScrubber.scrub(text, request.connection().token(), request.ciSecret());
     }
 
     /**
@@ -251,7 +278,8 @@ public class AnalysisJob extends Job
      *
      * <p>Nothing is uploaded from here, but the pipeline analyzes the branch it is started for, so the same
      * target check and confirmation apply. The branch passed on is the confirmed target; on a server without
-     * branches it is the local one.
+     * branches it is the local one. A URL without the branch placeholder leaves the choice to the pipeline,
+     * which is always confirmed.
      *
      * <p>The transport is closed on every path (try-with-resources): it owns a selector thread, and one
      * click on "Analyze" used to leak one (review minor M2).
@@ -267,16 +295,18 @@ public class AnalysisJob extends Job
         {
             return Status.OK_STATUS;
         }
+        boolean branchPassed = request.config().ciUrl().contains(BRANCH_PLACEHOLDER);
         String branch = target.ciBranch() != null ? target.ciBranch() : ""; //$NON-NLS-1$
-        if (branch.isEmpty() && request.config().ciUrl().contains(BRANCH_PLACEHOLDER))
+        if (branch.isEmpty() && branchPassed)
         {
             // An empty ref makes some CI servers build their default branch.
             report(Messages.Analysis_CiBranchUnknown);
             return Status.OK_STATUS;
         }
-        confirm(target, monitor);
+        confirm(branchPassed ? target : target.decidedByPipeline(), monitor);
         try (ICiTrigger trigger = ciTriggerFactory.apply(request.connection().timeoutSeconds()))
         {
+            checkCancelled(monitor);
             int status = trigger.trigger(request.config().ciUrl(), branch, request.ciSecret());
             if (status >= HTTP_OK_MIN && status < HTTP_OK_MAX)
             {
@@ -287,30 +317,31 @@ public class AnalysisJob extends Job
                 report(NLS.bind(Messages.Analysis_CiFailed, String.valueOf(status)));
             }
         }
+        catch (OperationCanceledException e)
+        {
+            throw e;
+        }
         catch (IOException | RuntimeException e)
         {
             // RuntimeException is caught here, not by the generic handler in run(), precisely so a failure
             // quoting the token-bearing URL (URI.create throws IllegalArgumentException with the whole URL
             // in its message) never reaches Platform.getLog unscrubbed.
-            report(NLS.bind(Messages.Analysis_CiFailed, ciFailureDetail(e)));
+            report(NLS.bind(Messages.Analysis_CiFailed, scrub(detail(e))));
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            report(NLS.bind(Messages.Analysis_CiFailed, ciFailureDetail(e)));
+            report(NLS.bind(Messages.Analysis_CiFailed, scrub(detail(e))));
         }
         return Status.OK_STATUS;
     }
 
-    /**
-     * Describes a CI trigger failure in a single line with every credential redacted.
-     *
-     * @param e the failure, not {@code null}
-     * @return the scrubbed description, never {@code null}
-     */
-    private String ciFailureDetail(Throwable e)
+    private static void checkCancelled(IProgressMonitor monitor)
     {
-        return SecretScrubber.scrub(detail(e), request.ciSecret());
+        if (monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
     }
 
     /**
@@ -333,7 +364,7 @@ public class AnalysisJob extends Job
         }
         catch (SonarServerException e)
         {
-            report(detail(e));
+            report(failureText(e));
             return Status.OK_STATUS;
         }
         if (!languages.contains(BSL_LANGUAGE))
@@ -360,7 +391,7 @@ public class AnalysisJob extends Job
         }
         catch (IOException e)
         {
-            report(detail(e));
+            report(scrub(detail(e)));
             return Status.OK_STATUS;
         }
         if (executable == null)
@@ -369,16 +400,26 @@ public class AnalysisJob extends Job
             return Status.OK_STATUS;
         }
 
-        if (!Objects.equals(target.localBranch(), localBranch()))
+        // The dialog and the scanner download take time: what was confirmed may no longer hold.
+        AnalysisTarget current = resolveTarget();
+        if (current == null)
         {
-            // The dialog and the scanner download take time; the sources on disk are another branch's now.
+            return Status.OK_STATUS;
+        }
+        if (!Objects.equals(target.localBranch(), current.localBranch()))
+        {
             report(Messages.Analysis_BranchChanged);
+            return Status.OK_STATUS;
+        }
+        if (!target.sameUpload(current))
+        {
+            report(Messages.Analysis_TargetChanged);
             return Status.OK_STATUS;
         }
         report(Messages.Analysis_ScannerRunning);
         try
         {
-            return runProcessAndAwait(executable, target, monitor);
+            return runProcessAndAwait(executable, current, monitor);
         }
         catch (OperationCanceledException e)
         {
@@ -386,7 +427,7 @@ public class AnalysisJob extends Job
         }
         catch (IOException e)
         {
-            report(detail(e));
+            report(scrub(detail(e)));
             return Status.OK_STATUS;
         }
         catch (InterruptedException e)
@@ -445,7 +486,7 @@ public class AnalysisJob extends Job
 
         MessageConsole console = findOrCreateConsole();
         console.activate();
-        Process process = builder.start();
+        Process process = startProcess(builder, monitor);
         Thread pump = new Thread(() -> pumpToConsole(process, console), CONSOLE_PUMP_THREAD);
         pump.setDaemon(true);
         pump.start();
@@ -476,6 +517,23 @@ public class AnalysisJob extends Job
             return Status.OK_STATUS;
         }
         return awaitServerProcessing(workDir, monitor);
+    }
+
+    /**
+     * Starts the scanner unless the job has been cancelled by now.
+     *
+     * <p>Package-private for the headless test fragment.
+     *
+     * @param builder the prepared process, not {@code null}
+     * @param monitor the progress monitor, not {@code null}
+     * @return the running process, never {@code null}
+     * @throws IOException if the process cannot be started
+     * @throws OperationCanceledException if the job is cancelled
+     */
+    static Process startProcess(ProcessBuilder builder, IProgressMonitor monitor) throws IOException
+    {
+        checkCancelled(monitor);
+        return builder.start();
     }
 
     /**
@@ -534,7 +592,7 @@ public class AnalysisJob extends Job
             }
             catch (SonarServerException e)
             {
-                report(detail(e));
+                report(failureText(e));
                 return Status.OK_STATUS;
             }
             if (task.terminal())
@@ -568,7 +626,7 @@ public class AnalysisJob extends Job
         else
         {
             String message = task.errorMessage();
-            report(message == null || message.isEmpty() ? task.status() : message);
+            report(message == null || message.isEmpty() ? task.status() : scrub(message));
         }
         return Status.OK_STATUS;
     }

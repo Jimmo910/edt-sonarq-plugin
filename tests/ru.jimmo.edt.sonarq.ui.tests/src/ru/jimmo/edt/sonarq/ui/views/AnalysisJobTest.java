@@ -11,6 +11,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -28,9 +29,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.osgi.util.NLS;
 import org.junit.After;
@@ -42,7 +46,9 @@ import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchMode;
 import ru.jimmo.edt.sonarq.core.analysis.ICiTrigger;
 import ru.jimmo.edt.sonarq.core.client.ISonarServerClient;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
+import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
@@ -51,6 +57,7 @@ import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
 /**
@@ -67,6 +74,7 @@ import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 public class AnalysisJobTest
 {
     private static final String CI_URL = "https://gitlab.example.com/api/v4/projects/1/trigger/pipeline";
+    private static final String CI_QUERY = "?token=glptt-1&ref={branch}";
     private static final String TASK_ID = "AXf3n2";
     private static final AnalysisJob.PollingBudget FAST_POLLING = new AnalysisJob.PollingBudget(2000L, 5L);
 
@@ -84,6 +92,7 @@ public class AnalysisJobTest
         private SonarServerException editionFailure;
         private List<BranchInfo> branches =
             List.of(new BranchInfo("main", true), new BranchInfo("develop", false));
+        private List<BranchInfo> branchesFromTheSecondCall;
         private SonarServerException branchesFailure;
         private RuntimeException branchesRuntimeFailure;
         private final List<String> listedProjects = new ArrayList<>();
@@ -141,7 +150,8 @@ public class AnalysisJobTest
             {
                 throw branchesFailure;
             }
-            return branches;
+            return branchesFromTheSecondCall != null && listedProjects.size() > 1 ? branchesFromTheSecondCall
+                : branches;
         }
 
         @Override
@@ -207,6 +217,7 @@ public class AnalysisJobTest
             }, successes::incrementAndGet, statuses::add, timeout ->
             {
                 requestedTimeouts.add(Integer.valueOf(timeout));
+                whileConnecting.run();
                 return trigger;
             }, FAST_POLLING);
         }
@@ -231,6 +242,10 @@ public class AnalysisJobTest
     private Runnable whileAsking = () ->
     {
         // Nothing happens while the question is on screen.
+    };
+    private Runnable whileConnecting = () ->
+    {
+        // Nothing happens while the CI transport is created.
     };
     private final List<AnalysisTarget> questions = new ArrayList<>();
     private final List<AnalysisTarget> uploads = new ArrayList<>();
@@ -272,7 +287,7 @@ public class AnalysisJobTest
 
     private AnalysisJob ciJob(String branch, String ciSecret)
     {
-        return job(new AnalysisLaunchConfig(AnalysisLaunchMode.CI_TRIGGER, "", CI_URL + "?token=glptt-1", ""),
+        return job(new AnalysisLaunchConfig(AnalysisLaunchMode.CI_TRIGGER, "", CI_URL + CI_QUERY, ""),
             binding(), branch, ciSecret);
     }
 
@@ -323,7 +338,7 @@ public class AnalysisJobTest
     {
         ciJob("feature/x", "Bearer ci-secret").run(new NullProgressMonitor());
 
-        assertEquals(CI_URL + "?token=glptt-1", trigger.urlTemplate);
+        assertEquals(CI_URL + CI_QUERY, trigger.urlTemplate);
         assertEquals("feature/x", trigger.branch);
         assertEquals("Bearer ci-secret", trigger.secretHeader);
         assertEquals(List.of(Integer.valueOf(42)), requestedTimeouts);
@@ -335,7 +350,8 @@ public class AnalysisJobTest
     {
         ciJob(null, "").run(new NullProgressMonitor());
 
-        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null)), questions);
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null, "main")),
+            questions);
         assertEquals("main", trigger.branch);
     }
 
@@ -367,7 +383,7 @@ public class AnalysisJobTest
 
         ciJob("feature/x", "").run(new NullProgressMonitor());
 
-        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x")),
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x", "main")),
             questions);
         assertEquals("feature/x", trigger.branch);
     }
@@ -384,6 +400,45 @@ public class AnalysisJobTest
         assertFalse(trigger.triggered);
         assertTrue(questions.isEmpty());
         assertEquals(Messages.Analysis_CiBranchUnknown, lastStatus());
+    }
+
+    private AnalysisJob ciJobWithoutPlaceholder(String branch)
+    {
+        return job(new AnalysisLaunchConfig(AnalysisLaunchMode.CI_TRIGGER, "", CI_URL + "?ref=main", ""), binding(),
+            branch, "");
+    }
+
+    /** A new local branch overwrites nothing, but this pipeline never hears about it. */
+    @Test
+    public void aPipelineThatIsNotToldTheBranchIsStartedOnlyAfterAQuestion()
+    {
+        ciJobWithoutPlaceholder("feature/x").run(new NullProgressMonitor());
+
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.PIPELINE_DECIDES, null, "feature/x", "main")),
+            questions);
+        assertTrue(trigger.triggered);
+    }
+
+    @Test
+    public void aPipelineThatIsNotToldTheBranchIsNotStartedWhenTheUserDeclines()
+    {
+        agree = false;
+
+        assertSame(Status.CANCEL_STATUS, ciJobWithoutPlaceholder("feature/x").run(new NullProgressMonitor()));
+
+        assertFalse(trigger.triggered);
+    }
+
+    @Test
+    public void cancellingRightBeforeTheTriggerSendsNothing()
+    {
+        IProgressMonitor monitor = new NullProgressMonitor();
+        whileConnecting = () -> monitor.setCanceled(true);
+
+        assertSame(Status.CANCEL_STATUS, ciJob("feature/x", "").run(monitor));
+
+        assertFalse(trigger.triggered);
+        assertTrue(trigger.closed);
     }
 
     // --- where the upload goes -----------------------------------------------------------------------
@@ -412,7 +467,7 @@ public class AnalysisJobTest
     {
         uploadJob("feature/x").run(new NullProgressMonitor());
 
-        assertEquals(List.of("proj"), client.listedProjects);
+        assertEquals("asked again right before the start", List.of("proj", "proj"), client.listedProjects);
         assertTrue("a new branch overwrites nothing", questions.isEmpty());
         assertEquals("-Dsonar.branch.name=feature/x", branchArgument(commands.get(0)));
     }
@@ -431,7 +486,8 @@ public class AnalysisJobTest
     {
         uploadJob("main").run(new NullProgressMonitor());
 
-        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", "main")), questions);
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", "main", "main")),
+            questions);
         assertEquals(questions, uploads);
     }
 
@@ -440,7 +496,8 @@ public class AnalysisJobTest
     {
         uploadJob(null).run(new NullProgressMonitor());
 
-        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null)), questions);
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", null, "main")),
+            questions);
         assertEquals("-Dsonar.branch.name=main", branchArgument(commands.get(0)));
     }
 
@@ -451,7 +508,7 @@ public class AnalysisJobTest
 
         uploadJob("feature/x").run(new NullProgressMonitor());
 
-        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x")),
+        assertEquals(List.of(new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, "feature/x", "main")),
             questions);
         assertNull(branchArgument(commands.get(0)));
     }
@@ -490,6 +547,25 @@ public class AnalysisJobTest
         assertEquals(Messages.Analysis_BranchChanged, lastStatus());
     }
 
+    /** Another branch became the main one while the scanner was being installed. */
+    @Test
+    public void aTargetThatChangesOnTheServerBeforeTheStartRefusesTheUpload()
+    {
+        client.branchesFromTheSecondCall = List.of(new BranchInfo("feature/x", true));
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_TargetChanged);
+    }
+
+    @Test
+    public void aBranchNameTheScannerWouldExpandRefusesTheUpload()
+    {
+        uploadJob("${sonar.projectVersion}").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_Refused_ExpandableName);
+    }
+
     /** The client reports 401, 403 and 404 as an empty edition. */
     @Test
     public void anUnknownEditionRefusesTheUpload()
@@ -519,7 +595,8 @@ public class AnalysisJobTest
 
         uploadJob("feature/x").run(new NullProgressMonitor());
 
-        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed, "HTTP 500"));
+        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed,
+            ServerFailureMessages.headline(client.editionFailure)));
     }
 
     @Test
@@ -529,7 +606,8 @@ public class AnalysisJobTest
 
         uploadJob("feature/x").run(new NullProgressMonitor());
 
-        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed, "HTTP 403"));
+        assertRefused(NLS.bind(Messages.Analysis_Refused_RequestFailed,
+            ServerFailureMessages.headline(client.branchesFailure)));
     }
 
     @Test
@@ -619,7 +697,7 @@ public class AnalysisJobTest
         IStatus result = scannerJob("").run(new NullProgressMonitor());
 
         assertSame(Status.OK_STATUS, result);
-        assertEquals("server is down", lastStatus());
+        assertEquals(ServerFailureMessages.headline(client.languagesFailure), lastStatus());
     }
 
     @Test
@@ -662,6 +740,107 @@ public class AnalysisJobTest
         assertSame(Status.OK_STATUS, result);
         assertFalse(lastStatus(), lastStatus().contains("squ_leaked"));
         assertTrue(lastStatus(), lastStatus().startsWith(NLS.bind(Messages.IssuesView_Status_Error, "")));
+    }
+
+    /** The status line and the log, which prints the message of a logged exception as well. */
+    @Test
+    public void unexpectedFailuresNeverShowTheServerToken()
+    {
+        StringBuffer logged = new StringBuffer();
+        ILogListener listener = (status, plugin) ->
+            logged.append(status.getMessage()).append(status.getException()).append('\n');
+        Platform.addLogListener(listener);
+        try
+        {
+            client.languagesRuntimeFailure = new IllegalStateException("bad value squ_token");
+            scannerJob("").run(new NullProgressMonitor());
+            client.languagesRuntimeFailure = null;
+            client.branchesRuntimeFailure = new IllegalStateException("bad value squ_token");
+            scannerJob("").run(new NullProgressMonitor());
+        }
+        finally
+        {
+            Platform.removeLogListener(listener);
+        }
+
+        assertTrue(logged.toString(), logged.toString().contains("bad value"));
+        assertFalse(logged.toString(), logged.toString().contains("squ_token"));
+        assertFalse(statuses.toString(), statuses.toString().contains("squ_token"));
+    }
+
+    // --- cancellation of server calls and of the start -----------------------------------------------
+
+    /** Answers a path as a busy server while the user cancels, and with {@code body} when asked again. */
+    private static void cancelDuring(StubSonarServer server, String path, IProgressMonitor monitor, String body)
+    {
+        server.on(path, exchange ->
+        {
+            boolean first = !monitor.isCanceled();
+            monitor.setCanceled(true);
+            exchange.getResponseHeaders().add("Retry-After", "0");
+            StubSonarServer.answer(exchange, first ? 503 : 200, first ? "" : body);
+        });
+    }
+
+    private AnalysisRequest requestTo(StubSonarServer server, SonarHttpClient http)
+    {
+        return new AnalysisRequest(project, binding(), SonarConnection.of(server.url(), "squ_token", 30),
+            new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_PATH, existingFile().toString(), "", ""), "",
+            stateLocation, http);
+    }
+
+    @Test
+    public void cancellingStopsTheRetriesOfThePreflightRequest() throws IOException
+    {
+        IProgressMonitor monitor = new NullProgressMonitor();
+        try (StubSonarServer server = new StubSonarServer();
+            SonarHttpClient http = new SonarHttpClient(SonarConnection.of(server.url(), "squ_token", 30)))
+        {
+            cancelDuring(server, "/api/languages/list", monitor, "{\"languages\":[]}");
+
+            assertSame(Status.CANCEL_STATUS, new RecordingJob(requestTo(server, http)).run(monitor));
+
+            assertEquals(1, server.requests().size());
+        }
+    }
+
+    @Test
+    public void cancellingStopsTheRetriesOfTheTaskRequest() throws IOException
+    {
+        Path workDir = workDirWithTask("ceTaskId=" + TASK_ID + "\n");
+        IProgressMonitor monitor = new NullProgressMonitor();
+        try (StubSonarServer server = new StubSonarServer();
+            SonarHttpClient http = new SonarHttpClient(SonarConnection.of(server.url(), "squ_token", 30)))
+        {
+            server.respond("/api/languages/list", 200, "{\"languages\":[{\"key\":\"bsl\"}]}");
+            server.respond("/api/navigation/global", 200, "{\"edition\":\"developer\"}");
+            server.respond("/api/project_branches/list", 200,
+                "{\"branches\":[{\"name\":\"main\",\"isMain\":true}]}");
+            cancelDuring(server, "/api/ce/task", monitor, "{\"task\":{\"status\":\"IN_PROGRESS\"}}");
+            AnalysisJob job = new RecordingJob(requestTo(server, http))
+            {
+                @Override
+                IStatus runProcessAndAwait(Path executable, AnalysisTarget target, IProgressMonitor progress)
+                {
+                    return awaitServerProcessing(workDir, progress);
+                }
+            };
+
+            assertSame(Status.CANCEL_STATUS, job.run(monitor));
+
+            assertEquals(1, server.requests().stream().filter(uri -> uri.startsWith("/api/ce/task")).count());
+        }
+    }
+
+    /** The executable does not exist, so without the check this would fail with an IOException. */
+    @Test
+    public void aCancelledJobDoesNotStartTheProcess()
+    {
+        IProgressMonitor monitor = new NullProgressMonitor();
+        monitor.setCanceled(true);
+        ProcessBuilder builder = new ProcessBuilder(stateLocation.resolve("no-such-scanner").toString());
+
+        assertThrows(OperationCanceledException.class, () -> AnalysisJob.startProcess(builder, monitor));
     }
 
     // --- report-task.txt handover and Compute Engine polling -----------------------------------------
@@ -761,7 +940,7 @@ public class AnalysisJobTest
         IStatus result = pollingJob().awaitServerProcessing(workDir, new NullProgressMonitor());
 
         assertSame(Status.OK_STATUS, result);
-        assertEquals("gateway timeout", lastStatus());
+        assertEquals(ServerFailureMessages.headline(client.ceFailure), lastStatus());
         assertEquals(1, client.polledTaskIds.size());
         assertEquals(0, successes.get());
     }
