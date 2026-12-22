@@ -61,6 +61,12 @@ public enum FailureKind
     FORBIDDEN,
     /** HTTP 404. */
     NOT_FOUND,
+    /** The project is on the server, but the branch that was asked for is not any more. */
+    BRANCH_NOT_FOUND,
+    /** The project is on the server, but was never analysed. */
+    NOT_ANALYSED,
+    /** The project is on the server and shows no issues, but the server refuses to tell whether it was analysed. */
+    ANALYSES_REFUSED,
     /** HTTP 429. */
     RATE_LIMITED,
     /** Any other HTTP 4xx. */

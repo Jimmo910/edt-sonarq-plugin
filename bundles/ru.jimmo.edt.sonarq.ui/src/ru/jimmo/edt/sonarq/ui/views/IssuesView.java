@@ -111,6 +111,8 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
 
     private ViewSettings settings;
 
+    private Action refresh;
+
     private Action checkProject;
 
     private Action runAnalysis;
@@ -197,12 +199,13 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
 
     private void createMenus()
     {
+        refresh = action(IssuesMessages.Action_Refresh, actions::refresh);
         checkProject = action(IssuesMessages.Action_CheckProject, actions::checkProject);
         runAnalysis = action(Messages.View_RunAnalysis, this::runAnalysis);
         chooseServerProject = action(Messages.View_ServerProject, actions::chooseServerProject);
         projectSettings = action(Messages.View_ProjectSettings, actions::openProjectSettings);
         IMenuManager menu = getViewSite().getActionBars().getMenuManager();
-        menu.add(action(IssuesMessages.Action_Refresh, actions::refresh));
+        menu.add(refresh);
         menu.add(checkProject);
         menu.add(runAnalysis);
         menu.add(new Separator());
@@ -298,7 +301,9 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
 
     private static void analysed(IProject analysed)
     {
-        SessionManager.getInstance().flatMap(manager -> manager.find(analysed)).ifPresent(ProjectSession::refresh);
+        // Without a server a refresh would check the whole project here.
+        SessionManager.getInstance().flatMap(manager -> manager.find(analysed))
+            .filter(found -> found.state().serverProject() != null).ifPresent(ProjectSession::refresh);
     }
 
     /**
@@ -510,6 +515,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     private void enableActions(SessionState state)
     {
         BindingState.Kind binding = state != null ? state.binding().kind() : BindingState.Kind.UNKNOWN;
+        refresh.setEnabled(binding != BindingState.Kind.WITHOUT_SERVER);
         checkProject.setEnabled(binding == BindingState.Kind.WITHOUT_SERVER && !state.list().isLoading());
         runAnalysis.setEnabled(binding == BindingState.Kind.BOUND);
         chooseServerProject.setEnabled(state != null && state.serverUrl() != null

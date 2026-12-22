@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.session;
 
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +38,7 @@ import ru.jimmo.edt.sonarq.ui.settings.LocalCheckFactory;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingResolver;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
+import ru.jimmo.edt.sonarq.ui.settings.SecureTokenStore;
 import ru.jimmo.edt.sonarq.ui.settings.ServerlessWork;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 
@@ -150,6 +152,17 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     public Optional<SonarConnection> connection()
     {
         return new SonarConnectionFactory().create();
+    }
+
+    @Override
+    public Object revision()
+    {
+        IPreferencesService service = Platform.getPreferencesService();
+        return List.of(SecureTokenStore.tokenChanges(),
+            service.getInt(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_TIMEOUT_SECONDS,
+                PreferenceConstants.DEFAULT_TIMEOUT_SECONDS, null),
+            service.getString(SonarqPlugin.PLUGIN_ID, PreferenceConstants.PREF_CERTIFICATE_FILE, "", //$NON-NLS-1$
+                null).trim());
     }
 
     @Override
