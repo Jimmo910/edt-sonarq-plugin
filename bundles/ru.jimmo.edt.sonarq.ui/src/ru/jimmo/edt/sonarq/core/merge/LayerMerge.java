@@ -29,7 +29,7 @@ final class LayerMerge
 
     private final List<ShownIssue> shown = new ArrayList<>();
 
-    private final List<SonarIssue> fixed = new ArrayList<>();
+    private final List<SonarIssue> hidden = new ArrayList<>();
 
     /**
      * @param layer the server issues of the file, not {@code null}
@@ -70,6 +70,11 @@ final class LayerMerge
         return toCurrent;
     }
 
+    Relocator toLive()
+    {
+        return toLive;
+    }
+
     LayerComparison comparison()
     {
         return comparison;
@@ -85,22 +90,12 @@ final class LayerMerge
         return shown;
     }
 
-    List<SonarIssue> fixed()
-    {
-        return fixed;
-    }
-
     /**
-     * Finds the hash of the line an issue was reported on.
-     *
-     * @param issue an issue of this layer, not {@code null}
-     * @return the server's hash, or the one computed from the analysed text; empty when neither is known
+     * @return the issues the current text does not have, never {@code null}
      */
-    String hashOf(SonarIssue issue)
+    List<SonarIssue> hidden()
     {
-        SourceText analysed = layer.analysed().text();
-        boolean readable = issue.lineHash().isEmpty() && analysed != null && analysed.has(issue.line());
-        return readable ? analysed.hash(issue.line()) : issue.lineHash();
+        return hidden;
     }
 
     private void add(int index, boolean inMergeRequest, LivePlaces livePlaces)
@@ -110,19 +105,19 @@ final class LayerMerge
         int live = comparison != null ? comparison.follow(index) : LayerComparison.NOT_COMPARED;
         if (live == LayerComparison.GONE && !isRestored(issue))
         {
-            fixed.add(issue);
+            hidden.add(issue);
             return;
         }
         Placement livePlace = live >= 0 ? livePlaces.at(live) : null;
         boolean useLive = livePlace != null && livePlace.known();
         if (!useLive && own.isDeleted())
         {
-            fixed.add(issue);
+            hidden.add(issue);
             return;
         }
         shown.add(new ShownIssue(issue, this, useLive ? livePlace.of(issue) : own,
             Math.max(live, IssuePairing.NONE), inMergeRequest ? issue.key() : null,
-            useLive && livePlaces.outdated()));
+            layer.listed().isUnconfirmed(issue), useLive && livePlaces.outdated()));
     }
 
     private Placement place(SonarIssue issue)
@@ -131,8 +126,9 @@ final class LayerMerge
         {
             return Placement.reported(issue);
         }
-        boolean readable = toCurrent != null && LayerComparison.agrees(issue, layer.analysed().text());
-        Placement placement = readable ? toCurrent.place(issue) : Relocator.placeByEvidence(issue, text);
+        // An issue on the analysed text implies that this text is known.
+        Placement placement = layer.isOnAnalysedText(issue) ? toCurrent.place(issue)
+            : Relocator.placeByEvidence(issue, text);
         boolean pending = layer.analysed().presence() == AnalysedFile.Presence.PENDING;
         return pending && placement.place() == IssuePlace.UNKNOWN ? Placement.reported(issue) : placement;
     }

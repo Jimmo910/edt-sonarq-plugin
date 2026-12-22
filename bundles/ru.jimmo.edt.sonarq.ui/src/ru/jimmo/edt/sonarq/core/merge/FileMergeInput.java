@@ -17,8 +17,8 @@ import java.util.Set;
  * @param deleted whether the file was deleted locally
  * @param liveState the state of the live analysis of {@code text}, not {@code null}
  * @param live the last complete live result, possibly of an older text, or {@code null}
- * @param changedLines the 1-based lines of {@code text} known to be changed, or {@code null} when unknown; used
- *     only when the analysed text is not available
+ * @param changedLines the 1-based lines of the text of {@code live} known to be changed, or {@code null} when
+ *     unknown; used only when the analysed text is not available
  * @param baseline the issues of the analysed branch, or {@code null} when they are not loaded
  * @param mergeRequest the issues of the merge request, or {@code null} when there is none
  */

@@ -21,7 +21,8 @@ import ru.jimmo.edt.sonarq.core.model.TextRange;
  *
  * <p>The notation of {@link #describe}: {@code k1@5} is the server issue k1 on line 5, {@code @?} an unknown
  * place, {@code @5*} a reported line, {@code +Rule@5} a new live issue, {@code ?Rule@5} an unverified one,
- * {@code #m1} the key in the merge request, {@code ~} a stale result.
+ * {@code #m1} the key in the merge request, {@code ~} a stale result, {@code | hidden k2} a server issue the
+ * local text does not have.
  */
 public final class MergeCase
 {
@@ -125,7 +126,7 @@ public final class MergeCase
 
     static ServerLayer layer(AnalysedFile analysed, SonarIssue... issues)
     {
-        return new ServerLayer(List.of(issues), true, analysed);
+        return new ServerLayer(ListedIssues.of(List.of(issues)), true, analysed);
     }
 
     static AnalysedFile analysed(List<String> lines, SonarIssue... diagnostics)
@@ -176,6 +177,7 @@ public final class MergeCase
         return this;
     }
 
+    /** Sets the changed lines of the text of the live result. */
     MergeCase changedLines(Integer... lines)
     {
         changedLines = Set.of(lines);
@@ -196,8 +198,8 @@ public final class MergeCase
 
     public static String describe(FileIssues file)
     {
-        String fixed = file.fixedLocally().stream().map(SonarIssue::key).sorted().collect(Collectors.joining(" "));
-        return describe(file.issues()) + (fixed.isEmpty() ? "" : " | fixed " + fixed);
+        String hidden = file.hidden().stream().map(SonarIssue::key).sorted().collect(Collectors.joining(" "));
+        return describe(file.issues()) + (hidden.isEmpty() ? "" : " | hidden " + hidden);
     }
 
     public static String describe(List<MergedIssue> issues)

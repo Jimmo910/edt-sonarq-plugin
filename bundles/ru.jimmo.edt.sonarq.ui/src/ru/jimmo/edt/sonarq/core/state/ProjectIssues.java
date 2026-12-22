@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.core.state;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,12 +26,12 @@ import ru.jimmo.edt.sonarq.core.merge.AnalysedFile;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.FileMergeInput;
 import ru.jimmo.edt.sonarq.core.merge.FileMerger;
+import ru.jimmo.edt.sonarq.core.merge.ListedIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveAnalysis;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.merge.ServerLayer;
 import ru.jimmo.edt.sonarq.core.merge.SourceText;
-import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 
 /**
  * The only owner of the issues of one workspace project.
@@ -185,7 +186,8 @@ public final class ProjectIssues
 
     /**
      * Takes the result of a refresh. A result that is less complete than the current one of the same source does
-     * not replace it.
+     * not replace it; only when truncated results keep coming, one of a new revision does. Issues that an accepted
+     * incomplete result lacks stay as stale ones.
      *
      * @param ticket the ticket of the refresh, not {@code null}
      * @param issues the result, not {@code null}
@@ -194,6 +196,7 @@ public final class ProjectIssues
     public Acceptance acceptRefresh(RefreshTicket ticket, ServerIssues issues)
     {
         IssueMapping currentMapping;
+        LayerData current;
         synchronized (lock)
         {
             if (!isCurrent(ticket) || mapping == null)
@@ -201,30 +204,31 @@ public final class ProjectIssues
                 return Acceptance.OUTDATED;
             }
             currentMapping = mapping;
+            current = layers.get(ticket.layer());
         }
-        // Grouping thousands of issues does not need the lock; a new binding voids the ticket.
-        LayerData data = LayerData.of(issues, currentMapping);
-        Acceptance acceptance;
+        // Grouping thousands of issues does not need the lock; whatever changes the layer or the mapping meanwhile
+        // voids the ticket.
+        LayerData next = current != null ? current.followedBy(issues, currentMapping)
+            : LayerData.of(issues, currentMapping);
+        boolean accepted = next.issues() == issues;
         synchronized (lock)
         {
             if (!isCurrent(ticket))
             {
                 return Acceptance.OUTDATED;
             }
-            LayerData current = layers.get(ticket.layer());
-            if (current == null || current.yieldsTo(issues))
+            if (accepted)
             {
-                replaceLayer(ticket.layer(), data);
-                acceptance = Acceptance.ACCEPTED;
+                replaceLayer(ticket.layer(), next);
             }
             else
             {
-                markStale(ticket.layer());
-                acceptance = Acceptance.KEPT_CURRENT;
+                layers.put(ticket.layer(), next);
+                layersDirty = true;
             }
         }
         publish();
-        return acceptance;
+        return accepted ? Acceptance.ACCEPTED : Acceptance.KEPT_CURRENT;
     }
 
     /**
@@ -274,7 +278,7 @@ public final class ProjectIssues
     }
 
     /**
-     * Records that a file was deleted locally: its server issues count as fixed.
+     * Records that a file was deleted locally: its server issues are hidden.
      *
      * @param path the project-relative path, not {@code null}
      */
@@ -374,11 +378,11 @@ public final class ProjectIssues
             {
                 return Acceptance.OUTDATED;
             }
+            String previousPath = analysedPath(file, layer);
             WorkingFile updated = file.withAnalysed(layer, analysed);
             files.put(ticket.path(), updated);
             dirty.add(ticket.path());
-            AnalysedFile previous = file.analysed(layer);
-            if (!previous.path().equals(analysed.path()) || previous.presence() != analysed.presence())
+            if (!previousPath.equals(analysed.path()) || file.analysed(layer).presence() != analysed.presence())
             {
                 markOwnersDirty(file);
                 markOwnersDirty(updated);
@@ -418,7 +422,8 @@ public final class ProjectIssues
             {
                 return Acceptance.OUTDATED;
             }
-            files.put(ticket.path(), file.withLive(state, state == LiveState.FAILED ? file.live() : analysis));
+            files.put(ticket.path(),
+                state == LiveState.FAILED ? file.withFailedLive() : file.withLive(state, analysis));
             dirty.add(ticket.path());
         }
         publish();
@@ -466,32 +471,33 @@ public final class ProjectIssues
 
     private void markAllFilesDirty()
     {
-        dirty.addAll(files.keySet());
-        files.values().forEach(this::markAnalysedPathsDirty);
+        files.values().forEach(file -> dirty.addAll(pathsOf(file)));
     }
 
     /** A file that appears, disappears or turns out to be renamed may take issues over from another path. */
     private void markOwnersDirty(WorkingFile file)
     {
-        markAnalysedPathsDirty(file);
+        Set<String> paths = pathsOf(file);
+        dirty.addAll(paths);
         for (WorkingFile other : files.values())
         {
-            for (Layer layer : Layer.values())
+            if (!Collections.disjoint(paths, pathsOf(other)))
             {
-                if (other.analysed(layer).path().equals(file.analysed(layer).path()))
-                {
-                    dirty.add(other.path());
-                }
+                dirty.add(other.path());
             }
         }
     }
 
-    private void markAnalysedPathsDirty(WorkingFile file)
+    /** Collects every path whose issues a file may show. */
+    private static Set<String> pathsOf(WorkingFile file)
     {
+        Set<String> paths = new HashSet<>();
+        paths.add(file.path());
         for (Layer layer : Layer.values())
         {
-            dirty.add(file.analysed(layer).path());
+            paths.add(file.analysed(layer).path());
         }
+        return paths;
     }
 
     private void publish()
@@ -607,13 +613,11 @@ public final class ProjectIssues
                 owners.put(layer, owners(layer));
             }
             Map<String, Optional<FileMergeInput>> inputs = new HashMap<>();
-            Map<String, WorkingFile> taken = new HashMap<>();
             for (String path : dirty)
             {
-                taken.put(path, files.get(path));
                 inputs.put(path, input(path, owners));
             }
-            Batch batch = new Batch(binding, inputs, taken, layersDirty, mapping, layers.get(Layer.BASELINE),
+            Batch batch = new Batch(binding, inputs, layersDirty, mapping, layers.get(Layer.BASELINE),
                 layers.get(Layer.MERGE_REQUEST));
             dirty.clear();
             layersDirty = false;
@@ -632,20 +636,33 @@ public final class ProjectIssues
         Map<String, Integer> ranks = new HashMap<>();
         for (WorkingFile file : files.values())
         {
-            AnalysedFile analysed = file.analysed(layer);
-            if (analysed.presence() == AnalysedFile.Presence.ABSENT)
+            if (file.analysed(layer).presence() == AnalysedFile.Presence.ABSENT)
             {
                 continue;
             }
-            int rank = file.deleted() ? 1 : analysed.path().equals(file.path()) ? 3 : 2;
-            int best = ranks.getOrDefault(analysed.path(), 0);
-            if (rank > best || rank == best && file.path().compareTo(owners.get(analysed.path())) < 0)
+            String path = analysedPath(file, layer);
+            int rank = file.deleted() ? 1 : path.equals(file.path()) ? 3 : 2;
+            int best = ranks.getOrDefault(path, 0);
+            if (rank > best || rank == best && file.path().compareTo(owners.get(path)) < 0)
             {
-                ranks.put(analysed.path(), rank);
-                owners.put(analysed.path(), file.path());
+                ranks.put(path, rank);
+                owners.put(path, file.path());
             }
         }
         return owners;
+    }
+
+    /**
+     * Finds the path of a file at the revision a layer was analysed at. As long as only the path at an earlier
+     * revision is known, the new one may already contain the local rename: then it has issues at the current path.
+     */
+    private String analysedPath(WorkingFile file, Layer layer)
+    {
+        AnalysedFile analysed = file.analysed(layer);
+        LayerData data = layers.get(layer);
+        boolean renamed = data != null && !Objects.equals(analysed.revision(), data.issues().revision())
+            && !data.at(file.path()).all().isEmpty();
+        return renamed ? file.path() : analysed.path();
     }
 
     /** Builds the inputs of one file; empty when there is nothing to show for the path. */
@@ -657,7 +674,7 @@ public final class ProjectIssues
         if (file != null)
         {
             return Optional.of(new FileMergeInput(path, file.text(), file.deleted(), file.liveState(), file.live(),
-                file.changedLines(), baseline, mergeRequest));
+                file.liveChangedLines(), baseline, mergeRequest));
         }
         boolean empty = (baseline == null || baseline.issues().isEmpty())
             && (mergeRequest == null || mergeRequest.issues().isEmpty());
@@ -673,18 +690,19 @@ public final class ProjectIssues
             return null;
         }
         String revision = data.issues().revision();
-        AnalysedFile analysed = file != null ? file.analysed(layer) : AnalysedFile.unavailable(path, revision);
-        boolean owned = path.equals(owners.getOrDefault(analysed.path(), path));
+        String analysedPath = file != null ? analysedPath(file, layer) : path;
+        boolean owned = path.equals(owners.getOrDefault(analysedPath, path));
         if (!owned)
         {
             // The issues of the analysed path are shown at another file; for this one the code is new.
-            return new ServerLayer(List.of(), data.isComplete(), AnalysedFile.absent(path, revision));
+            return new ServerLayer(ListedIssues.EMPTY, data.isComplete(), AnalysedFile.absent(path, revision));
         }
+        AnalysedFile analysed = file != null ? file.analysed(layer) : AnalysedFile.unavailable(path, revision);
         if (!Objects.equals(analysed.revision(), revision))
         {
-            analysed = AnalysedFile.pending(analysed.path(), revision);
+            analysed = AnalysedFile.pending(analysedPath, revision);
         }
-        return new ServerLayer(data.at(analysed.path()), data.isComplete(), analysed);
+        return new ServerLayer(data.at(analysedPath), data.isComplete(), analysed);
     }
 
     private static List<MergedIssue> mergeWithoutFile(Batch batch)
@@ -697,13 +715,14 @@ public final class ProjectIssues
             batch.mapping()::placeWithoutFile);
     }
 
-    private static List<SonarIssue> withoutFile(LayerData data)
+    private static ListedIssues withoutFile(LayerData data)
     {
-        return data != null ? data.withoutFile() : List.of();
+        return data != null ? data.withoutFile() : ListedIssues.EMPTY;
     }
 
     /**
-     * Puts the results of a batch into the published snapshot.
+     * Puts the results of a batch into the published snapshot. A file touched again meanwhile is no exception: the
+     * snapshot then shows the state the batch was taken from, and the marked file follows in the next one.
      *
      * @param batch the merged work, not {@code null}
      * @param results the merged files, empty for a path without anything to show, not {@code null}
@@ -732,15 +751,11 @@ public final class ProjectIssues
             }
             results.forEach((path, result) ->
             {
-                // A file touched again meanwhile is already marked; its next result follows.
-                if (files.get(path) == batch.taken().get(path))
+                FileIssues file = result.orElse(null);
+                FileIssues previous = file != null ? all.put(path, file) : all.remove(path);
+                if (!Objects.equals(previous, file))
                 {
-                    FileIssues file = result.orElse(null);
-                    FileIssues previous = file != null ? all.put(path, file) : all.remove(path);
-                    if (!Objects.equals(previous, file))
-                    {
-                        changed.add(path);
-                    }
+                    changed.add(path);
                 }
             });
             if (changed.isEmpty() && !batch.layersDirty())
@@ -765,15 +780,13 @@ public final class ProjectIssues
      *
      * @param binding the generation of the binding
      * @param inputs the inputs of the files to merge, empty for a path without anything to show
-     * @param taken the local states the inputs were built from, with {@code null} for a file without one
      * @param layersDirty whether the layer states or the issues without a file changed
      * @param mapping the mapping, {@code null} when the project is not bound
      * @param baseline the branch issues, {@code null} when they are not loaded
      * @param mergeRequest the merge request issues, {@code null} when there are none
      */
-    private record Batch(long binding, Map<String, Optional<FileMergeInput>> inputs,
-        Map<String, WorkingFile> taken, boolean layersDirty, IssueMapping mapping, LayerData baseline,
-        LayerData mergeRequest)
+    private record Batch(long binding, Map<String, Optional<FileMergeInput>> inputs, boolean layersDirty,
+        IssueMapping mapping, LayerData baseline, LayerData mergeRequest)
     {
     }
 }

@@ -26,6 +26,12 @@ record Placement(IssuePlace place, SonarIssue issue)
         return new Placement(IssuePlace.FILE, issue);
     }
 
+    /** Places an issue at its own line of the text it was reported on. */
+    static Placement verified(SonarIssue issue)
+    {
+        return issue.line() > 0 ? line(issue) : file(issue);
+    }
+
     static Placement reported(SonarIssue issue)
     {
         return new Placement(issue.line() > 0 ? IssuePlace.REPORTED : IssuePlace.FILE, issue);

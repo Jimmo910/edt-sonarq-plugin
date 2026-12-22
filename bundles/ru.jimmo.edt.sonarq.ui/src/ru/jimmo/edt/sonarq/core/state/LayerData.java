@@ -14,26 +14,39 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
+import ru.jimmo.edt.sonarq.core.merge.ListedIssues;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 
 /**
  * One loaded layer of server issues, grouped by file.
  *
- * @param issues the loaded result, not {@code null}
+ * <p>An incomplete list does not prove that an issue it lacks is resolved. So it takes over the missing issues of the
+ * list before it as unconfirmed ones; the next complete list drops them.
+ *
+ * @param issues the last accepted result, not {@code null}
  * @param byPath the issues of files of the workspace project by the path at the analysed revision, not
  *     {@code null}
  * @param withoutFile all other issues, not {@code null}
  * @param stale whether something newer is known to exist
+ * @param outgrown whether a truncated result of the same source was refused: the project may have more issues now than
+ *     the server gives out, and then no complete list will come
  */
-record LayerData(ServerIssues issues, Map<String, List<SonarIssue>> byPath, List<SonarIssue> withoutFile,
-    boolean stale)
+record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIssues withoutFile, boolean stale,
+    boolean outgrown)
 {
     static LayerData of(ServerIssues issues, IssueMapping mapping)
     {
+        return group(issues, issues.issues(), Map.of(), mapping);
+    }
+
+    private static LayerData group(ServerIssues last, List<SonarIssue> all, Map<String, String> unconfirmed,
+        IssueMapping mapping)
+    {
         Map<String, List<SonarIssue>> byPath = new HashMap<>();
         List<SonarIssue> withoutFile = new ArrayList<>();
-        for (SonarIssue issue : issues.issues())
+        for (SonarIssue issue : all)
         {
             Optional<String> path = mapping.pathOf(issue);
             if (path.isPresent())
@@ -45,29 +58,79 @@ record LayerData(ServerIssues issues, Map<String, List<SonarIssue>> byPath, List
                 withoutFile.add(issue);
             }
         }
-        return new LayerData(issues, byPath, withoutFile, false);
+        Map<String, ListedIssues> listed = new HashMap<>();
+        byPath.forEach((path, issues) -> listed.put(path, listed(issues, unconfirmed)));
+        return new LayerData(last, listed, listed(withoutFile, unconfirmed), false, false);
+    }
+
+    private static ListedIssues listed(List<SonarIssue> issues, Map<String, String> unconfirmed)
+    {
+        Map<String, String> own = new HashMap<>();
+        for (SonarIssue issue : issues)
+        {
+            String revision = unconfirmed.get(issue.key());
+            if (revision != null)
+            {
+                own.put(issue.key(), revision);
+            }
+        }
+        return new ListedIssues(issues, own);
     }
 
     LayerData asStale()
     {
-        return new LayerData(issues, byPath, withoutFile, true);
+        return new LayerData(issues, byPath, withoutFile, true, outgrown);
     }
 
     /**
-     * Tells whether a newer result may replace this one.
+     * Applies a newer result.
      *
      * @param newer the newer result, not {@code null}
-     * @return {@code false} when it is of the same source and less complete
+     * @param mapping the mapping this layer was built with, not {@code null}
+     * @return a layer with the newer result, or this one marked as stale when it is of the same source and more
+     *     complete, never {@code null}
      */
-    boolean yieldsTo(ServerIssues newer)
+    LayerData followedBy(ServerIssues newer, IssueMapping mapping)
     {
-        return !issues.source().equals(newer.source())
-            || newer.completeness().compareTo(issues.completeness()) <= 0;
+        if (!issues.source().equals(newer.source()) || newer.completeness() == Completeness.COMPLETE)
+        {
+            return of(newer, mapping);
+        }
+        if (!yieldsTo(newer))
+        {
+            return new LayerData(issues, byPath, withoutFile, true,
+                outgrown || newer.completeness() == Completeness.TRUNCATED);
+        }
+        Set<String> confirmed = new HashSet<>();
+        newer.issues().forEach(issue -> confirmed.add(issue.key()));
+        List<SonarIssue> all = new ArrayList<>(newer.issues());
+        Map<String, String> unconfirmed = new HashMap<>();
+        String revision = Objects.requireNonNullElse(issues.revision(), ""); //$NON-NLS-1$
+        Stream.concat(byPath.values().stream(), Stream.of(withoutFile)).forEach(listed ->
+        {
+            for (SonarIssue issue : listed.all())
+            {
+                if (!confirmed.contains(issue.key()))
+                {
+                    all.add(issue);
+                    unconfirmed.put(issue.key(), listed.unconfirmed().getOrDefault(issue.key(), revision));
+                }
+            }
+        });
+        return group(newer, all, unconfirmed, mapping);
     }
 
-    List<SonarIssue> at(String path)
+    /** Tells whether an incomplete result of the same source may take the place of this one. */
+    private boolean yieldsTo(ServerIssues newer)
     {
-        return byPath.getOrDefault(path, List.of());
+        boolean newRevision = newer.revision() == null || !newer.revision().equals(issues.revision());
+        return newer.completeness().compareTo(issues.completeness()) <= 0
+            || outgrown && newRevision && newer.completeness() == Completeness.TRUNCATED;
+    }
+
+    ListedIssues at(String path)
+    {
+        return byPath.getOrDefault(path, ListedIssues.EMPTY);
     }
 
     boolean isComplete()
@@ -90,8 +153,8 @@ record LayerData(ServerIssues issues, Map<String, List<SonarIssue>> byPath, List
      */
     static Set<String> differingPaths(LayerData one, LayerData other)
     {
-        Map<String, List<SonarIssue>> left = one != null ? one.byPath : Map.of();
-        Map<String, List<SonarIssue>> right = other != null ? other.byPath : Map.of();
+        Map<String, ListedIssues> left = one != null ? one.byPath : Map.of();
+        Map<String, ListedIssues> right = other != null ? other.byPath : Map.of();
         Set<String> paths = new HashSet<>(left.keySet());
         paths.addAll(right.keySet());
         paths.removeIf(path -> Objects.equals(left.get(path), right.get(path)));

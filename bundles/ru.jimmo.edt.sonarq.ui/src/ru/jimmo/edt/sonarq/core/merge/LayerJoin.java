@@ -8,8 +8,10 @@ package ru.jimmo.edt.sonarq.core.merge;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
@@ -47,35 +49,38 @@ final class LayerJoin
     }
 
     /**
-     * Joins the fixed issues of two layers.
+     * Joins the issues of two layers that the current text does not have. Their places are compared in the analysed
+     * text of the merge request, or, when a text is not known, as reported.
      *
-     * @param baseline the merged branch layer, or {@code null}
-     * @param mergeRequest the merged merge request layer, or {@code null}
-     * @return the fixed issues without duplicates, never {@code null}
+     * @param baseline the branch layer, {@code null} when it is not loaded
+     * @param baselineHidden its hidden issues, not {@code null}
+     * @param mergeRequest the merge request layer, {@code null} when there is none
+     * @param mergeRequestHidden its hidden issues, not {@code null}
+     * @return the hidden issues without duplicates, never {@code null}
      */
-    static List<SonarIssue> joinFixed(LayerMerge baseline, LayerMerge mergeRequest)
+    static List<SonarIssue> joinHidden(ServerLayer baseline, List<SonarIssue> baselineHidden,
+        ServerLayer mergeRequest, List<SonarIssue> mergeRequestHidden)
     {
-        List<SonarIssue> fixed = new ArrayList<>();
-        Map<String, Integer> seen = new HashMap<>();
-        if (baseline != null)
+        if (baselineHidden.isEmpty() || mergeRequestHidden.isEmpty())
         {
-            for (SonarIssue issue : baseline.fixed())
-            {
-                fixed.add(issue);
-                seen.merge(code(issue, baseline), 1, Integer::sum);
-            }
+            return baselineHidden.isEmpty() ? mergeRequestHidden : baselineHidden;
         }
-        if (mergeRequest != null)
-        {
-            for (SonarIssue issue : mergeRequest.fixed())
-            {
-                if (seen.merge(code(issue, mergeRequest), -1, Integer::sum) < 0)
-                {
-                    fixed.add(issue);
-                }
-            }
-        }
-        return fixed;
+        SourceText from = baseline.analysed().text();
+        SourceText to = mergeRequest.analysed().text();
+        Relocator between = from != null && to != null ? new Relocator(from, to) : null;
+        List<ShownIssue> left = baselineHidden.stream().map(issue -> hidden(issue, null,
+            between != null && baseline.isOnAnalysedText(issue) ? between.place(issue) : Placement.reported(issue)))
+            .toList();
+        List<ShownIssue> right = mergeRequestHidden.stream().map(issue -> hidden(issue, issue.key(),
+            between != null && mergeRequest.isOnAnalysedText(issue) ? Placement.verified(issue)
+                : Placement.reported(issue)))
+            .toList();
+        return join(left, right).stream().map(ShownIssue::server).toList();
+    }
+
+    private static ShownIssue hidden(SonarIssue issue, String mergeRequestKey, Placement placement)
+    {
+        return new ShownIssue(issue, null, placement, IssuePairing.NONE, mergeRequestKey, false, false);
     }
 
     /**
@@ -110,40 +115,61 @@ final class LayerJoin
 
     private static void joinByPlace(List<ShownIssue> baseline, List<ShownIssue> rest)
     {
-        List<SonarIssue> left = baseline.stream()
-            .map(issue -> issue.inMergeRequest() || issue.unknownPlace() ? null : issue.placement().issue()).toList();
-        List<SonarIssue> right = rest.stream()
-            .map(issue -> issue.unknownPlace() ? null : issue.placement().issue()).toList();
-        int[] pairs = IssuePairing.pair(left, right, IssuePairing.Rest.KEEP_APART);
-        List<ShownIssue> joined = new ArrayList<>();
-        for (int index = 0; index < pairs.length; index++)
+        Map<Place, List<ShownIssue>> candidates = byPlace(rest);
+        Set<ShownIssue> joined = new HashSet<>();
+        byPlace(baseline.stream().filter(issue -> !issue.inMergeRequest()).toList()).forEach((place, left) ->
         {
-            if (pairs[index] >= 0 && samePlace(baseline.get(index), rest.get(pairs[index])))
+            List<ShownIssue> right = candidates.getOrDefault(place, List.of());
+            int[] pairs = IssuePairing.pair(placed(left), placed(right), IssuePairing.Rest.KEEP_APART);
+            for (int index = 0; index < pairs.length; index++)
             {
-                baseline.get(index).join(rest.get(pairs[index]));
-                joined.add(rest.get(pairs[index]));
+                if (pairs[index] >= 0)
+                {
+                    left.get(index).join(right.get(pairs[index]));
+                    joined.add(right.get(pairs[index]));
+                }
+            }
+        });
+        rest.removeIf(joined::contains);
+    }
+
+    /** Groups the issues whose lines can be compared; an issue without a place is in no group. */
+    private static Map<Place, List<ShownIssue>> byPlace(List<ShownIssue> issues)
+    {
+        Map<Place, List<ShownIssue>> groups = new HashMap<>();
+        for (ShownIssue issue : issues)
+        {
+            if (!issue.unknownPlace() && !issue.placement().isDeleted())
+            {
+                groups.computeIfAbsent(Place.of(issue), key -> new ArrayList<>()).add(issue);
             }
         }
-        rest.removeAll(joined);
+        return groups;
     }
 
-    private static boolean samePlace(ShownIssue one, ShownIssue other)
+    private static List<SonarIssue> placed(List<ShownIssue> issues)
     {
-        IssuePlace place = one.placement().place();
-        if (place != other.placement().place())
-        {
-            return false;
-        }
-        if (place == IssuePlace.PROJECT || place == IssuePlace.OUTSIDE)
-        {
-            return one.server().componentKey().equals(other.server().componentKey());
-        }
-        // Reported lines are lines of two different texts, so the code has to agree as well.
-        return place != IssuePlace.REPORTED || one.server().lineHash().equals(other.server().lineHash());
+        return issues.stream().map(issue -> issue.placement().issue()).toList();
     }
 
-    private static String code(SonarIssue issue, LayerMerge layer)
+    /**
+     * What two issues must have in common before their lines are compared.
+     *
+     * @param kind the kind of the place, not {@code null}
+     * @param text identifies the text the lines belong to, not {@code null}
+     */
+    private record Place(IssuePlace kind, String text)
     {
-        return issue.ruleKey() + '\n' + issue.message() + '\n' + layer.hashOf(issue);
+        static Place of(ShownIssue issue)
+        {
+            IssuePlace kind = issue.placement().place();
+            return new Place(kind, switch (kind)
+            {
+                case PROJECT, OUTSIDE -> issue.server().componentKey();
+                // Reported lines are lines of two different texts, so the code has to agree as well.
+                case REPORTED -> issue.server().lineHash();
+                default -> ""; //$NON-NLS-1$
+            });
+        }
     }
 }

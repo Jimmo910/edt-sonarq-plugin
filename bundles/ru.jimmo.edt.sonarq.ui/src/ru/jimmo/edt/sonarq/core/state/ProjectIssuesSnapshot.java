@@ -43,12 +43,13 @@ public record ProjectIssuesSnapshot(long version, SortedMap<String, FileIssues> 
      * Projects one file.
      *
      * @param path the project-relative path, not {@code null}
+     * @param changes the files the user changed, needed to count the issues he fixed, not {@code null}
      * @return the issues of the file, never {@code null}
      */
-    public IssueProjection file(String path)
+    public IssueProjection file(String path, ChangeScope changes)
     {
         FileIssues file = files.get(path);
-        return IssueProjection.of(file != null ? List.of(file) : List.of(), List.of());
+        return IssueProjection.of(file != null ? List.of(file) : List.of(), List.of(), changes);
     }
 
     /**
@@ -65,16 +66,17 @@ public record ProjectIssuesSnapshot(long version, SortedMap<String, FileIssues> 
             return IssueProjection.unknown();
         }
         return IssueProjection.of(scope.paths().stream().sorted().map(files::get)
-            .filter(file -> file != null).toList(), List.of());
+            .filter(file -> file != null).toList(), List.of(), scope);
     }
 
     /**
      * Projects the whole project.
      *
+     * @param changes the files the user changed, needed to count the issues he fixed, not {@code null}
      * @return all issues, never {@code null}
      */
-    public IssueProjection whole()
+    public IssueProjection whole(ChangeScope changes)
     {
-        return IssueProjection.of(files.values(), withoutFile);
+        return IssueProjection.of(files.values(), withoutFile, changes);
     }
 }

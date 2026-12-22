@@ -21,7 +21,9 @@ final class ShownIssue
 
     private String mergeRequestKey;
 
-    private boolean stale;
+    private boolean unconfirmed;
+
+    private boolean outdatedPlace;
 
     /**
      * @param server the issue as the server reported it, not {@code null}
@@ -29,17 +31,19 @@ final class ShownIssue
      * @param placement its place, not {@code null}
      * @param liveIndex the index of the live diagnostic of the same issue, or {@link IssuePairing#NONE}
      * @param mergeRequestKey the key in the merge request, or {@code null}
-     * @param stale whether the place comes from an outdated live result
+     * @param unconfirmed whether the last list of the server lacks the issue without proving it resolved
+     * @param outdatedPlace whether the place comes from an outdated live result
      */
     ShownIssue(SonarIssue server, LayerMerge layer, Placement placement, int liveIndex, String mergeRequestKey,
-        boolean stale)
+        boolean unconfirmed, boolean outdatedPlace)
     {
         this.server = server;
         this.layer = layer;
         this.placement = placement;
         this.liveIndex = liveIndex;
         this.mergeRequestKey = mergeRequestKey;
-        this.stale = stale;
+        this.unconfirmed = unconfirmed;
+        this.outdatedPlace = outdatedPlace;
     }
 
     SonarIssue server()
@@ -96,7 +100,7 @@ final class ShownIssue
     {
         liveIndex = index;
         placement = place.of(server);
-        stale = outdated;
+        outdatedPlace = outdated;
     }
 
     /**
@@ -107,10 +111,11 @@ final class ShownIssue
     void join(ShownIssue other)
     {
         mergeRequestKey = other.mergeRequestKey;
+        unconfirmed &= other.unconfirmed;
         if (unknownPlace() && !other.unknownPlace())
         {
             placement = other.placement.of(server);
-            stale = other.stale;
+            outdatedPlace = other.outdatedPlace;
         }
         if (liveIndex < 0)
         {
@@ -125,6 +130,7 @@ final class ShownIssue
     MergedIssue toMerged(String path)
     {
         return new MergedIssue(new IssueId(IssueOrigin.SERVER, server.key()), path, placement.issue(),
-            IssueOrigin.SERVER, placement.place(), Math.max(0, server.line()), mergeRequestKey, Novelty.KNOWN, stale);
+            IssueOrigin.SERVER, placement.place(), Math.max(0, server.line()), mergeRequestKey, Novelty.KNOWN,
+            unconfirmed || outdatedPlace);
     }
 }

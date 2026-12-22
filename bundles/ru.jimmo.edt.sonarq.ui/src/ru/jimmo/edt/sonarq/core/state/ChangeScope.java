@@ -9,7 +9,7 @@ package ru.jimmo.edt.sonarq.core.state;
 import java.util.Set;
 
 /**
- * The files changed by the user.
+ * The files changed by the user. An issue the local text does not have is fixed by him only in these files.
  *
  * @param known {@code false} when the changes could not be determined, which is not the same as "no changes"
  * @param paths the project-relative paths, deleted files included; empty when unknown, not {@code null}
