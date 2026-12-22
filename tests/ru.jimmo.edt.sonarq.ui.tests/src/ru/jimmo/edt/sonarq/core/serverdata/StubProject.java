@@ -43,7 +43,7 @@ final class StubProject implements AutoCloseable
     /** Extra JSON members of every issue. */
     String issueFields = "";
 
-    /** The key of the last analysis; every request for it takes the next one, the last one stays. */
+    /** The key of the last analysis; every request for it takes the next one, the last one stays. May be empty. */
     final List<String> analyses = new ArrayList<>(List.of("A1"));
 
     /** How many values of a facet the server counts. */
@@ -87,8 +87,8 @@ final class StubProject implements AutoCloseable
     {
         server.respond("/api/server/version", 200, "2026.3");
         server.on("/api/project_analyses/search", exchange -> StubSonarServer.answer(exchange, analysesStatus,
-            "{\"analyses\":[{\"key\":\"" + nextAnalysis() + "\",\"date\":\"2026-01-01\",\"revision\":\"" + REVISION
-                + "\"}]}"));
+            analyses.isEmpty() ? "{\"analyses\":[]}" : "{\"analyses\":[{\"key\":\"" + nextAnalysis()
+                + "\",\"date\":\"2026-01-01\",\"revision\":\"" + REVISION + "\"}]}"));
         server.on("/api/issues/search", this::search);
         server.on("/api/hotspots/search", this::searchHotspots);
     }

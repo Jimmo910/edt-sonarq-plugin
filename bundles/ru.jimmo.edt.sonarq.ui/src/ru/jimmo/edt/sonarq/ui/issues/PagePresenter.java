@@ -126,7 +126,7 @@ final class PagePresenter
                     input.connection().proposedProject()), sentence(input.connection().problem())),
                 ViewAction.primary(IssuesMessages.Action_Yes, UserCommand.CONFIRM_PROJECT),
                 ViewAction.button(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT));
-            case CONNECTED, UNREACHABLE, DENIED, FAILED, WITHOUT_SERVER -> null;
+            case CONNECTED, UNREACHABLE, DENIED, NOT_ANALYSED, FAILED, WITHOUT_SERVER -> null;
         };
     }
 
@@ -197,6 +197,10 @@ final class PagePresenter
             case DENIED -> PageModel.belowHeader(IssuesMessages.Page_Denied,
                 lines(problem, IssuesMessages.Page_Denied_Text),
                 ViewAction.primary(IssuesMessages.Action_Settings, UserCommand.CONNECT), details);
+            case NOT_ANALYSED -> PageModel.belowHeader(IssuesMessages.Page_NotAnalysed,
+                List.of(IssuesMessages.Page_NotAnalysed_Text),
+                ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER),
+                ViewAction.button(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT), details);
             case FAILED -> PageModel.belowHeader(IssuesMessages.Page_Failed, lines(problem),
                 ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER),
                 ViewAction.button(IssuesMessages.Action_Settings, UserCommand.CONNECT), details);

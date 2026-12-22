@@ -54,7 +54,7 @@ final class FakeSonar implements AutoCloseable
     /** The analysed texts by the same name and the path. */
     final Map<String, String> sources = new ConcurrentHashMap<>();
 
-    /** The keys of the analyses by the same name; "A1" when nothing is set. */
+    /** The keys of the analyses by the same name; "A1" when nothing is set, empty for a branch without analyses. */
     final Map<String, String> analyses = new ConcurrentHashMap<>();
 
     /** The status for a path of the API, 200 when nothing is set. */
@@ -90,8 +90,8 @@ final class FakeSonar implements AutoCloseable
                 + "\",\"base\":\"" + request.target() + "\",\"target\":\"" + request.target()
                 + "\",\"analysisDate\":\"" + analysis("!" + request.key()) + "\"}")
             .collect(Collectors.joining(",")) + "]}");
-        on("/api/project_analyses/search", query -> "{\"analyses\":[{\"key\":\"" + analysis(scope(query))
-            + "\",\"date\":\"2026-01-01\"}]}");
+        on("/api/project_analyses/search", query -> analysis(scope(query)).isEmpty() ? "{\"analyses\":[]}"
+            : "{\"analyses\":[{\"key\":\"" + analysis(scope(query)) + "\",\"date\":\"2026-01-01\"}]}");
         on("/api/issues/search", this::search);
         on("/api/hotspots/search", query -> "{\"paging\":{\"total\":0},\"hotspots\":[]}");
         on("/api/components/show", query -> "{\"component\":{\"key\":\"" + KEY + "\"}}");

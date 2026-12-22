@@ -37,6 +37,8 @@ public record ConnectionStatus(Kind kind, String server, String proposedProject,
         UNREACHABLE,
         /** The server rejected the token. */
         DENIED,
+        /** The project is on the server, but was never analysed. */
+        NOT_ANALYSED,
         /** The server answers, but does not give the issues; the problem says why. */
         FAILED,
         /** The user works without a server on purpose. */

@@ -237,6 +237,57 @@ public class ServerIssuesLoaderTest
         assertNull(layer.failure());
     }
 
+    /** Loads a branch for which the server gives an empty list of issues and does not tell the last analysis. */
+    private LoadedLayer loadEmpty(int analysesStatus, int projectStatus) throws SonarServerException
+    {
+        project.analysesStatus = analysesStatus;
+        project.server.respond("/api/project_branches/list", analysesStatus, "{\"branches\":[]}");
+        project.server.respond("/api/components/show", projectStatus, "{\"component\":{\"key\":\"trade\"}}");
+        return load(BRANCH_ONLY).baseline();
+    }
+
+    @Test
+    public void aProjectThatWasNeverAnalysedIsNotClean() throws Exception
+    {
+        project.analyses.clear();
+        LoadedLayer layer = loadEmpty(200, 200);
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.NOT_ANALYSED, layer.failure());
+    }
+
+    @Test
+    public void aMissingProjectIsNotClean() throws Exception
+    {
+        LoadedLayer layer = loadEmpty(404, 404);
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.NOT_FOUND, layer.failure());
+    }
+
+    @Test
+    public void aProjectThatMayNotBeReadCountsAsMissing() throws Exception
+    {
+        LoadedLayer layer = loadEmpty(403, 403);
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.NOT_FOUND, layer.failure());
+    }
+
+    @Test
+    public void withRefusedAnalysesAnEmptyListProvesNothing() throws Exception
+    {
+        LoadedLayer layer = loadEmpty(403, 200);
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.ANALYSES_REFUSED, layer.failure());
+    }
+
+    @Test
+    public void anAnalysedProjectWithoutIssuesIsClean() throws Exception
+    {
+        LoadedLayer layer = load(BRANCH_ONLY).baseline();
+        assertNull(layer.failure());
+        assertEquals(Completeness.COMPLETE, layer.issues().completeness());
+        assertEquals(List.of(), layer.issues().issues());
+    }
+
     @Test
     public void onlyTheConsumerWritesTheCacheAndNeverAnOlderLoad() throws Exception
     {

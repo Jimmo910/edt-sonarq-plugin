@@ -137,7 +137,7 @@ public class SessionViewMapperTest
         Map<FailureKind, Kind> special = Map.of(FailureKind.UNKNOWN_HOST, Kind.UNREACHABLE,
             FailureKind.CONNECTION_REFUSED, Kind.UNREACHABLE, FailureKind.TIMEOUT, Kind.UNREACHABLE,
             FailureKind.NETWORK, Kind.UNREACHABLE, FailureKind.UNAUTHORIZED, Kind.DENIED, FailureKind.INVALID_TOKEN,
-            Kind.DENIED);
+            Kind.DENIED, FailureKind.NOT_ANALYSED, Kind.NOT_ANALYSED);
         for (FailureKind failure : FailureKind.values())
         {
             // Behind a proxy that does not work the server cannot be reached.

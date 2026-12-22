@@ -194,6 +194,7 @@ public final class Messages extends NLS
     public static String PropertyPage_Subsystems;
     public static String PropertyPage_SubsystemsHint;
     public static String RulePanel_Loading;
+    public static String ServerFailure_AnalysesRefused;
     public static String ServerFailure_CertificateExpired;
     public static String ServerFailure_CertificateFile;
     public static String ServerFailure_CertificateHost;
@@ -205,6 +206,7 @@ public final class Messages extends NLS
     public static String ServerFailure_InvalidToken;
     public static String ServerFailure_InvalidUrl;
     public static String ServerFailure_Network;
+    public static String ServerFailure_NotAnalysed;
     public static String ServerFailure_NotFound;
     public static String ServerFailure_NotSonarQube;
     public static String ServerFailure_Other;

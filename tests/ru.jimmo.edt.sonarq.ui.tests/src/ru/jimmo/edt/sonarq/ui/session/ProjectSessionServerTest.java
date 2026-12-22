@@ -401,6 +401,50 @@ public class ProjectSessionServerTest
         assertEquals(FailureKind.SERVER_ERROR, kit.session.state().list().failure());
     }
 
+    /** On a server without branches nothing but the empty list is left of a deleted project. */
+    @Test
+    public void aMissingProjectDoesNotReplaceAGoodList()
+    {
+        kit.sonar.edition = "community";
+        kit.activate();
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+
+        kit.sonar.put("main");
+        for (String path : List.of("project_branches/list", "project_analyses/search", "hotspots/search",
+            "components/show"))
+        {
+            kit.sonar.statuses.put("/api/" + path, 404);
+        }
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals(FailureKind.NOT_FOUND, kit.session.state().list().failure());
+        assertEquals(ListState.Kind.STALE, kit.session.state().list().kind());
+        assertEquals("in memory", List.of("a2@2"), kit.shown(SessionKit.A));
+
+        kit.end();
+        kit.create(kit.scheduler, ChangedModules.LIMIT);
+        kit.session.start();
+        kit.scheduler.run();
+        assertEquals("in the cache", List.of("a2@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void aProjectIsCleanOnlyAfterAnAnalysis()
+    {
+        kit.sonar.put("main");
+        kit.sonar.analyses.put("main", "");
+        kit.activate();
+        assertEquals(FailureKind.NOT_ANALYSED, kit.session.state().list().failure());
+        assertFalse(kit.session.issues().baseline().isLoaded());
+
+        kit.sonar.analyses.put("main", "A1");
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertNull(kit.session.state().list().failure());
+        assertTrue(kit.session.issues().baseline().isLoaded());
+        assertEquals(0, kit.session.issues().baseline().loaded());
+    }
+
     /** Both fail in the same way, so the kind alone does not tell which request the details are about. */
     @Test
     public void eachSessionKeepsTheDetailsOfItsOwnFailure() throws Exception

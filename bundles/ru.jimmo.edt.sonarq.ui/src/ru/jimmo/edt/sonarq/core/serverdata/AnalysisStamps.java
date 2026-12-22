@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.core.serverdata;
 
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
@@ -39,6 +40,45 @@ final class AnalysisStamps
             rethrowUnlessRefused(e);
         }
         return scope.isMergeRequest() ? AnalysisStamp.UNKNOWN : readFromBranches(client, scope);
+    }
+
+    /**
+     * Finds out why {@link #read} does not know the analysis of a branch that seems to have no issues.
+     *
+     * @param client the client, not {@code null}
+     * @param scope the branch, not {@code null}
+     * @return the reason as a failure: {@link FailureKind#NOT_FOUND}, also for a project the user may not read,
+     *     {@link FailureKind#NOT_ANALYSED} or {@link FailureKind#ANALYSES_REFUSED}; never {@code null}
+     * @throws SonarServerException if a call fails for another reason
+     */
+    static SonarServerException whyUnknown(IServerDataClient client, AnalysedScope scope) throws SonarServerException
+    {
+        try
+        {
+            if (!client.exists(scope))
+            {
+                return new SonarServerException(404, "No such project on the server"); //$NON-NLS-1$
+            }
+        }
+        catch (SonarServerException e)
+        {
+            if (e.getKind() == FailureKind.FORBIDDEN)
+            {
+                return new SonarServerException(404, e.getMessage());
+            }
+            throw e;
+        }
+        try
+        {
+            client.lastAnalysis(scope);
+            return new SonarServerException(FailureKind.NOT_ANALYSED,
+                "The server has no analysis of the project", null); //$NON-NLS-1$
+        }
+        catch (SonarServerException e)
+        {
+            rethrowUnlessRefused(e);
+            return new SonarServerException(FailureKind.ANALYSES_REFUSED, e.getMessage(), e);
+        }
     }
 
     private static AnalysisStamp readFromBranches(IServerDataClient client, AnalysedScope scope)

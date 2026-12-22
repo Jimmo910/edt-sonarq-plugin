@@ -30,7 +30,8 @@ import ru.jimmo.edt.sonarq.core.state.ServerIssues;
  *
  * <p>A new analysis may finish between two requests. The last analysis is compared before and after, and everything
  * is read once more when it changed; after that it is given out as partial. When the server does not tell the
- * analysis at all, only a list that came in one request is taken for complete.
+ * analysis at all, only a list that came in one request is taken for complete, and an empty one is a failure: a server
+ * gives it also for a project that was never analysed, was deleted or may not be read.
  */
 final class LayerLoader
 {
@@ -92,6 +93,10 @@ final class LayerLoader
                 AnalysisStamp analysis = sameAnalysis ? before : AnalysisStamp.UNKNOWN;
                 List<SonarIssue> all = new ArrayList<>(issues.issues());
                 all.addAll(hotspots.issues());
+                if (sameAnalysis && !before.isKnown() && failure == null && all.isEmpty() && !scope.isMergeRequest())
+                {
+                    throw AnalysisStamps.whyUnknown(client, scope);
+                }
                 ServerIssues result = new ServerIssues(source, analysis.identity(scope), analysis.revision(),
                     ComponentKeys.withoutScope(all, scope.projectKey()), verified(issues, sameAnalysis, analysis),
                     verified(hotspots, sameAnalysis, analysis), Map.of(), issues.total() + hotspots.total(),

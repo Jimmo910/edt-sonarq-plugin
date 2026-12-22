@@ -802,6 +802,20 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void aProjectWithoutAnAnalysisIsNotCalledClean()
+    {
+        ConnectionStatus connection = ConnectionStatus.failed(Kind.NOT_ANALYSED, "x");
+        PageModel page = presenter.present(empty().withConnection(connection), WHOLE).page();
+        assertEquals("Проект на сервере ещё не анализировался", page.title());
+        assertEquals(List.of("Запустите его анализ в CI, затем нажмите \"Повторить\"."), page.lines());
+        assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.CHOOSE_SERVER_PROJECT, UserCommand.SERVER_DETAILS),
+            commands(page.actions()));
+        BannerModel banner = mine(Samples.input().withConnection(connection)).banner();
+        assertEquals("Проект на сервере ещё не анализировался.", banner.title());
+        assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS), commands(banner.actions()));
+    }
+
+    @Test
     public void theLiveAnalysisWithoutAServerHasItsOwnPages()
     {
         ViewInput alone = empty().withConnection(ConnectionStatus.WITHOUT_SERVER);
