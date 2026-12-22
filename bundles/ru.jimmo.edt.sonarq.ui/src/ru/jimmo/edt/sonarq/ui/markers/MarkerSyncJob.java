@@ -121,7 +121,7 @@ public final class MarkerSyncJob extends WorkspaceJob
     {
         try
         {
-            if (!MarkerStateVersion.isCurrent(project, stateVersion))
+            if (!mayWrite())
             {
                 // Superseded before this job even started: skip mapping the snapshot. The decision that
                 // matters is repeated inside the synchronization, under the project's rule.
@@ -133,7 +133,7 @@ public final class MarkerSyncJob extends WorkspaceJob
             // the markers below are therefore the same fingerprints the issues view holds, and the
             // Problems-view quick fix verifies against the same evidence whether or not a view is open.
             MarkerSyncResult result = new IssueMarkerSynchronizer().sync(project, entries.get(),
-                () -> MarkerStateVersion.isCurrent(project, stateVersion));
+                this::mayWrite);
             if (result.abandoned())
             {
                 // A newer state won the race for the project's rule; its markers are on screen and must not
@@ -153,5 +153,11 @@ public final class MarkerSyncJob extends WorkspaceJob
             Platform.getLog(MarkerSyncJob.class).warn(e.getMessage(), e);
         }
         return Status.OK_STATUS;
+    }
+
+    /** Tells whether no newer state was published and nobody else writes the markers of the project. */
+    private boolean mayWrite()
+    {
+        return !MarkerOwnership.isTaken(project) && MarkerStateVersion.isCurrent(project, stateVersion);
     }
 }

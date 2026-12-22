@@ -24,6 +24,7 @@ import org.eclipse.core.runtime.preferences.IPreferencesService;
 
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
+import ru.jimmo.edt.sonarq.ui.markers.MarkerOwnership;
 import ru.jimmo.edt.sonarq.ui.markers.MarkerSyncJob;
 import ru.jimmo.edt.sonarq.ui.resources.RefreshAnchoring;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
@@ -187,7 +188,7 @@ public final class AutoSyncScheduler
         {
             try
             {
-                if (project.isOpen() && !runRefresh(project, monitor))
+                if (project.isOpen() && !MarkerOwnership.isTaken(project) && !runRefresh(project, monitor))
                 {
                     // Interrupted: stop this cycle. The scheduler's generation fence handles rescheduling.
                     return;

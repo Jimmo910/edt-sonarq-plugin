@@ -56,7 +56,8 @@ import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
  *
  * <p>Markers describe saved files. An issue state that belongs to another text, that is to unsaved changes, waits
  * until the file is saved; the markers stay as they are until then. The same goes for a file with unsaved changes in
- * an editor, which would show new markers at the wrong place, and for one that cannot be read.
+ * an editor, which would show new markers at the wrong place, and for one that cannot be read. Only the markers of
+ * issues that are gone are removed from an edited file at once.
  *
  * <p>Changes are collected and written by a background job, several files in one workspace operation. The job has
  * no scheduling rule: files are read and compared without one, each operation locks only the files it changes, and
@@ -406,12 +407,12 @@ public final class MarkerProjector implements ProjectIssuesListener
             }
             if (issues == null || !enabled.getAsBoolean())
             {
-                return new Plan(path, file, issues, file.getModificationStamp(), List.of());
+                return new Plan(path, file, issues, file.getModificationStamp(), List.of(), null);
             }
             if (unsaved.contains(file))
             {
                 waitForSave(path, file);
-                return null;
+                return removalOfGone(path, file, issues);
             }
             boolean textNeeded = needsText(issues);
             FileText text = textNeeded ? FileText.read(file) : null;
@@ -435,7 +436,8 @@ public final class MarkerProjector implements ProjectIssuesListener
                     wanted.add(attributes);
                 }
             }
-            return new Plan(path, file, issues, text != null ? text.stamp() : file.getModificationStamp(), wanted);
+            return new Plan(path, file, issues, text != null ? text.stamp() : file.getModificationStamp(), wanted,
+                null);
         }
         catch (CoreException e)
         {
@@ -443,6 +445,27 @@ public final class MarkerProjector implements ProjectIssuesListener
             tryLater(path);
             return null;
         }
+    }
+
+    /**
+     * Plans to remove the markers of issues that do not exist any more, leaving all others as they are.
+     *
+     * @return the plan, or {@code null} when there is no such marker
+     */
+    private static Plan removalOfGone(String path, IFile file, FileIssues issues) throws CoreException
+    {
+        Set<Object> present = new HashSet<>();
+        issues.issues().forEach(merged -> present.add(merged.id().value()));
+        List<Long> gone = new ArrayList<>();
+        MarkerChanges.present(file).forEach((id, attributes) ->
+        {
+            if (!present.contains(attributes.get(IssueMarkers.ATTR_ISSUE_KEY)))
+            {
+                gone.add(id);
+            }
+        });
+        return gone.isEmpty() ? null
+            : new Plan(path, file, issues, file.getModificationStamp(), List.of(), List.copyOf(gone));
     }
 
     private static boolean needsText(FileIssues issues)
@@ -585,7 +608,10 @@ public final class MarkerProjector implements ProjectIssuesListener
                 return;
             }
             plan.changes().apply(plan.file());
-            finish(plan, done);
+            if (plan.gone() == null)
+            {
+                finish(plan, done);
+            }
         }
         catch (CoreException e)
         {
@@ -625,17 +651,20 @@ public final class MarkerProjector implements ProjectIssuesListener
      * @param issues the issues the markers show, {@code null} when there are none
      * @param stamp the modification stamp of the text the offsets belong to
      * @param wanted the attributes of the markers
+     * @param gone the ids of the markers to remove when nothing else may be changed, otherwise {@code null}
      */
-    private record Plan(String path, IFile file, FileIssues issues, long stamp, List<Map<String, Object>> wanted)
+    private record Plan(String path, IFile file, FileIssues issues, long stamp, List<Map<String, Object>> wanted,
+        List<Long> gone)
     {
         int size()
         {
-            return Math.max(1, wanted.size());
+            return Math.max(1, gone != null ? gone.size() : wanted.size());
         }
 
         MarkerChanges changes() throws CoreException
         {
-            return MarkerChanges.between(MarkerChanges.present(file), wanted);
+            return gone != null ? new MarkerChanges(List.of(), Map.of(), gone)
+                : MarkerChanges.between(MarkerChanges.present(file), wanted);
         }
     }
 }
