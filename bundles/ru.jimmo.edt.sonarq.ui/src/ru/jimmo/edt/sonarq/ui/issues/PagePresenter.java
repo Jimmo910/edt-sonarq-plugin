@@ -9,7 +9,11 @@ package ru.jimmo.edt.sonarq.ui.issues;
 import java.util.ArrayList;
 import java.util.List;
 
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.LiveState;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.IssueProjection;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 
 /** Decides which page replaces the list when there is nothing to show in it. */
 final class PagePresenter
@@ -30,7 +34,7 @@ final class PagePresenter
     static List<ViewAction> failure(ConnectionStatus connection)
     {
         ViewAction first = connection.kind() == ConnectionStatus.Kind.DENIED
-            ? ViewAction.link(IssuesMessages.Action_Settings, UserCommand.SETTINGS)
+            ? ViewAction.link(IssuesMessages.Action_Settings, UserCommand.CONNECT)
             : ViewAction.link(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER);
         return List.of(first, ViewAction.link(IssuesMessages.Action_Details, UserCommand.SERVER_DETAILS));
     }
@@ -47,6 +51,27 @@ final class PagePresenter
         }
         String text = problem.strip();
         return ".!?".indexOf(text.charAt(text.length() - 1)) >= 0 ? text : text + '.'; //$NON-NLS-1$
+    }
+
+    /**
+     * Tells whether the present texts of the changed modules were analysed, so that their silence proves something.
+     *
+     * @param input the data, not {@code null}
+     * @param mine the issues of the changed files, not {@code null}
+     * @return {@code false} when only the last full list is known for some of them
+     */
+    static boolean isChecked(ViewInput input, IssueProjection mine)
+    {
+        boolean live = input.live().kind() == LiveStatus.Kind.READY;
+        if (live && input.live().note() != null)
+        {
+            // Some modules are left out, or the rules are not those of the server.
+            return false;
+        }
+        // There is nothing to analyse in a deleted module.
+        List<FileIssues> files = mine.files().stream().filter(file -> !(live && file.text() == null
+            && file.liveState() == LiveState.NOT_ANALYSED && file.issues().isEmpty())).toList();
+        return Coverage.of(files).checked() == files.size() && (live || !files.isEmpty());
     }
 
     /**
@@ -85,20 +110,23 @@ final class PagePresenter
                 ViewAction.primary(IssuesMessages.Action_Connect, UserCommand.CONNECT),
                 ViewAction.link(IssuesMessages.Action_WithoutServer, UserCommand.WORK_WITHOUT_SERVER))
                 .withSteps(connectSteps(input.connection().server()));
+            case STARTING -> PageModel.whole(IssuesMessages.Page_Starting, List.of())
+                .withProgress(new RefreshProgress(0, 0));
             case SEARCHING -> PageModel.whole(IssuesMessages.Page_Searching,
                 List.of(IssuesMessages.Page_Searching_Text),
                 ViewAction.button(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT))
                 .withProgress(new RefreshProgress(0, 0));
             case NOT_BOUND -> PageModel.whole(IssuesMessages.Page_NotBound,
-                List.of(IssuesMessages.format(IssuesMessages.Page_NotBound_Text, project)),
+                List.of(input.connection().problem() != null ? sentence(input.connection().problem())
+                    : IssuesMessages.format(IssuesMessages.Page_NotBound_Text, project)),
                 ViewAction.primary(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT),
                 ViewAction.link(IssuesMessages.Action_WithoutServer, UserCommand.WORK_WITHOUT_SERVER));
             case PROPOSED -> PageModel.whole(IssuesMessages.Page_Proposed,
-                List.of(IssuesMessages.format(IssuesMessages.Page_Proposed_Text, project,
-                    input.connection().proposedProject())),
+                lines(IssuesMessages.format(IssuesMessages.Page_Proposed_Text, project,
+                    input.connection().proposedProject()), sentence(input.connection().problem())),
                 ViewAction.primary(IssuesMessages.Action_Yes, UserCommand.CONFIRM_PROJECT),
                 ViewAction.button(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT));
-            case CONNECTED, UNREACHABLE, DENIED, WITHOUT_SERVER -> null;
+            case CONNECTED, UNREACHABLE, DENIED, FAILED, WITHOUT_SERVER -> null;
         };
     }
 
@@ -113,24 +141,39 @@ final class PagePresenter
 
     private static PageModel pageWithoutServer(ViewInput input)
     {
-        boolean hasIssues = input.snapshot() != null && !input.snapshot().files().isEmpty();
-        if (hasIssues)
+        if (input.progress() != null && input.progress().stopping())
+        {
+            return PageModel.belowHeader(IssuesMessages.Page_StoppingCheck,
+                List.of(IssuesMessages.Page_StoppingCheck_Text)).withProgress(input.progress());
+        }
+        if (input.progress() != null)
+        {
+            return PageModel.belowHeader(IssuesMessages.Page_CheckingProject,
+                List.of(IssuesMessages.Page_CheckingProject_Text),
+                ViewAction.button(IssuesMessages.Action_Cancel, UserCommand.CANCEL)).withProgress(input.progress());
+        }
+        boolean changed = input.snapshot() != null && !input.snapshot().files().isEmpty();
+        if (input.live().kind() != LiveStatus.Kind.DISABLED && (changed || input.connection().problem() != null))
         {
             return null;
         }
+        ViewAction check = ViewAction.button(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT);
         ViewAction connect = ViewAction.link(IssuesMessages.Action_Connect, UserCommand.CONNECT);
         return switch (input.live().kind())
         {
             case READY -> null;
             case PREPARING -> PageModel.belowHeader(IssuesMessages.Page_Preparing,
-                List.of(IssuesMessages.Page_Preparing_Text)).withProgress(new RefreshProgress(0, 0));
+                List.of(input.live().note() != null ? sentence(input.live().note())
+                    : IssuesMessages.Page_Preparing_Text)).withProgress(new RefreshProgress(0, 0));
             case FAILED -> PageModel.belowHeader(IssuesMessages.Page_LiveFailed,
-                lines(sentence(input.live().problem())),
+                lines(sentence(input.live().note())),
                 ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_LIVE),
                 ViewAction.link(IssuesMessages.Action_Details, UserCommand.LIVE_DETAILS));
-            case OFF -> PageModel.belowHeader(IssuesMessages.Page_LiveOff,
-                List.of(IssuesMessages.Page_LiveOff_Text),
-                ViewAction.button(IssuesMessages.Action_Settings, UserCommand.SETTINGS), connect);
+            case DISABLED -> PageModel.belowHeader(IssuesMessages.Page_LiveOff,
+                lines(sentence(input.connection().problem()), IssuesMessages.Page_LiveOff_Text),
+                ViewAction.primary(IssuesMessages.Action_EnableLive, UserCommand.ENABLE_LIVE), check, connect);
+            case OFF -> PageModel.belowHeader(IssuesMessages.Page_LiveIdle, lines(sentence(input.live().note())),
+                check, connect);
         };
     }
 
@@ -153,7 +196,10 @@ final class PagePresenter
                 ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER), details);
             case DENIED -> PageModel.belowHeader(IssuesMessages.Page_Denied,
                 lines(problem, IssuesMessages.Page_Denied_Text),
-                ViewAction.primary(IssuesMessages.Action_Settings, UserCommand.SETTINGS), details);
+                ViewAction.primary(IssuesMessages.Action_Settings, UserCommand.CONNECT), details);
+            case FAILED -> PageModel.belowHeader(IssuesMessages.Page_Failed, lines(problem),
+                ViewAction.primary(IssuesMessages.Action_Retry, UserCommand.RETRY_SERVER),
+                ViewAction.button(IssuesMessages.Action_Settings, UserCommand.CONNECT), details);
             default -> PageModel.belowHeader(IssuesMessages.Page_NeverLoaded,
                 List.of(IssuesMessages.Page_NeverLoaded_Text),
                 ViewAction.primary(IssuesMessages.Action_Load, UserCommand.REFRESH));
@@ -191,9 +237,59 @@ final class PagePresenter
 
     private static PageModel projectCleanPage(ViewInput input, IssueProjection projection)
     {
+        if (input.listSource() == ListSource.NONE && input.withoutServer())
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_ProjectUnchecked,
+                List.of(IssuesMessages.Page_ProjectUnchecked_Text),
+                ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT),
+                ViewAction.link(IssuesMessages.Action_Connect, UserCommand.CONNECT));
+        }
         PageModel unproven = unprovenPage(input, projection);
-        return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ProjectClean,
-            lines(input.withoutServer() ? IssuesMessages.Page_ProjectClean_WithoutServer : incomplete(input)));
+        if (unproven == null && input.live().kind() == LiveStatus.Kind.DISABLED
+            && !input.changes().paths().isEmpty())
+        {
+            unproven = listOnlyPage(input, IssuesMessages.Page_ProjectServerClean, false);
+        }
+        if (unproven == null && input.withoutServer() && (!isComplete(input) || !input.unchecked().isEmpty()))
+        {
+            unproven = PageModel.insteadOfRows(IssuesMessages.Page_ProjectPartlyChecked, lines(incomplete(input)),
+                ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
+        }
+        return unproven != null ? unproven
+            : PageModel.insteadOfRows(IssuesMessages.Page_ProjectClean, lines(incomplete(input)));
+    }
+
+    /**
+     * The page of changes the last full list has no issues for, while their present texts were not analysed. It never
+     * says that there are none.
+     */
+    private static PageModel listOnlyPage(ViewInput input, String serverTitle, boolean withWhole)
+    {
+        LiveStatus live = input.live();
+        String title = switch (input.listSource())
+        {
+            case SERVER -> serverTitle;
+            case CHECK -> IssuesMessages.Page_CheckClean;
+            case NONE -> IssuesMessages.Page_NotFinished;
+        };
+        List<ViewAction> actions = new ArrayList<>();
+        String later = IssuesMessages.Page_MineClean_NotLive;
+        if (live.kind() == LiveStatus.Kind.DISABLED)
+        {
+            later = IssuesMessages.Page_MineClean_LiveOff;
+            actions.add(ViewAction.link(IssuesMessages.Action_EnableLive, UserCommand.ENABLE_LIVE));
+        }
+        else if (live.note() != null)
+        {
+            later = sentence(live.note());
+        }
+        if (withWhole)
+        {
+            actions.addAll(List.of(showWhole(input)));
+        }
+        String count = withWhole ? whole(input) : ""; //$NON-NLS-1$
+        return PageModel.insteadOfRows(title, lines(later, incomplete(input), count),
+            actions.toArray(ViewAction[]::new));
     }
 
     /**
@@ -224,7 +320,7 @@ final class PagePresenter
             return PageModel.insteadOfRows(IssuesMessages.Page_NotCompared,
                 lines(joined(coverage.note(false), whole(input))), showWhole(input));
         }
-        return input.lacksServerData()
+        return input.lacksList()
             ? PageModel.insteadOfRows(IssuesMessages.Page_NeverLoaded, lines(whole(input)), showWhole(input)) : null;
     }
 
@@ -235,9 +331,70 @@ final class PagePresenter
             return PageModel.insteadOfRows(IssuesMessages.Page_NoModule,
                 List.of(IssuesMessages.Page_NoModule_Text), showWhole(input));
         }
+        LiveStatus.Kind live = input.live().kind();
+        if (Coverage.of(projection.files()).awaited() > 0
+            && (live == LiveStatus.Kind.READY || live == LiveStatus.Kind.PREPARING))
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_ModuleChecking,
+                List.of(IssuesMessages.Page_ModuleChecking_Text), showWhole(input));
+        }
         PageModel unproven = unprovenPage(input, projection);
+        boolean checkedLive = input.isCheckedLive(input.openFile());
+        if (unproven == null && !checkedLive && input.withoutServer() && !isCoveredByCheck(input))
+        {
+            return uncheckedModulePage(input);
+        }
+        if (unproven == null && input.changes().paths().contains(input.openFile())
+            && !isChecked(input, projection))
+        {
+            unproven = listOnlyPage(input, IssuesMessages.Page_ModuleServerClean, true);
+        }
+        if (unproven == null && !checkedLive && !isComplete(input))
+        {
+            unproven = PageModel.insteadOfRows(IssuesMessages.Page_ModuleNotListed,
+                lines(incomplete(input), whole(input)), showWhole(input));
+        }
         return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ModuleClean,
             lines(incomplete(input), whole(input)), showWhole(input));
+    }
+
+    /** Tells whether the check of the whole project saw the open module, so that its silence proves something. */
+    private static boolean isCoveredByCheck(ViewInput input)
+    {
+        // An outdated check belongs to another branch, or a later one failed.
+        return input.hasList() && isComplete(input) && !input.snapshot().baseline().stale()
+            && !input.uncovered().contains(input.openFile());
+    }
+
+    /** Tells whether the full list has everything that was found. */
+    private static boolean isComplete(ViewInput input)
+    {
+        LayerStatus baseline = input.issues().baseline();
+        LayerStatus mergeRequest = input.issues().mergeRequest();
+        return (!baseline.isLoaded() || baseline.completeness() == Completeness.COMPLETE)
+            && (!mergeRequest.isLoaded() || mergeRequest.completeness() == Completeness.COMPLETE);
+    }
+
+    /** Without a server neither the check of the whole project nor the live analysis has looked at the open module. */
+    private static PageModel uncheckedModulePage(ViewInput input)
+    {
+        LiveStatus live = input.live();
+        List<ViewAction> actions = new ArrayList<>();
+        actions.add(ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
+        String reason = sentence(live.note());
+        if (live.kind() == LiveStatus.Kind.DISABLED)
+        {
+            reason = IssuesMessages.Page_LiveOff_Module;
+            actions.add(ViewAction.link(IssuesMessages.Action_EnableLive, UserCommand.ENABLE_LIVE));
+        }
+        else if (live.kind() == LiveStatus.Kind.FAILED)
+        {
+            actions.addAll(liveFailure());
+        }
+        actions.addAll(List.of(showWhole(input)));
+        return PageModel.insteadOfRows(IssuesMessages.Page_ModuleUnchecked,
+            lines(input.hasList() ? IssuesMessages.Page_ModuleUnchecked_Limited : "", reason, //$NON-NLS-1$
+                whole(input)), actions.toArray(ViewAction[]::new));
     }
 
     private static PageModel unknownChangesPage(ViewInput input)
@@ -271,11 +428,14 @@ final class PagePresenter
         {
             return unproven;
         }
-        int checked = Coverage.of(projection.files()).checked();
-        String checkedText = changed > 0 && checked == changed
-            ? IssuesMessages.format(IssuesMessages.Page_Checked, checked) : IssuesMessages.Page_MineClean_NotLive;
+        if (!isChecked(input, projection))
+        {
+            return listOnlyPage(input, IssuesMessages.Page_MineServerClean, true);
+        }
+        int modules = Coverage.of(projection.files()).checked();
+        String checked = modules > 0 ? IssuesMessages.format(IssuesMessages.Page_Checked, modules) : ""; //$NON-NLS-1$
         return PageModel.insteadOfRows(IssuesMessages.Page_MineClean,
-            lines(joined(checkedText, whole(input)), incomplete(input)), showWhole(input));
+            lines(joined(checked, whole(input)), incomplete(input)), showWhole(input));
     }
 
     private static ViewAction[] showWhole(ViewInput input)
@@ -294,7 +454,8 @@ final class PagePresenter
 
     private static String incomplete(ViewInput input)
     {
-        return HeaderPresenter.incomplete(input).isEmpty() ? "" : IssuesMessages.Page_IncompleteList; //$NON-NLS-1$
+        String missing = HeaderPresenter.incomplete(input);
+        return missing.isEmpty() || input.withoutServer() ? missing : IssuesMessages.Page_IncompleteList;
     }
 
     private static String joined(String first, String second)

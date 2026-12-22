@@ -17,9 +17,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences;
+import org.eclipse.core.runtime.preferences.IEclipsePreferences.IPreferenceChangeListener;
+import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IDocumentExtension4;
 import org.eclipse.jface.text.Position;
@@ -34,7 +39,9 @@ import org.eclipse.swt.widgets.Display;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesListener;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
+import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.markers.MarkerProjector;
+import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 
 /**
  * Shows the issues of one project in its open editors while the markers cannot: before they are written and while
@@ -52,6 +59,8 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
     private final IProject project;
 
     private final BiPredicate<String, FileIssues> markersWritten;
+
+    private final BooleanSupplier wanted;
 
     private final Executor background;
 
@@ -82,7 +91,17 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
         Display display = Display.getCurrent();
         AnnotationProjector[] self = new AnnotationProjector[1];
         Consumer<Set<String>> listener = paths -> self[0].refresh(paths);
-        AnnotationProjector projector = new AnnotationProjector(project, markers::isWritten, background, task ->
+        IEclipsePreferences preferences = InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID);
+        IPreferenceChangeListener preferenceListener = event ->
+        {
+            if (PreferenceConstants.PREF_SHOW_IN_EDITOR.equals(event.getKey()))
+            {
+                self[0].refreshAll();
+            }
+        };
+        BooleanSupplier wanted = () -> Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
+            PreferenceConstants.PREF_SHOW_IN_EDITOR, true, null);
+        AnnotationProjector projector = new AnnotationProjector(project, markers::isWritten, wanted, background, task ->
         {
             if (!display.isDisposed())
             {
@@ -92,8 +111,10 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
         {
             markers.removeListener(listener);
             editors.removeListener(self[0]);
+            preferences.removePreferenceChangeListener(preferenceListener);
         });
         self[0] = projector;
+        preferences.addPreferenceChangeListener(preferenceListener);
         markers.addListener(listener);
         editors.addListener(projector);
         return projector;
@@ -103,15 +124,17 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
      * @param project the project, not {@code null}
      * @param markersWritten tells whether the markers of a file show the given issues, which may be {@code null},
      *     not {@code null}
+     * @param wanted whether the editors show the issues at all, not {@code null}
      * @param background runs the computations, not {@code null}
      * @param ui runs tasks in the UI thread, not {@code null}
      * @param disconnect removes this projector from what it listens to, not {@code null}
      */
-    AnnotationProjector(IProject project, BiPredicate<String, FileIssues> markersWritten, Executor background,
-        Executor ui, Runnable disconnect)
+    AnnotationProjector(IProject project, BiPredicate<String, FileIssues> markersWritten, BooleanSupplier wanted,
+        Executor background, Executor ui, Runnable disconnect)
     {
         this.project = Objects.requireNonNull(project);
         this.markersWritten = markersWritten;
+        this.wanted = wanted;
         this.background = background;
         this.ui = ui;
         this.disconnect = disconnect;
@@ -124,12 +147,18 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
         snapshot = newSnapshot;
         if (first)
         {
-            ui.execute(() -> List.copyOf(files.values()).forEach(this::update));
+            refreshAll();
         }
         else
         {
             refresh(changedPaths);
         }
+    }
+
+    /** Checks all open editors, for example because the settings were changed. */
+    void refreshAll()
+    {
+        ui.execute(() -> List.copyOf(files.values()).forEach(this::update));
     }
 
     /**
@@ -231,7 +260,9 @@ public final class AnnotationProjector implements ProjectIssuesListener, OpenEdi
             try
             {
                 FileIssues issues = snapshot.files().get(file.path);
-                plan = AnnotationPlan.of(text, dirty, issues, markersWritten.test(file.path, issues));
+                plan = wanted.getAsBoolean()
+                    ? AnnotationPlan.of(text, dirty, issues, markersWritten.test(file.path, issues))
+                    : AnnotationPlan.nothing();
             }
             finally
             {

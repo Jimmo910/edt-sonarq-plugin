@@ -34,8 +34,6 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.live.FakeServer;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
-import ru.jimmo.edt.sonarq.ui.markers.MarkerOwnership;
-import ru.jimmo.edt.sonarq.ui.markers.MarkerSyncJob;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 
 /** Tests for {@link SessionManager} with a project of a real workspace and without a workbench. */
@@ -112,12 +110,6 @@ public class SessionManagerTest
         assertEquals(SessionKit.A, session.state().openFile());
         FakeServer.await("the markers", () -> keys(module).equals(Set.of("a2"))
             && keys(project.getFile(SessionKit.B)).equals(Set.of("b2")));
-
-        assertTrue(MarkerOwnership.isTaken(project));
-        MarkerSyncJob job = new MarkerSyncJob(project, List::of);
-        job.schedule();
-        job.join();
-        assertEquals("the automatic refresh does not write here", Set.of("a2"), keys(module));
     }
 
     @Test
@@ -142,7 +134,6 @@ public class SessionManagerTest
         project.close(null);
         kit.scheduler.run();
         assertTrue(manager.find(project).isEmpty());
-        assertFalse(MarkerOwnership.isTaken(project));
         assertEquals(0, kit.engines.running());
         assertTrue("a closed project gets none", manager.show(project).isEmpty());
     }
@@ -161,13 +152,68 @@ public class SessionManagerTest
     }
 
     @Test
+    public void aBoundProjectOpenedLaterGetsASessionThatRefreshesItself() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        project.close(null);
+        manager.restore();
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isEmpty());
+
+        kit.host.setRefresh(60_000);
+        project.open(null);
+        kit.scheduler.run();
+        ProjectSession session = manager.find(project).orElseThrow();
+        assertEquals(ListState.Kind.EMPTY, session.state().list().kind());
+        assertTrue("nothing is asked at once", kit.sonar.http.requests().isEmpty());
+        kit.scheduler.advance(60_000);
+        assertEquals(ListState.Kind.LOADED, session.state().list().kind());
+        FakeServer.await("the markers", () -> keys(module).equals(Set.of("a2")));
+    }
+
+    @Test
+    public void aBoundProjectImportedLaterGetsASession() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        IProjectDescription description = project.getDescription();
+        project.delete(false, true, null);
+        manager.restore();
+        kit.scheduler.run();
+        project.create(description, null);
+        project.open(null);
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isPresent());
+    }
+
+    @Test
+    public void aProjectThatIsBoundLaterGetsASession() throws Exception
+    {
+        manager.restore();
+        project.touch(null);
+        kit.scheduler.run();
+        assertTrue("not bound", manager.find(project).isEmpty());
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isPresent());
+    }
+
+    @Test
+    public void duringTheStartNoSessionBegins() throws Exception
+    {
+        new ProjectBindingStore().save(project, new ProjectBinding(FakeSonar.KEY, "", ""));
+        project.close(null);
+        project.open(null);
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isEmpty());
+    }
+
+    @Test
     public void aProjectOfAnotherKindGetsNoSession()
     {
         suitable = false;
         open();
         assertTrue(manager.find(project).isEmpty());
         assertTrue(manager.show(project).isEmpty());
-        assertFalse(MarkerOwnership.isTaken(project));
     }
 
     @Test
@@ -194,13 +240,23 @@ public class SessionManagerTest
     }
 
     @Test
+    public void onlyProjectsThatMayHaveASessionAreOffered() throws Exception
+    {
+        assertTrue(manager.projects().contains(project));
+        project.close(null);
+        assertFalse(manager.projects().contains(project));
+        project.open(null);
+        suitable = false;
+        assertEquals(List.of(), manager.projects());
+    }
+
+    @Test
     public void nothingBeginsAfterTheEnd()
     {
         open();
         manager.close(Duration.ofMillis(1));
         kit.scheduler.run();
         assertTrue(manager.show(project).isEmpty());
-        assertFalse(MarkerOwnership.isTaken(project));
         manager.settingsChanged();
         assertEquals(0, kit.scheduler.timers());
     }

@@ -60,6 +60,9 @@ public class ProjectSessionServerTest
         List<ListState> states = new ArrayList<>();
         kit.session.addListener((state, issues) -> states.add(state.list()));
         kit.activate();
+        // In one thread the first load is over before the issues of the new binding arrive and a state is published.
+        kit.session.refresh();
+        kit.scheduler.run();
 
         SessionState state = kit.session.state();
         assertEquals(BindingState.Kind.BOUND, state.binding().kind());
@@ -244,12 +247,70 @@ public class ProjectSessionServerTest
         assertEquals(2, kit.session.state().scope().candidates().size());
         assertNull(kit.session.state().scope().scope().mergeRequest());
 
-        kit.session.chooseScope(new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
+        kit.session.chooseScope(kit.session.state().serverProject(),
+            new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
         kit.scheduler.run();
 
         assertEquals("next", kit.session.state().scope().scope().branch());
         assertEquals(List.of("mr@2"), kit.shown(SessionKit.C));
         assertTrue(kit.session.state().scope().candidates().isEmpty());
+    }
+
+    /** Lets the user choose the branch "next", whose only issue is "n3", and records what is published on the way. */
+    private List<String> chooseNext()
+    {
+        kit.sonar.branches.add("next");
+        kit.sonar.put("next", new Issue("n3", SessionKit.A, 3));
+        kit.activate();
+        List<String> published = new ArrayList<>();
+        kit.session.addListener((state, issues) -> published.add(state.scope().scope().branch() + ' '
+            + issues.files().get(SessionKit.A).issues().getFirst().id().value()));
+        kit.session.chooseScope(kit.session.state().serverProject(),
+            new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        return published;
+    }
+
+    @Test
+    public void theBranchAndItsIssuesAreShownTogether()
+    {
+        List<String> published = chooseNext();
+        kit.scheduler.run();
+        assertEquals(List.of("next n3"),
+            published.stream().distinct().filter(text -> !text.equals("main a2")).toList());
+        assertEquals("next n3", published.getLast());
+        assertEquals("next", kit.session.state().scope().choice().value());
+    }
+
+    @Test
+    public void aCancelledChangeOfTheBranchLeavesTheEarlierOneWithItsList()
+    {
+        chooseNext();
+        kit.sonar.beforeIssues = kit.session::cancelRefresh;
+        kit.scheduler.run();
+        SessionState state = kit.session.state();
+        assertEquals("main", state.scope().scope().branch());
+        assertNull(state.scope().choice());
+        assertFalse(state.list().isLoading());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+
+        kit.sonar.beforeIssues = () ->
+        {
+        };
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("a refresh does not bring back the cancelled choice", "main",
+            kit.session.state().scope().scope().branch());
+    }
+
+    @Test
+    public void aBranchThatCannotBeLoadedDoesNotReplaceTheShownOne()
+    {
+        chooseNext();
+        kit.sonar.statuses.put(SEARCH, 500);
+        kit.scheduler.run();
+        assertEquals("main", kit.session.state().scope().scope().branch());
+        assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
+        assertEquals(FailureKind.SERVER_ERROR, kit.session.state().list().failure());
     }
 
     @Test
@@ -303,7 +364,7 @@ public class ProjectSessionServerTest
         assertEquals("nothing is downloaded", 0, kit.engines.installations);
         assertEquals(OffReason.NOT_BOUND, kit.session.state().engine().offReason());
 
-        kit.session.confirmBinding();
+        kit.session.confirmBinding(kit.session.state());
         kit.scheduler.run();
         assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
         assertEquals(FakeSonar.KEY, kit.host.binding.projectKey());
@@ -325,9 +386,63 @@ public class ProjectSessionServerTest
     {
         propose();
         kit.activate();
-        kit.session.chooseBinding("other-key");
+        kit.session.chooseBinding(kit.sonar.http.url(), "other-key");
         kit.scheduler.run();
         assertEquals("other-key", kit.session.state().binding().binding().projectKey());
+    }
+
+    /** The session hears of the new address a little later; what was found there is not a project of the old server. */
+    @Test
+    public void aSearchDoesNotAskAnotherServer()
+    {
+        kit.unbound();
+        kit.host.found = new BindingResolution(BindingResolution.Source.FOUND,
+            new ProjectBinding(FakeSonar.KEY, "", ""), null);
+        kit.host.afterSettings.set(() -> kit.host.setServerUrl("http://127.0.0.1:9"));
+        kit.activate();
+        assertEquals(0, kit.host.searches);
+        assertNull(kit.session.state().serverProject());
+
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        assertEquals(1, kit.host.searches);
+        assertEquals("http://127.0.0.1:9", kit.session.state().serverProject().serverUrl());
+    }
+
+    @Test
+    public void whatWasChosenForAnotherServerOrProjectIsNotUsed()
+    {
+        propose();
+        kit.activate();
+        SessionState shown = kit.session.state();
+        kit.session.chooseBinding("http://127.0.0.1:9", "other-key");
+        kit.scheduler.run();
+        assertEquals(BindingState.Kind.PROPOSED, kit.session.state().binding().kind());
+
+        kit.host.setServerUrl("http://127.0.0.1:9");
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        kit.session.confirmBinding(shown);
+        kit.scheduler.run();
+        assertEquals("the same proposal of another server", BindingState.Kind.PROPOSED,
+            kit.session.state().binding().kind());
+    }
+
+    @Test
+    public void aBranchOfAnotherProjectIsNotChosen()
+    {
+        kit.sonar.branches.add("next");
+        kit.activate();
+        ServerProject shown = kit.session.state().serverProject();
+        kit.host.binding = new ProjectBinding("another", "", "");
+        kit.session.settingsChanged();
+        kit.session.chooseScope(shown, new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        kit.scheduler.run();
+        assertEquals("another", kit.session.state().serverProject().binding().projectKey());
+        kit.session.chooseScope(shown, new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        kit.scheduler.run();
+        assertNull(kit.session.state().scope().choice());
+        assertEquals("main", kit.session.state().scope().scope().branch());
     }
 
     @Test

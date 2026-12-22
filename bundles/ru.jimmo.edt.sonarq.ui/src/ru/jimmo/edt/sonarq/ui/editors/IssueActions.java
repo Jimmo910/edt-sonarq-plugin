@@ -12,9 +12,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.source.IAnnotationModel;
 import org.eclipse.ui.IViewPart;
 import org.eclipse.ui.IWorkbenchPage;
@@ -22,10 +24,11 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 
+import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.suppress.BslSuppression;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 import ru.jimmo.edt.sonarq.ui.suppress.IssueSuppression;
-import ru.jimmo.edt.sonarq.ui.views.SonarIssuesView;
+import ru.jimmo.edt.sonarq.ui.views.IssuesView;
 
 /** What the user can do with an issue from the editor and the Problems view. Must be used in the UI thread. */
 public final class IssueActions
@@ -64,7 +67,29 @@ public final class IssueActions
      */
     public static void describeRule(EditorIssue issue)
     {
-        String page = rulePage(new SonarConnectionFactory().baseUrl(), issue.ruleKey());
+        boolean onServer = issue.file() == null || !EditorIssue.isWithoutServer(issue.file());
+        openRule(onServer ? new SonarConnectionFactory().baseUrl() : Optional.empty(), issue.ruleKey());
+    }
+
+    /**
+     * Opens the page of a rule in a browser.
+     *
+     * @param server the address of the server the rule comes from, empty for the documentation of the language server,
+     *     not {@code null}
+     * @param ruleKey the rule key, not {@code null}
+     */
+    public static void openRule(Optional<String> server, String ruleKey)
+    {
+        openPage(rulePage(server, ruleKey));
+    }
+
+    /**
+     * Opens a page in a browser.
+     *
+     * @param page the address, not {@code null}
+     */
+    public static void openPage(String page)
+    {
         try
         {
             PlatformUI.getWorkbench().getBrowserSupport().createBrowser(null).openURL(URI.create(page).toURL());
@@ -90,7 +115,7 @@ public final class IssueActions
         }
         try
         {
-            IViewPart view = page.showView(SonarIssuesView.VIEW_ID);
+            IViewPart view = page.showView(IssuesView.VIEW_ID);
             IssueRevealTarget target = Adapters.adapt(view, IssueRevealTarget.class);
             if (target != null && issue.file() != null)
             {
@@ -142,6 +167,20 @@ public final class IssueActions
         {
             editor.model().removeAnnotation(annotation);
         }
+    }
+
+    /**
+     * Finds an issue in the editor of its module: its annotation followed the edits made since.
+     *
+     * @param file the file, not {@code null}
+     * @param merged the issue, not {@code null}
+     * @return the place, or {@code null} when the module is not open or the issue has no annotation
+     */
+    public static Position placeInEditor(IFile file, MergedIssue merged)
+    {
+        EditorDocument editor = OpenEditors.getInstance().find(file);
+        SonarAnnotation annotation = editor != null ? annotationOf(editor.model(), EditorIssue.of(file, merged)) : null;
+        return annotation != null ? editor.model().getPosition(annotation) : null;
     }
 
     private static SonarAnnotation annotationOf(IAnnotationModel model, EditorIssue issue)

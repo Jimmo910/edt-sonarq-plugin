@@ -6,21 +6,12 @@
 
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
-import static org.junit.Assert.assertTrue;
-
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.IntStream;
 
-import org.eclipse.swt.SWT;
-import org.eclipse.swt.graphics.GC;
-import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.ImageData;
-import org.eclipse.swt.graphics.ImageLoader;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.widgets.Control;
 import org.junit.After;
@@ -34,6 +25,7 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.LayerStatus;
+import ru.jimmo.edt.sonarq.ui.Pictures;
 import ru.jimmo.edt.sonarq.ui.issues.ChangesProblem;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
@@ -46,6 +38,7 @@ import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.SeverityGroup;
 import ru.jimmo.edt.sonarq.ui.issues.ViewChoices;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
+import ru.jimmo.edt.sonarq.ui.views.SessionPictures;
 
 /**
  * Writes pictures of the view into {@code target/view-shots}, to be looked at by people. Checks only that they are
@@ -54,8 +47,6 @@ import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
  */
 public class IssuesPanelPicturesTest
 {
-    private static final Path FOLDER = Path.of("target", "view-shots").toAbsolutePath();
-
     private static final Point WIDE = new Point(1600, 500);
 
     private static final Point NARROW = new Point(590, 380);
@@ -183,6 +174,21 @@ public class IssuesPanelPicturesTest
             ViewChoices.DEFAULT);
     }
 
+    /** What the user sees for states of a real session, in the words of the mapper. */
+    @Test
+    public void sessions() throws IOException
+    {
+        for (Map.Entry<String, ViewInput> state : SessionPictures.inputs().entrySet())
+        {
+            shoot(state.getKey(), NARROW, state.getValue(), ViewChoices.DEFAULT);
+        }
+        shoot("56-session-wide", WIDE, SessionPictures.inputs().get("50-session-good"), ViewChoices.DEFAULT);
+        shoot("57-session-checked-wide", WIDE, SessionPictures.inputs().get("52-session-checked"),
+            ViewChoices.DEFAULT);
+        shoot("58-session-not-analysed-wide", WIDE, SessionPictures.inputs().get("54-session-not-analysed"),
+            ViewChoices.DEFAULT);
+    }
+
     private static void page(String name, ViewInput input) throws IOException
     {
         shoot(name, NARROW, input, ViewChoices.DEFAULT);
@@ -204,23 +210,7 @@ public class IssuesPanelPicturesTest
             window.panel.setFocus();
             action.accept(window);
             window.settle();
-            Image image = new Image(window.display, size.x, size.y);
-            GC gc = new GC(window.display);
-            gc.copyArea(image, 0, 0);
-            gc.dispose();
-            ImageData data = image.getImageData();
-            image.dispose();
-            assertTrue(name + " is empty", colours(data) > 5);
-            Files.createDirectories(FOLDER);
-            ImageLoader loader = new ImageLoader();
-            loader.data = new ImageData[] { data };
-            loader.save(FOLDER.resolve(name + ".png").toString(), SWT.IMAGE_PNG);
+            Pictures.save(window.shell, name);
         }
-    }
-
-    private static long colours(ImageData data)
-    {
-        return IntStream.range(0, data.width * data.height / 7)
-            .map(i -> data.getPixel(i * 7 % data.width, i * 7 / data.width)).distinct().count();
     }
 }

@@ -65,7 +65,7 @@ import ru.jimmo.edt.sonarq.ui.Messages;
 public final class BslServerInstaller
 {
     /** The pinned BSL Language Server release version, the offline floor and the {@code FIXED} channel target. */
-    public static final String VERSION = "1.0.4"; //$NON-NLS-1$
+    public static final String VERSION = "1.0.7"; //$NON-NLS-1$
 
     private static final String BASE_URL =
         "https://github.com/1c-syntax/bsl-language-server/releases/download/"; //$NON-NLS-1$

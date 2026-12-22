@@ -12,13 +12,17 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param kind the state, not {@code null}
  * @param server the address of the server, or {@code null} when it is not set
  * @param proposedProject the name of the server project the plugin found, only for {@link Kind#PROPOSED}
- * @param problem what the server answered, one sentence for the user, or {@code null}
+ * @param problem what went wrong or was found out, one sentence for the user, or {@code null}. With
+ *     {@link Kind#CONNECTED} another server project could not be chosen, with {@link Kind#WITHOUT_SERVER} the check of
+ *     the whole project failed
  */
 public record ConnectionStatus(Kind kind, String server, String proposedProject, String problem)
 {
     /** The states of the connection. */
     public enum Kind
     {
+        /** The settings of the project are being read. */
+        STARTING,
         /** The address or the token of the server is not set. */
         NOT_CONFIGURED,
         /** The plugin is looking for the project on the server. */
@@ -31,8 +35,10 @@ public record ConnectionStatus(Kind kind, String server, String proposedProject,
         CONNECTED,
         /** The server does not answer. */
         UNREACHABLE,
-        /** The server rejected the token, or the token gives no access to the project. */
+        /** The server rejected the token. */
         DENIED,
+        /** The server answers, but does not give the issues; the problem says why. */
+        FAILED,
         /** The user works without a server on purpose. */
         WITHOUT_SERVER
     }
@@ -66,9 +72,9 @@ public record ConnectionStatus(Kind kind, String server, String proposedProject,
     }
 
     /**
-     * @param kind {@link Kind#UNREACHABLE} or {@link Kind#DENIED}
+     * @param kind the state, not {@code null}
      * @param problem what happened, one sentence for the user, or {@code null}
-     * @return the status, never {@code null}
+     * @return the status with the problem, never {@code null}
      */
     public static ConnectionStatus failed(Kind kind, String problem)
     {

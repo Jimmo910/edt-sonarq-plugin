@@ -76,7 +76,7 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  */
 public final class ProcessAnalyzeRunner implements AnalyzeRunner
 {
-    private static final String LOG_FILE_NAME = "analyze.log"; //$NON-NLS-1$
+    static final String LOG_FILE_NAME = "analyze.log"; //$NON-NLS-1$
     private static final String SARIF_FILE_NAME = "bsl-ls.sarif"; //$NON-NLS-1$
     private static final String PUMP_THREAD_NAME = "sonarq-bsl-ls-output"; //$NON-NLS-1$
     private static final String EMPTY = ""; //$NON-NLS-1$

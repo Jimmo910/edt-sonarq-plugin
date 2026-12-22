@@ -94,6 +94,55 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aCancelledFirstLoadDoesNotHoldUpTheLiveAnalysis() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        kit.sonar.beforeBranches = kit.session::cancelRefresh;
+        // Here the request goes on after the cancellation; it must not leave a profile in the cache.
+        kit.sonar.statuses.put("/api/qualityprofiles/search", 500);
+        kit.activate();
+        EngineStatus engine = kit.session.state().engine();
+        assertEquals(EngineStatus.Kind.READY, engine.kind());
+        assertTrue("the rules of the server are not known", engine.localRules());
+        assertEquals(List.of("live@2", "live@4"), kit.shown(SessionKit.A));
+
+        kit.sonar.beforeBranches = () ->
+        {
+        };
+        kit.sonar.statuses.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertFalse("now they are", kit.session.state().engine().localRules());
+        assertEquals(Set.of(FakeSonar.RULE), kit.engines.last().configuration.evaluatedRules());
+        assertEquals(List.of("a2@2", "live@4"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void aFailedFirstLoadUsesTheLocalSettingsAndSaysSo() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        kit.sonar.statuses.put("*", 500);
+        kit.activate();
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertTrue(kit.session.state().engine().localRules());
+    }
+
+    @Test
+    public void afterACancelledLoadTheCachedRulesAreUsed() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        kit.activate();
+        String rules = kit.engines.last().configuration.fingerprint();
+        kit.end();
+        kit.create(kit.scheduler, ChangedModules.LIMIT);
+        kit.sonar.beforeBranches = kit.session::cancelRefresh;
+        kit.activate();
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertFalse(kit.session.state().engine().localRules());
+        assertEquals(rules, kit.engines.last().configuration.fingerprint());
+    }
+
+    @Test
     public void aModuleThatIsNotChangedAnyMoreIsForgotten() throws Exception
     {
         kit.activate();

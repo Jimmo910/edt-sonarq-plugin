@@ -14,7 +14,7 @@ import java.util.List;
  * @param projectKey the SonarQube project key, not {@code null}, empty means not configured
  * @param branchOverride the branch name to use instead of the detected git branch, not {@code null}
  * @param pathPrefix the repository sub-directory holding the EDT project, not {@code null}
- * @param baseBranch the git base branch or commit to diff against in local mode, not {@code null}, empty
+ * @param baseBranch the git base branch or commit the changes of the user are compared with, not {@code null}, empty
  *     means no base-branch scoping
  * @param subsystems the subsystem names to restrict local analysis to, not {@code null}, empty means all
  */

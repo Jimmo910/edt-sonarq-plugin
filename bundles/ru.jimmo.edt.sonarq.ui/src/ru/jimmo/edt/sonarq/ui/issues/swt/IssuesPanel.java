@@ -6,6 +6,9 @@
 
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
+import java.util.function.Consumer;
+import java.util.function.Function;
+
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.SWTError;
 import org.eclipse.swt.custom.SashForm;
@@ -20,6 +23,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Layout;
+import org.eclipse.swt.widgets.Menu;
 
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
@@ -78,6 +82,11 @@ public final class IssuesPanel extends Composite
     private ViewChoices choices = ViewChoices.DEFAULT;
 
     private ViewModel model;
+
+    private Consumer<ViewChoices> choicesListener = _ ->
+    {
+        // Nobody keeps them yet.
+    };
 
     private Palette palette;
 
@@ -189,7 +198,7 @@ public final class IssuesPanel extends Composite
         MergedIssue issue = getSelectedIssue();
         if (issue != null)
         {
-            copy(new Clipboard(getDisplay()), presenter.copyText(issue));
+            copy(new Clipboard(getDisplay()), presenter.copyText(issue, input));
         }
     }
 
@@ -200,7 +209,7 @@ public final class IssuesPanel extends Composite
      * @param text the text, not {@code null}
      * @return whether the text was copied
      */
-    static boolean copy(Clipboard clipboard, String text)
+    public static boolean copy(Clipboard clipboard, String text)
     {
         try
         {
@@ -254,9 +263,28 @@ public final class IssuesPanel extends Composite
         return table;
     }
 
+    /**
+     * @param listener gets the choices whenever the user changes them, not {@code null}
+     */
+    public void onChoice(Consumer<ViewChoices> listener)
+    {
+        choicesListener = listener;
+    }
+
+    /**
+     * Adds a context menu to the list. {@link #getSelectedIssue()} tells what it is about.
+     *
+     * @param menus creates the menu for the list, not {@code null}
+     */
+    public void setContextMenu(Function<Control, Menu> menus)
+    {
+        table.control().setMenu(menus.apply(table.control()));
+    }
+
     private void choose(ViewChoices newChoices)
     {
         choices = newChoices;
+        choicesListener.accept(newChoices);
         detailsOpen = false;
         render(IssueTable.Change.VIEW);
     }
@@ -375,6 +403,9 @@ public final class IssuesPanel extends Composite
             case RETRY_LIVE -> actions.retry(Failure.LIVE);
             case SERVER_DETAILS -> actions.showDetails(Failure.SERVER);
             case LIVE_DETAILS -> actions.showDetails(Failure.LIVE);
+            case ENABLE_LIVE -> actions.enableLive();
+            case CHECK_PROJECT -> actions.checkProject();
+            case HIDE_NOTICE -> actions.hideNotice();
             case SHOW_WHOLE_PROJECT -> openTab(IssuesTab.WHOLE_PROJECT);
             case CLEAR_FILTER ->
             {

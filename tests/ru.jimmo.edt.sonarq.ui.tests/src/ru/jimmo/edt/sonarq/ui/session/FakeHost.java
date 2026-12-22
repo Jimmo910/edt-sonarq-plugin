@@ -23,7 +23,9 @@ import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
+import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
+import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.settings.BindingResolution;
@@ -65,6 +67,19 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     volatile int searches;
 
     volatile boolean withoutServer;
+
+    /** What a check of the whole project gives, {@code null} for a failure. */
+    volatile IssueSnapshot whole;
+
+    /** Whether the settings of the project limit the check. */
+    volatile boolean limited;
+
+    volatile int checks;
+
+    /** Run once during a check: while the engine is installed, and while the analyzer works. */
+    final AtomicReference<Runnable> duringInstallation = new AtomicReference<>();
+
+    final AtomicReference<Runnable> duringCheck = new AtomicReference<>();
 
     FakeHost(String name, Path folder, Path cache, String serverUrl)
     {
@@ -125,7 +140,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     }
 
     @Override
-    public ProjectBinding storedBinding()
+    public ProjectBinding storedBinding(String serverUrl)
     {
         return binding;
     }
@@ -152,6 +167,20 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         {
             return Optional.empty();
         }
+    }
+
+    @Override
+    public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
+    {
+        checks++;
+        runOnce(duringInstallation);
+        starting.run();
+        runOnce(duringCheck);
+        if (whole == null)
+        {
+            throw new SonarServerException("The engine is broken\nline 2", new IOException());
+        }
+        return new ProjectCheck(whole, limited);
     }
 
     @Override

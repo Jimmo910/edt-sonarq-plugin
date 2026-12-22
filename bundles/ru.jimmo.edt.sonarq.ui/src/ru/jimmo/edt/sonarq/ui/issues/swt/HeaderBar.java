@@ -78,8 +78,10 @@ final class HeaderBar extends Composite
      */
     void show(HeaderModel newModel, ViewInput newInput)
     {
+        boolean sameChoices = input != null && input.projects().size() == newInput.projects().size()
+            && input.scopes().size() == newInput.scopes().size();
         input = newInput;
-        if (newModel.equals(model))
+        if (sameChoices && newModel.equals(model))
         {
             return;
         }
@@ -93,6 +95,7 @@ final class HeaderBar extends Composite
         String action = model.refreshing() ? IssuesMessages.Action_Cancel : IssuesMessages.Action_Refresh;
         refresh.setTexts(action, ""); //$NON-NLS-1$
         refresh.setToolTipText(action);
+        refresh.setEnabled(!model.stopping());
         refresh.setIcon(model.refreshing() ? IssueIcons.CANCEL : IssueIcons.REFRESH);
         layout(true);
     }

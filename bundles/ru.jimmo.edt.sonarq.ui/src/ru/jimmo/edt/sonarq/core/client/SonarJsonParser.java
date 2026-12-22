@@ -22,7 +22,6 @@ import ru.jimmo.edt.sonarq.core.model.AlmBinding;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 import ru.jimmo.edt.sonarq.core.model.ResultPage;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
@@ -34,31 +33,6 @@ public final class SonarJsonParser
 {
     private SonarJsonParser()
     {
-    }
-
-    /**
-     * Parses one page of {@code /api/issues/search} response.
-     *
-     * @param json the response body, not {@code null}
-     * @return the parsed page, never {@code null}
-     */
-    public static IssuesPage parseIssuesPage(String json)
-    {
-        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-        JsonObject paging = root.getAsJsonObject("paging"); //$NON-NLS-1$
-        int total = paging != null ? asInt(paging, "total", 0) : 0; //$NON-NLS-1$
-        int pageIndex = paging != null ? asInt(paging, "pageIndex", 1) : 1; //$NON-NLS-1$
-        int pageSize = paging != null ? asInt(paging, "pageSize", 0) : 0; //$NON-NLS-1$
-        List<SonarIssue> issues = new ArrayList<>();
-        JsonArray array = root.getAsJsonArray("issues"); //$NON-NLS-1$
-        if (array != null)
-        {
-            for (JsonElement element : array)
-            {
-                issues.add(parseIssue(element.getAsJsonObject()));
-            }
-        }
-        return new IssuesPage(issues, total, pageIndex, pageSize);
     }
 
     /**
@@ -79,28 +53,6 @@ public final class SonarJsonParser
                 boolean main = branch.has("isMain") && branch.get("isMain").getAsBoolean(); //$NON-NLS-1$ //$NON-NLS-2$
                 result.add(new BranchInfo(asString(branch, "name"), main, //$NON-NLS-1$
                     asString(branch, "analysisDate"))); //$NON-NLS-1$
-            }
-        }
-        return result;
-    }
-
-    /**
-     * Parses {@code /api/components/search} response.
-     *
-     * @param json the response body, not {@code null}
-     * @return the components, never {@code null}
-     */
-    public static List<ComponentInfo> parseComponents(String json)
-    {
-        List<ComponentInfo> result = new ArrayList<>();
-        JsonArray array = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("components"); //$NON-NLS-1$
-        if (array != null)
-        {
-            for (JsonElement element : array)
-            {
-                JsonObject component = element.getAsJsonObject();
-                String key = asString(component, "key"); //$NON-NLS-1$
-                result.add(new ComponentInfo(key, asString(component, "name"))); //$NON-NLS-1$
             }
         }
         return result;

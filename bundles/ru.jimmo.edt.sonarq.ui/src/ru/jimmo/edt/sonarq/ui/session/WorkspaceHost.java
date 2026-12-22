@@ -18,9 +18,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.IPreferencesService;
-import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.osgi.service.prefs.BackingStoreException;
-import org.osgi.service.prefs.Preferences;
 
 import ru.jimmo.edt.sonarq.core.binding.BindingFinder;
 import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
@@ -29,22 +27,22 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.markers.FileText;
 import ru.jimmo.edt.sonarq.ui.settings.BindingResolution;
+import ru.jimmo.edt.sonarq.ui.settings.LocalCheckFactory;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingResolver;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
+import ru.jimmo.edt.sonarq.ui.settings.ServerlessWork;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 
 /** An open project of the workspace with the settings of the plug-in. */
 final class WorkspaceHost implements SessionHost, ServerAccess
 {
-    /** The node with the names of the projects used without a server. */
-    private static final String NODE_WITHOUT_SERVER = "withoutServer"; //$NON-NLS-1$
-
     private final IProject project;
 
     private final Path folder;
@@ -82,17 +80,15 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     {
         IPreferencesService service = Platform.getPreferencesService();
         String id = SonarqPlugin.PLUGIN_ID;
-        boolean localMode = PreferenceConstants.MODE_LOCAL.equals(
-            service.getString(id, PreferenceConstants.PREF_MODE, PreferenceConstants.MODE_SERVER, null));
         long period = 0;
-        if (service.getBoolean(id, PreferenceConstants.PREF_AUTO_SYNC, false, null))
+        if (service.getBoolean(id, PreferenceConstants.PREF_AUTO_SYNC, true, null))
         {
             period = TimeUnit.MINUTES.toMillis(Math.max(1, service.getInt(id,
                 PreferenceConstants.PREF_AUTO_SYNC_MINUTES, PreferenceConstants.DEFAULT_AUTO_SYNC_MINUTES, null)));
         }
         String executable = service.getString(id, PreferenceConstants.PREF_BSL_LS_PATH, "", null).trim(); //$NON-NLS-1$
         return new SessionSettings(new SonarConnectionFactory().baseUrl().orElse(null),
-            localMode || withoutServer().getBoolean(name(), false),
+            new ServerlessWork().isFor(name()),
             service.getBoolean(id, PreferenceConstants.PREF_LIVE_ANALYSIS, true, null), period,
             PreferenceConstants.channelFromPreference(service.getString(id,
                 PreferenceConstants.PREF_BSL_LS_UPDATE_CHANNEL, PreferenceConstants.DEFAULT_BSL_LS_UPDATE_CHANNEL,
@@ -114,38 +110,26 @@ final class WorkspaceHost implements SessionHost, ServerAccess
         return names;
     }
 
-    private static Preferences withoutServer()
-    {
-        return InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID).node(NODE_WITHOUT_SERVER);
-    }
-
     @Override
     public void storeWithoutServer(boolean withoutServer)
     {
-        Preferences node = withoutServer();
-        if (withoutServer)
-        {
-            node.putBoolean(name(), true);
-        }
-        else
-        {
-            node.remove(name());
-        }
-        try
-        {
-            node.flush();
-        }
-        catch (BackingStoreException e)
-        {
-            // The decision is still good until the next start.
-            Platform.getLog(WorkspaceHost.class).error(e.getMessage(), e);
-        }
+        new ServerlessWork().choose(name(), withoutServer);
     }
 
     @Override
-    public ProjectBinding storedBinding()
+    public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
-        return bindings.load(project);
+        Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+        ProjectBinding scope = bindings.loadExplicit(project);
+        return new ProjectCheck(new LocalCheckFactory().create(name(), folder, scope, state)
+            .fetchIssues(new IssueQuery(name(), null), starting, monitor),
+            !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty());
+    }
+
+    @Override
+    public ProjectBinding storedBinding(String serverUrl)
+    {
+        return bindings.load(project, serverUrl);
     }
 
     @Override

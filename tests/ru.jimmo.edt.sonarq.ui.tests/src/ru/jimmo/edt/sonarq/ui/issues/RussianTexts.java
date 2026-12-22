@@ -13,7 +13,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 
-/** Switches the texts of the issues view to Russian, whatever the language of the test run is. */
+import ru.jimmo.edt.sonarq.ui.Messages;
+
+/** Switches the texts of the plug-in to Russian, whatever the language of the test run is. */
 public final class RussianTexts implements AutoCloseable
 {
     private final Map<Field, Object> before = new HashMap<>();
@@ -21,10 +23,15 @@ public final class RussianTexts implements AutoCloseable
     /** Replaces the texts until {@link #close()}. */
     public RussianTexts()
     {
-        Properties russian = load("issues_ru.properties");
+        replace(IssuesMessages.class, load("issues_ru.properties"));
+        replace(Messages.class, load("/ru/jimmo/edt/sonarq/ui/messages_ru.properties"));
+    }
+
+    private void replace(Class<?> messages, Properties russian)
+    {
         try
         {
-            for (Field field : IssuesMessages.class.getFields())
+            for (Field field : messages.getFields())
             {
                 if (russian.containsKey(field.getName()))
                 {

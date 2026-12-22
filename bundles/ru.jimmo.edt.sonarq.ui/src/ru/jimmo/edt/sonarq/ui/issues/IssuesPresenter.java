@@ -78,7 +78,7 @@ public final class IssuesPresenter
      */
     public RowTexts row(MergedIssue issue, ViewInput input)
     {
-        return formatter.row(issue, input.hasServerData());
+        return formatter.row(issue, input.listSource());
     }
 
     /**
@@ -88,16 +88,26 @@ public final class IssuesPresenter
      */
     public IssueDetails details(MergedIssue issue, ViewInput input)
     {
-        return formatter.details(issue, input.hasServerData());
+        return formatter.details(issue, input.listSource());
     }
 
     /**
      * @param issue an issue of the list, not {@code null}
+     * @param input the data the list was built from, not {@code null}
      * @return the text for the clipboard, never {@code null}
      */
-    public String copyText(MergedIssue issue)
+    public String copyText(MergedIssue issue, ViewInput input)
     {
-        return formatter.copyText(issue);
+        return formatter.copyText(issue, input.listSource());
+    }
+
+    /**
+     * @param issue an issue, not {@code null}
+     * @return whether a suppression comment can be placed
+     */
+    public static boolean canSuppress(MergedIssue issue)
+    {
+        return IssueFormatter.canSuppress(issue);
     }
 
     private static IssueProjection projection(ViewInput input, IssuesTab tab)
@@ -160,8 +170,8 @@ public final class IssuesPresenter
         Coverage coverage = coverage(input);
         if (mine.known())
         {
-            boolean clean = coverage.full() && !input.lacksServerData();
-            parts.add(mine.counts().total() > 0 || clean ? mineInWords(mine) : ""); //$NON-NLS-1$
+            boolean clean = coverage.full() && !input.lacksList();
+            parts.add(mine.counts().total() > 0 || clean ? mineInWords(input, mine) : ""); //$NON-NLS-1$
             // In a narrow panel there is room for only one of the two.
             parts.add(brief && !coverage.full() ? "" : fixedInWords(input, mine, coverage, brief)); //$NON-NLS-1$
         }
@@ -172,6 +182,12 @@ public final class IssuesPresenter
                 ? IssuesMessages.format(IssuesMessages.Status_Whole, issues(total)) : ""); //$NON-NLS-1$
         }
         parts.add(coverage.note(brief));
+        if (!brief)
+        {
+            parts.add(input.live().kind() == LiveStatus.Kind.READY ? PagePresenter.sentence(input.live().note())
+                : ""); //$NON-NLS-1$
+            parts.add(PagePresenter.sentence(input.scopeNote()));
+        }
         parts.removeIf(String::isEmpty);
         return String.join(SPACE, parts);
     }
@@ -183,7 +199,7 @@ public final class IssuesPresenter
         return Coverage.of((mine.known() ? mine : projection(input, IssuesTab.WHOLE_PROJECT)).files());
     }
 
-    private static String mineInWords(IssueProjection mine)
+    private static String mineInWords(ViewInput input, IssueProjection mine)
     {
         int total = mine.counts().total();
         int fresh = 0;
@@ -196,7 +212,11 @@ public final class IssuesPresenter
         }
         if (total == 0)
         {
-            return IssuesMessages.Status_MineClean;
+            if (PagePresenter.isChecked(input, mine))
+            {
+                return IssuesMessages.Status_MineClean;
+            }
+            return input.listSource() == ListSource.SERVER ? IssuesMessages.Status_MineServerClean : ""; //$NON-NLS-1$
         }
         return fresh == 0 ? IssuesMessages.format(IssuesMessages.Status_Mine, issues(total))
             : IssuesMessages.format(IssuesMessages.Status_MineNew, issues(total),
@@ -207,7 +227,8 @@ public final class IssuesPresenter
     private static String fixedInWords(ViewInput input, IssueProjection mine, Coverage coverage, boolean brief)
     {
         int fixed = mine.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
-        return !input.hasServerData() || fixed == 0 && !coverage.full() ? "" //$NON-NLS-1$
+        boolean checked = coverage.full() && input.live().kind() != LiveStatus.Kind.DISABLED;
+        return !input.hasList() || fixed == 0 && !checked ? "" //$NON-NLS-1$
             : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }
 

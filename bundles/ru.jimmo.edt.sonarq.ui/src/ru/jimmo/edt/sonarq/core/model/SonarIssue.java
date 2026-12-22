@@ -22,8 +22,8 @@ import ru.jimmo.edt.sonarq.core.suppress.LineAnchor;
  *     or {@link LineAnchor#NONE} when it could not be computed - the issue is then unverifiable, and a
  *     quick-suppress refuses it rather than editing {@code line} unchecked. Issue producers (the server JSON
  *     and SARIF parsers)
- *     do not have the file at hand and leave it empty; it is filled in where issues are mapped to workspace
- *     files (see {@code ru.jimmo.edt.sonarq.ui.resources.IssueAnchors}). Never {@code null}: the canonical
+ *     do not have the file at hand and leave it empty; it is filled in when the issue is brought to its
+ *     place in the present text. Never {@code null}: the canonical
  *     constructor normalizes {@code null} to {@link LineAnchor#NONE}
  * @param range the exact text range, or {@code null} when it is not known
  * @param lineHash the server's hash of the reported line (MD5 of the line without spaces and tabs), empty
@@ -94,23 +94,6 @@ public record SonarIssue(String key, String ruleKey, SonarSeverity severity, Son
     {
         return new SonarIssue(key, ruleKey, severity, type, componentKey, message, line, anchor, range,
             lineHash);
-    }
-
-    /**
-     * Returns a copy of this issue at a different line, keeping its anchor. A known range moves along.
-     *
-     * <p>The anchor deliberately survives renumbering: it describes the <em>content</em> of the line, which a
-     * suppression above it moves but does not change, and that is exactly what lets the next suppression
-     * find the line again if the number turns out to be stale (see
-     * {@code ru.jimmo.edt.sonarq.core.suppress.SuppressionLineShift}).
-     *
-     * @param newLine the 1-based line number to record
-     * @return a copy with {@link #line()} replaced, never {@code null}
-     */
-    public SonarIssue withLine(int newLine)
-    {
-        return new SonarIssue(key, ruleKey, severity, type, componentKey, message, newLine, lineAnchor,
-            range != null ? range.shiftLines(newLine - line) : null, lineHash);
     }
 
     /**

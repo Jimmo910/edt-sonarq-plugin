@@ -342,7 +342,7 @@ public class IssuesPresenterTest
         assertEquals(String.join(System.lineSeparator(), "Критичное: Запрос выполняется в цикле",
             "Общий модуль ЗаказыСервер, стр. 47 (" + Samples.ORDERS + ")",
             "Правило CreateQueryInCycle, на лету"),
-            presenter.copyText(Samples.orders().issues().getFirst()));
+            presenter.copyText(Samples.orders().issues().getFirst(), Samples.input()));
     }
 
     // Status
@@ -457,7 +457,8 @@ public class IssuesPresenterTest
             ViewModel model = mine(liveOnly(new ConnectionStatus(kind, null, "trade-main", null)));
             assertNull(kind.toString(), model.page());
             assertEquals(2, model.list().shown());
-            boolean silent = kind == Kind.CONNECTED || kind == Kind.WITHOUT_SERVER || kind == Kind.SEARCHING;
+            boolean silent =
+                Set.of(Kind.CONNECTED, Kind.WITHOUT_SERVER, Kind.STARTING, Kind.SEARCHING).contains(kind);
             assertEquals(kind.toString(), silent, model.banner() == null);
         }
         ViewModel unreachable = mine(liveOnly(ConnectionStatus.failed(Kind.UNREACHABLE, null)));
@@ -487,7 +488,7 @@ public class IssuesPresenterTest
         assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS), commands(model.banner().actions()));
         assertEquals("Список от 17:12", model.header().state());
         ViewModel denied = mine(Samples.input().withConnection(ConnectionStatus.failed(Kind.DENIED, null)));
-        assertEquals(List.of(UserCommand.SETTINGS, UserCommand.SERVER_DETAILS), commands(denied.banner().actions()));
+        assertEquals(List.of(UserCommand.CONNECT, UserCommand.SERVER_DETAILS), commands(denied.banner().actions()));
     }
 
     @Test
@@ -571,7 +572,10 @@ public class IssuesPresenterTest
         PageModel failed = mine(alone.withLive(LiveStatus.failed("Не найдена Java"))).page();
         assertEquals(List.of("Не найдена Java."), failed.lines());
         assertEquals(List.of(UserCommand.RETRY_LIVE, UserCommand.LIVE_DETAILS), commands(failed.actions()));
-        assertEquals("Проверка на лету выключена", mine(alone.withLive(LiveStatus.OFF)).page().title());
+        PageModel disabled = mine(alone.withLive(LiveStatus.DISABLED)).page();
+        assertEquals("Проверка на лету выключена", disabled.title());
+        assertEquals(List.of(UserCommand.ENABLE_LIVE, UserCommand.CHECK_PROJECT, UserCommand.CONNECT),
+            commands(disabled.actions()));
     }
 
     @Test
@@ -590,11 +594,167 @@ public class IssuesPresenterTest
         PageModel pending = mine(clean(LiveState.PENDING, Samples.loaded(5))).page();
         assertEquals("Проверяем ваши изменения", pending.title());
         PageModel notLive = mine(clean(LiveState.NOT_ANALYSED, Samples.loaded(5)).withLive(LiveStatus.OFF)).page();
-        assertTrue(notLive.lines().getFirst(), notLive.lines().getFirst().contains("ещё не проверены"));
+        assertEquals("На сервере замечаний к вашим изменениям нет", notLive.title());
+        assertEquals("Последние правки ещё не проверены.", notLive.lines().getFirst());
         LayerStatus partial =
             new LayerStatus("main", "1", "abc", Completeness.PARTIAL, Completeness.COMPLETE,
                 false, 5, 9, Samples.LOADED);
         assertTrue(mine(clean(LiveState.COMPLETE, partial)).page().lines().getLast().contains("неполный"));
+    }
+
+    @Test
+    public void withoutLiveAnalysisAnEmptyListIsOnlyTheStateOfTheLastAnalysis()
+    {
+        ViewInput input = clean(LiveState.NOT_ANALYSED, Samples.loaded(5)).withLive(LiveStatus.DISABLED);
+        for (IssuesTab tab : List.of(IssuesTab.MY_CHANGES, IssuesTab.OPEN_MODULE))
+        {
+            PageModel page =
+                presenter.present(input.withOpenFile(Samples.ORDERS), ViewChoices.DEFAULT.withTab(tab)).page();
+            assertTrue(page.title(), page.title().startsWith("На сервере замечаний к"));
+            assertEquals("Так было при последнем анализе. Более поздние правки не проверяются: "
+                + "проверка на лету выключена.", page.lines().getFirst());
+            assertEquals(UserCommand.ENABLE_LIVE, page.actions().getFirst().command());
+        }
+        assertEquals("На сервере замечаний к изменённым модулям нет.", mine(input).status());
+        assertEquals("С сервера в 17:12, проверка на лету выключена", mine(input).header().state());
+        PageModel whole = presenter.present(
+            input.withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of())), WHOLE).page();
+        assertEquals("На сервере замечаний к проекту нет", whole.title());
+    }
+
+    @Test
+    public void modulesLeftOutOfTheLiveAnalysisAreNotCalledClean()
+    {
+        ViewModel model = mine(clean(LiveState.COMPLETE, Samples.loaded(5)).withLive(
+            new LiveStatus(LiveStatus.Kind.READY, "Проверяем на лету первые 200 изменённых модулей из 350")));
+        assertEquals("На сервере замечаний к вашим изменениям нет", model.page().title());
+        assertEquals("Проверяем на лету первые 200 изменённых модулей из 350.", model.page().lines().getFirst());
+        assertTrue(model.status(), model.status().endsWith("из 350."));
+        assertFalse(model.shortStatus(), model.shortStatus().contains("350"));
+    }
+
+    @Test
+    public void aDeletedModuleNeedsNoCheck()
+    {
+        assertEquals("В ваших изменениях замечаний нет",
+            mine(clean(LiveState.NOT_ANALYSED, Samples.loaded(5))).page().title());
+    }
+
+    @Test
+    public void theCheckOfTheWholeProjectTakesThePlaceOfTheServer()
+    {
+        ViewInput alone = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        ViewModel model = mine(alone);
+        assertEquals("Проверено здесь в 17:12, изменённые модули проверяются на лету", model.header().state());
+        MergedIssue found = Samples.order().issues().getFirst();
+        assertEquals("проверено", presenter.row(found, alone).originName());
+        assertEquals("Блокирующее, строка 64, найдено при проверке проекта.",
+            presenter.details(found, alone).facts());
+        ViewModel running = mine(alone.withProgress(new RefreshProgress(0, 0)));
+        assertEquals("Проверяем весь проект", running.header().state());
+        assertTrue(running.header().refreshing());
+
+        ViewInput unchecked = alone.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(),
+            List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()))));
+        PageModel page = presenter.present(unchecked, WHOLE).page();
+        assertEquals("Весь проект ещё не проверен", page.title());
+        assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.CONNECT), commands(page.actions()));
+        PageModel progress = mine(empty().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withProgress(new RefreshProgress(0, 0))).page();
+        assertEquals(List.of(UserCommand.CANCEL), commands(progress.actions()));
+
+        BannerModel failed =
+            mine(alone.withConnection(ConnectionStatus.failed(Kind.WITHOUT_SERVER, "Не хватило памяти"))).banner();
+        assertEquals("Не хватило памяти.", failed.text());
+        assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.SERVER_DETAILS), commands(failed.actions()));
+    }
+
+    private PageModel module(ViewInput input)
+    {
+        return presenter.present(input, ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE)).page();
+    }
+
+    /** Nobody works with a server; the open module has no issues and was not changed. */
+    private static ViewInput unchanged(LayerStatus check, FileIssues... files)
+    {
+        List<FileIssues> all = new ArrayList<>(List.of(files));
+        all.add(Samples.orders());
+        return Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER).withOpenFile(Samples.GOODS)
+            .withSnapshot(Samples.snapshot(check, List.of(), all));
+    }
+
+    @Test
+    public void aModuleNobodyCheckedIsNotCalledClean()
+    {
+        PageModel page = module(unchanged(LayerStatus.NOT_LOADED));
+        assertEquals("Этот модуль не проверен", page.title());
+        assertEquals(UserCommand.CHECK_PROJECT, page.actions().getFirst().command());
+
+        PageModel off = module(unchanged(LayerStatus.NOT_LOADED).withLive(LiveStatus.DISABLED));
+        assertEquals("Этот модуль не проверен", off.title());
+        assertEquals("На лету модуль не проверяется: проверка на лету выключена.", off.lines().getFirst());
+        assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.ENABLE_LIVE),
+            commands(off.actions()).subList(0, 2));
+
+        FileIssues pending =
+            Samples.file(Samples.GOODS, LiveState.PENDING, LiveMode.STANDALONE, false, 0, List.of());
+        assertEquals("Проверяем этот модуль", module(unchanged(LayerStatus.NOT_LOADED, pending)).title());
+    }
+
+    @Test
+    public void aModuleIsCleanAfterACoveringCheckOrALiveResult()
+    {
+        assertEquals("В этом модуле замечаний нет", module(unchanged(Samples.loaded(4))).title());
+        FileIssues checked =
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        assertEquals("В этом модуле замечаний нет",
+            module(unchanged(LayerStatus.NOT_LOADED, checked)).title());
+
+        ViewInput uncovered = unchanged(Samples.loaded(4)).withUncovered(Set.of(Samples.GOODS));
+        assertEquals("Этот модуль не проверен", module(uncovered).title());
+        assertEquals("Последняя проверка проекта его не охватила.", module(uncovered).lines().getFirst());
+        assertEquals("В этом модуле замечаний нет",
+            module(unchanged(Samples.loaded(4), checked).withUncovered(Set.of(Samples.GOODS))).title());
+
+        LayerStatus limited = new LayerStatus("check", "1", null, Completeness.PARTIAL, Completeness.COMPLETE, false,
+            4, 4, Samples.LOADED);
+        assertEquals("Этот модуль не проверен", module(unchanged(limited)).title());
+    }
+
+    @Test
+    public void anIncompleteListOfTheServerProvesNothingForAModule()
+    {
+        LayerStatus truncated = new LayerStatus("main", "1", "abc", Completeness.TRUNCATED, Completeness.COMPLETE,
+            false, 10_000, 20_000, Samples.LOADED);
+        ViewInput input = Samples.input().withOpenFile("src/CommonModules/Склад/Module.bsl")
+            .withSnapshot(Samples.snapshot(truncated, List.of(), List.of(Samples.orders())));
+        assertEquals("В загруженном списке замечаний к этому модулю нет", module(input).title());
+    }
+
+    @Test
+    public void theProjectIsNotCleanWithModulesTheCheckMissed()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of()))
+            .withUncovered(Set.of(Samples.GOODS));
+        PageModel page = presenter.present(input, WHOLE).page();
+        assertEquals("Проект проверен не полностью", page.title());
+        assertEquals(List.of("Модули, которые менялись во время проверки и в неё не попали: 1."), page.lines());
+        ViewInput live = input.withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of(
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, 0, List.of()))));
+        assertEquals("checked live instead", "В проекте замечаний нет",
+            presenter.present(live, WHOLE).page().title());
+    }
+
+    @Test
+    public void aMessageOfTheHostAndANoteAboutTheBranchAreShown()
+    {
+        BannerModel notice = new BannerModel("Анализ ветки.", "Идёт", List.of());
+        ViewModel model =
+            mine(Samples.input().withNotice(notice).withScopeNote("Показаны замечания ветки main"));
+        assertEquals(notice, model.banner());
+        assertTrue(model.status(), model.status().endsWith("Показаны замечания ветки main."));
+        assertTrue(model.header().stateHint(), model.header().stateHint().contains("ветки main."));
     }
 
     private static ViewInput clean(LiveState live, LayerStatus status)

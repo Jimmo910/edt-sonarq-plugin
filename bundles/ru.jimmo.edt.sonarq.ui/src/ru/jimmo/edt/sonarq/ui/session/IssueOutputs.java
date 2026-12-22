@@ -13,7 +13,6 @@ import org.eclipse.swt.widgets.Display;
 
 import ru.jimmo.edt.sonarq.ui.editors.AnnotationProjector;
 import ru.jimmo.edt.sonarq.ui.editors.OpenEditors;
-import ru.jimmo.edt.sonarq.ui.markers.MarkerOwnership;
 import ru.jimmo.edt.sonarq.ui.markers.MarkerProjector;
 
 /**
@@ -22,8 +21,6 @@ import ru.jimmo.edt.sonarq.ui.markers.MarkerProjector;
  */
 final class IssueOutputs
 {
-    private final IProject project;
-
     private final MarkerProjector markers;
 
     /** {@code null} without a workbench. */
@@ -36,7 +33,7 @@ final class IssueOutputs
     private boolean disposed;
 
     /**
-     * Takes the markers of the project over.
+     * Begins to show the issues of a session.
      *
      * @param project the project, not {@code null}
      * @param session its session, not {@code null}
@@ -45,9 +42,7 @@ final class IssueOutputs
      */
     IssueOutputs(IProject project, ProjectSession session, Executor background, Display display)
     {
-        this.project = project;
         this.display = display;
-        MarkerOwnership.take(project);
         markers = new MarkerProjector(project);
         session.addProjector(markers);
         inUi(() ->
@@ -65,7 +60,6 @@ final class IssueOutputs
     void dispose()
     {
         markers.dispose();
-        MarkerOwnership.release(project);
         inUi(() ->
         {
             disposed = true;

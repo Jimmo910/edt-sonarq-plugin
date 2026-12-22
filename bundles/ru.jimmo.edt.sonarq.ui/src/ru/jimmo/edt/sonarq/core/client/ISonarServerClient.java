@@ -11,9 +11,6 @@ import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
-import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 
 /** Client for the SonarQube Web API operations used by this plug-in. */
 public interface ISonarServerClient
@@ -43,25 +40,6 @@ public interface ISonarServerClient
      * @throws SonarServerException if the call fails for any other reason
      */
     List<BranchInfo> listBranches(String projectKey) throws SonarServerException;
-
-    /**
-     * Searches issues for the given query, one page at a time.
-     *
-     * @param query the search scope, not {@code null}
-     * @param page the 1-based page number to fetch
-     * @return the requested page, never {@code null}
-     * @throws SonarServerException if the call fails
-     */
-    IssuesPage searchIssuesPage(IssueQuery query, int page) throws SonarServerException;
-
-    /**
-     * Searches projects by (partial) name.
-     *
-     * @param namePart the name fragment to search for, not {@code null}
-     * @return the matching projects, never {@code null}
-     * @throws SonarServerException if the call fails
-     */
-    List<ComponentInfo> searchProjects(String namePart) throws SonarServerException;
 
     /**
      * Returns the language keys configured on the server.

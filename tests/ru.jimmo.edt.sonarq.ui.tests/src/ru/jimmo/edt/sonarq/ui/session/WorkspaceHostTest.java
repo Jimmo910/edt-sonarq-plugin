@@ -34,6 +34,7 @@ import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
+import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 
 /** Tests for {@link WorkspaceHost} and {@link InstalledEngine}. */
 public class WorkspaceHostTest
@@ -64,7 +65,7 @@ public class WorkspaceHostTest
     {
         preferences.remove(PreferenceConstants.PREF_AUTO_SYNC);
         preferences.remove(PreferenceConstants.PREF_AUTO_SYNC_MINUTES);
-        preferences.remove(PreferenceConstants.PREF_MODE);
+        preferences.remove(PreferenceConstants.PREF_WITHOUT_SERVER);
         preferences.remove(PreferenceConstants.PREF_LIVE_ANALYSIS);
         preferences.remove(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS);
         preferences.node("withoutServer").removeNode();
@@ -75,9 +76,11 @@ public class WorkspaceHostTest
     @Test
     public void readsTheSettings()
     {
-        assertEquals(new SessionSettings(null, false, true, 0, BslUpdateChannel.STABLE, null, Set.of()),
+        assertEquals(new SessionSettings(null, false, true, 15 * 60_000L, BslUpdateChannel.STABLE, null, Set.of()),
             host.settings());
 
+        preferences.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, false);
+        assertEquals(0, host.settings().refreshMillis());
         preferences.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, true);
         preferences.putInt(PreferenceConstants.PREF_AUTO_SYNC_MINUTES, 5);
         preferences.putBoolean(PreferenceConstants.PREF_LIVE_ANALYSIS, false);
@@ -95,8 +98,28 @@ public class WorkspaceHostTest
         assertTrue(host.settings().withoutServer());
         host.storeWithoutServer(false);
         assertFalse(host.settings().withoutServer());
-        preferences.put(PreferenceConstants.PREF_MODE, PreferenceConstants.MODE_LOCAL);
+        preferences.putBoolean(PreferenceConstants.PREF_WITHOUT_SERVER, true);
         assertTrue(host.settings().withoutServer());
+        host.storeWithoutServer(false);
+        assertFalse("going back to the server counts for all", host.settings().withoutServer());
+    }
+
+    /** The address in the settings may change between reading it and reading the binding. */
+    @Test
+    public void aBindingFoundOnAnotherServerIsNotGiven() throws Exception
+    {
+        String server = "https://a.example.org";
+        new ProjectBindingStore().saveAutomatic(project, server, "trade", "conf");
+        try
+        {
+            assertEquals("trade", host.storedBinding(server).projectKey());
+            assertFalse(host.storedBinding("https://b.example.org").isConfigured());
+            assertFalse(host.storedBinding(null).isConfigured());
+        }
+        finally
+        {
+            preferences.node("automaticBindings").removeNode();
+        }
     }
 
     @Test

@@ -30,7 +30,6 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionListener;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
-import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
@@ -49,12 +48,14 @@ import ru.jimmo.edt.sonarq.core.scope.SubsystemTreeReader;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
+import ru.jimmo.edt.sonarq.ui.session.SessionManager;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
+import ru.jimmo.edt.sonarq.ui.settings.ServerlessWork;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 
 /**
- * Per-project SonarQube binding: project key, fixed branch, path prefix, and the local-analysis
- * scope (base branch to diff against and the subsystems to restrict analysis to).
+ * The SonarQube project of a workspace project, and the scope of the checks without a server: the base branch and the
+ * subsystems.
  *
  * <p>Git, the subsystem tree and the server are read in background jobs, which are cancelled when the page is
  * closed.
@@ -64,6 +65,8 @@ public class SonarProjectPropertyPage extends PropertyPage
     private static final int SUBSYSTEM_TREE_HEIGHT = 120;
 
     private Display display;
+
+    private ScrolledPage page;
 
     private Text projectKeyText;
 
@@ -94,66 +97,66 @@ public class SonarProjectPropertyPage extends PropertyPage
     {
         noDefaultAndApplyButton();
         display = parent.getDisplay();
-        Composite composite = new Composite(parent, SWT.NONE);
-        composite.setLayout(new GridLayout(2, false));
-
-        new Label(composite, SWT.NONE).setText(Messages.PropertyPage_ProjectKey);
-        projectKeyText = new Text(composite, SWT.BORDER);
-        projectKeyText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        projectKeyText.setMessage(Messages.PropertyPage_ProjectKey_Hint);
-        projectKeyText.setToolTipText(Messages.PropertyPage_ProjectKey_Hint);
-
-        findButton = new Button(composite, SWT.PUSH);
-        findButton.setText(Messages.PropertyPage_FindKey);
-        findButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> fill()));
-        findResultLabel = new Label(composite, SWT.WRAP);
-        findResultLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-
-        new Label(composite, SWT.NONE).setText(Messages.PropertyPage_Branch);
-        branchText = new Text(composite, SWT.BORDER);
-        branchText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        Label hint = new Label(composite, SWT.WRAP);
-        hint.setText(Messages.PropertyPage_BranchHint);
-        hint.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
-
-        new Label(composite, SWT.NONE).setText(Messages.PropertyPage_PathPrefix);
-        prefixText = new Text(composite, SWT.BORDER);
-        prefixText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-        prefixText.setMessage(Messages.PropertyPage_PathPrefix_Hint);
-        prefixText.setToolTipText(Messages.PropertyPage_PathPrefix_Hint);
-
+        page = new ScrolledPage(parent);
         IPath location = getProject().getLocation();
         projectRoot = location == null ? null : Path.of(location.toOSString());
-        findButton.setEnabled(projectRoot != null);
-        createScopeGroup(composite);
+        ProjectBinding binding = new ProjectBindingStore().loadExplicit(getProject());
+        ScrolledPage.hint(page.content(), describeBinding(binding));
+        createBindingGroup();
+        ScrolledPage.Details scope =
+            page.new Details(page.content(), Messages.PropertyPage_ScopeMore, Messages.PropertyPage_ScopeLess, 2);
+        createScope(scope.area());
 
         // Only the settings of the project itself: OK writes the fields back to the project.
-        ProjectBinding binding = new ProjectBindingStore().loadExplicit(getProject());
         projectKeyText.setText(binding.projectKey());
         branchText.setText(binding.branchOverride());
         prefixText.setText(binding.pathPrefix());
         baseBranchCombo.setText(binding.baseBranch());
         subsystemSelection = new SubsystemSelection(binding.subsystems());
-        showAutomaticBinding(binding);
+        scope.show(!binding.baseBranch().isEmpty() || !binding.subsystems().isEmpty());
         loadBranches();
         loadSubsystems();
-        return composite;
+        return page.control();
+    }
+
+    private String describeBinding(ProjectBinding explicit)
+    {
+        return BindingInWords.describe(explicit, new ProjectBindingStore().load(getProject()),
+            new ServerlessWork().isFor(getProject().getName()), new SonarConnectionFactory().baseUrl().isPresent());
+    }
+
+    private void createBindingGroup()
+    {
+        Group group = page.group(Messages.PropertyPage_BindingGroup, 2);
+        projectKeyText = field(group, Messages.PropertyPage_ProjectKey, Messages.PropertyPage_ProjectKey_Hint);
+        prefixText = field(group, Messages.PropertyPage_PathPrefix, Messages.PropertyPage_PathPrefix_Hint);
+        findButton = new Button(group, SWT.PUSH);
+        findButton.setText(Messages.PropertyPage_FindKey);
+        findButton.setEnabled(projectRoot != null);
+        findButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> fill()));
+        findResultLabel = new Label(group, SWT.WRAP);
+        findResultLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        branchText = field(group, Messages.PropertyPage_Branch, ""); //$NON-NLS-1$
+        ScrolledPage.hint(group, Messages.PropertyPage_BranchHint);
+    }
+
+    private static Text field(Composite parent, String label, String hint)
+    {
+        new Label(parent, SWT.NONE).setText(label);
+        Text text = new Text(parent, SWT.BORDER);
+        text.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        text.setMessage(hint);
+        return text;
     }
 
     /**
-     * Builds the "Analysis scope (local mode)" group: an editable base-branch combo (populated from
-     * local git branches, best-effort) and a checkbox tree of the project's subsystems with a Refresh
-     * button that re-reads the tree from disk. Both are filled later, by background jobs.
+     * Builds the scope of the checks without a server: an editable list of the local branches and a tree of the
+     * subsystems. Both are filled later, by background jobs.
      *
-     * @param parent the page composite, not {@code null}
+     * @param group the parent with two columns, not {@code null}
      */
-    private void createScopeGroup(Composite parent)
+    private void createScope(Composite group)
     {
-        Group group = new Group(parent, SWT.NONE);
-        group.setText(Messages.PropertyPage_ScopeGroup);
-        group.setLayout(new GridLayout(2, false));
-        group.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1));
-
         new Label(group, SWT.NONE).setText(Messages.PropertyPage_BaseBranch);
         baseBranchCombo = new Combo(group, SWT.DROP_DOWN);
         baseBranchCombo.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -211,15 +214,6 @@ public class SonarProjectPropertyPage extends PropertyPage
         Label subsystemsHint = new Label(group, SWT.WRAP);
         subsystemsHint.setText(Messages.PropertyPage_SubsystemsHint);
         subsystemsHint.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
-    }
-
-    private void showAutomaticBinding(ProjectBinding explicit)
-    {
-        ProjectBinding effective = new ProjectBindingStore().load(getProject());
-        if (!explicit.isConfigured() && effective.isConfigured())
-        {
-            showResult(NLS.bind(Messages.PropertyPage_AutomaticBinding, effective.projectKey()));
-        }
     }
 
     /** Reads the local branches and offers them in the combo; without git the free text still works. */
@@ -429,7 +423,7 @@ public class SonarProjectPropertyPage extends PropertyPage
     private void showResult(String text)
     {
         findResultLabel.setText(LegacyActionTools.escapeMnemonics(text));
-        findResultLabel.requestLayout();
+        page.reflow();
     }
 
     @Override
@@ -438,15 +432,22 @@ public class SonarProjectPropertyPage extends PropertyPage
         ProjectBinding binding = new ProjectBinding(projectKeyText.getText().trim(),
             branchText.getText().trim(), prefixText.getText().trim(),
             baseBranchCombo.getText().trim(), subsystemSelection.names(checkedSubsystemNames()));
+        ProjectBindingStore store = new ProjectBindingStore();
+        if (binding.equals(store.loadExplicit(getProject())))
+        {
+            // Nothing is written to the repository of the user without a need.
+            return true;
+        }
         try
         {
-            new ProjectBindingStore().save(getProject(), binding);
+            store.save(getProject(), binding);
         }
         catch (BackingStoreException e)
         {
             SonarqPlugin.getInstance().getLog().error(e.getMessage(), e);
             return false;
         }
+        SessionManager.getInstance().ifPresent(SessionManager::settingsChanged);
         return true;
     }
 }

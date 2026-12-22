@@ -160,7 +160,7 @@ final class TrackedModule
     static final class Old
     {
         /** The list it was read for. */
-        final LayerTexts source;
+        final OldTexts source;
 
         final OldText text;
 
@@ -169,7 +169,7 @@ final class TrackedModule
         /** Whether the engine could not analyse it. */
         boolean failed;
 
-        Old(LayerTexts source, OldText text)
+        Old(OldTexts source, OldText text)
         {
             this.source = Objects.requireNonNull(source);
             this.text = Objects.requireNonNull(text);

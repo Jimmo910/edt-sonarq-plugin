@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.localanalysis;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -17,6 +18,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -464,25 +468,87 @@ public class LocalIssueProviderTest
         assertEquals(override, runner.capturedExecutable);
     }
 
+    private LocalIssueProvider provider(AnalyzeRunner runner)
+    {
+        return new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "", 4,
+            BslUpdateChannel.STABLE, runner);
+    }
+
+    /** A cancelled run may still be ending when the next one begins. */
     @Test
-    public void outputDirIsRecreatedCleanBeforeAnalysis() throws Exception
+    public void everyRunHasItsOwnReportFolderAndRemovesIt() throws Exception
+    {
+        FakeRunner inner = new FakeRunner();
+        inner.sarifJson = sarifFixture();
+        List<Path> folders = new ArrayList<>();
+        AnalyzeRunner outer = (executable, srcDir, outputDir, configPath, monitor) ->
+        {
+            Path report = inner.analyze(executable, srcDir, outputDir, configPath, monitor);
+            folders.add(outputDir);
+            if (folders.size() == 1)
+            {
+                try
+                {
+                    provider((e, s, second, c, m) ->
+                    {
+                        folders.add(second);
+                        return inner.analyze(e, s, second, c, m);
+                    }).fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
+                }
+                catch (SonarServerException e)
+                {
+                    throw new IOException(e);
+                }
+            }
+            return report;
+        };
+
+        assertFalse(provider(outer).fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor())
+            .issues().isEmpty());
+
+        assertEquals(2, folders.size());
+        assertFalse(folders.get(0).equals(folders.get(1)));
+        for (Path folder : folders)
+        {
+            assertTrue(folder.startsWith(stateDir.resolve("bsl-report")));
+            assertFalse("removed afterwards", Files.exists(folder));
+        }
+    }
+
+    @Test
+    public void theLogOfAFailedRunIsKept() throws Exception
+    {
+        SonarServerException failure = assertThrows(SonarServerException.class,
+            () -> provider((executable, srcDir, outputDir, configPath, monitor) ->
+            {
+                Path log = Files.writeString(outputDir.resolve("analyze.log"), "what happened");
+                throw new IOException("Log: " + log.toAbsolutePath());
+            }).fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor()));
+
+        Path log = Path.of(failure.getMessage().substring("Log: ".length()));
+        assertEquals("what happened", Files.readString(log));
+        try (Stream<Path> left = Files.list(log.getParent()))
+        {
+            assertEquals("the folder of the run is gone", List.of(log), left.toList());
+        }
+    }
+
+    @Test
+    public void aFolderLeftBehindByAKilledRunIsRemoved() throws Exception
     {
         FakeRunner runner = new FakeRunner();
         runner.sarifJson = sarifFixture();
-        LocalIssueProvider provider =
-            new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "", 4,
-                BslUpdateChannel.STABLE, runner);
+        provider(runner).fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
+        Path reports = runner.capturedOutputDir.getParent();
+        Path old = Files.createDirectory(reports.resolve("run-old"));
+        Files.writeString(old.resolve("bsl-ls.sarif"), "{}");
+        Files.setLastModifiedTime(old, FileTime.from(Instant.now().minus(Duration.ofDays(2))));
+        Path running = Files.createDirectory(reports.resolve("run-now"));
 
-        provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
-        Path outputDir = runner.capturedOutputDir;
-        assertTrue(outputDir.startsWith(stateDir.resolve("bsl-report")));
-        Path stale = outputDir.resolve("stale.txt");
-        Files.writeString(stale, "leftover");
+        provider(runner).fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
 
-        provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
-
-        assertFalse(Files.exists(stale));
-        assertEquals(outputDir, runner.capturedOutputDir);
+        assertFalse(Files.exists(old));
+        assertTrue(Files.exists(running));
     }
 
     @Test
@@ -498,7 +564,7 @@ public class LocalIssueProviderTest
 
         Path reportRoot = stateDir.resolve("bsl-report");
         assertTrue(runner.capturedOutputDir.startsWith(reportRoot));
-        assertEquals(reportRoot, runner.capturedOutputDir.getParent());
+        assertEquals(reportRoot, runner.capturedOutputDir.getParent().getParent());
     }
 
     @Test
@@ -528,24 +594,6 @@ public class LocalIssueProviderTest
         provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
 
         assertEquals(bareRoot, runner.capturedSrcDir);
-    }
-
-    @Test
-    public void listBranchesIsAlwaysEmpty() throws Exception
-    {
-        LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "",
-            4, BslUpdateChannel.STABLE, new FakeRunner());
-
-        assertTrue(provider.listBranches(PROJECT_KEY).isEmpty());
-    }
-
-    @Test
-    public void branchAnalysisIsNeverSupported() throws Exception
-    {
-        LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "",
-            4, BslUpdateChannel.STABLE, new FakeRunner());
-
-        assertFalse(provider.branchAnalysisSupported());
     }
 
     @Test
@@ -701,8 +749,8 @@ public class LocalIssueProviderTest
     }
 
     /**
-     * {@code done()} must be called even when the analysis fails, so a caller that shows a progress dialog
-     * (see {@code RefreshIssuesJob#isLocalProvider}) never sees it stuck mid-way after an error.
+     * {@code done()} must be called even when the analysis fails, so a caller that shows the progress never sees it
+     * stuck mid-way after an error.
      */
     @Test
     public void fetchIssuesCallsDoneOnMonitorEvenWhenTheAnalysisFails() throws Exception
@@ -759,23 +807,18 @@ public class LocalIssueProviderTest
         assertFalse("expected the old 4g default to be gone, got: " + content, content.contains("-Xmx4g"));
     }
 
-    /**
-     * The status line follows the real phase: the listener hears "analyzing" the moment the engine starts, so
-     * a download text cannot stay on screen while the sources are being analyzed.
-     */
     @Test
-    public void phaseListenerHearsEveryPhaseAndTheMonitorStillDoes() throws Exception
+    public void theMonitorHearsEveryPhase() throws Exception
     {
         LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null,
             "", 4, BslUpdateChannel.STABLE, new FakeRunner());
-        List<String> phases = new ArrayList<>();
-        provider.setPhaseListener(phases::add);
         RecordingProgressMonitor monitor = new RecordingProgressMonitor();
 
         provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), monitor);
 
-        assertEquals(List.of(Messages.LocalProgress_PrepareEngine, Messages.LocalProgress_Analyzing), phases);
-        assertTrue(monitor.events.toString(),
-            monitor.events.contains("subTask(" + Messages.LocalProgress_Analyzing + ")"));
+        assertEquals(
+            List.of("subTask(" + Messages.LocalProgress_PrepareEngine + ")",
+                "subTask(" + Messages.LocalProgress_Analyzing + ")"),
+            monitor.events.stream().filter(event -> event.startsWith("subTask(")).toList());
     }
 }

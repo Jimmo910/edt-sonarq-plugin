@@ -27,8 +27,6 @@ import org.junit.Test;
 import com.sun.net.httpserver.HttpServer;
 
 import ru.jimmo.edt.sonarq.core.model.CeTask;
-import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 
 /** Tests for {@link SonarHttpClient} against an in-process HTTP server. */
 public class SonarHttpClientTest
@@ -144,29 +142,6 @@ public class SonarHttpClientTest
     {
         respond("/api/navigation/global", 404, "{}");
         assertEquals("", client().serverEdition());
-    }
-
-    @Test
-    public void searchIssuesPassesBranchAndPaging() throws Exception
-    {
-        AtomicReference<String> query = new AtomicReference<>();
-        server.createContext("/api/issues/search", exchange ->
-        {
-            query.set(exchange.getRequestURI().getRawQuery());
-            byte[] bytes = """
-                { "paging": { "pageIndex": 2, "pageSize": 500, "total": 1 }, "issues": [] }"""
-                .getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, bytes.length);
-            exchange.getResponseBody().write(bytes);
-            exchange.close();
-        });
-        IssuesPage page = client().searchIssuesPage(new IssueQuery("my:key", "feature/x"), 2);
-        assertEquals(2, page.pageIndex());
-        assertTrue(query.get().contains("componentKeys=my%3Akey"));
-        assertTrue(query.get().contains("branch=feature%2Fx"));
-        assertTrue(query.get().contains("resolved=false"));
-        assertTrue(query.get().contains("ps=500"));
-        assertTrue(query.get().contains("p=2"));
     }
 
     @Test

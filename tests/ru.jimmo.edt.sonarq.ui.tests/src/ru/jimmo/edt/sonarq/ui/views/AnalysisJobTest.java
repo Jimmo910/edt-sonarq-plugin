@@ -51,14 +51,10 @@ import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
-import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
-import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssuesPage;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
-import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
 /**
  * Tests for {@link AnalysisJob}.
@@ -153,18 +149,6 @@ public class AnalysisJobTest
             return branchesFromTheSecondCall != null && listedProjects.size() > 1 ? branchesFromTheSecondCall
                 : branches;
         }
-
-        @Override
-        public IssuesPage searchIssuesPage(IssueQuery query, int page)
-        {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public List<ComponentInfo> searchProjects(String namePart)
-        {
-            throw new UnsupportedOperationException();
-        }
     }
 
     /** A CI transport that records what it was asked to do, and whether it was released. */
@@ -209,7 +193,7 @@ public class AnalysisJobTest
     {
         RecordingJob(AnalysisRequest request)
         {
-            super(request, (target, cancelled) ->
+            super(request, () -> unchanged, (target, cancelled) ->
             {
                 questions.add(target);
                 whileAsking.run();
@@ -239,6 +223,7 @@ public class AnalysisJobTest
 
     private String gitBranch = "main";
     private boolean agree = true;
+    private boolean unchanged = true;
     private Runnable whileAsking = () ->
     {
         // Nothing happens while the question is on screen.
@@ -558,6 +543,28 @@ public class AnalysisJobTest
         assertRefused(Messages.Analysis_TargetChanged);
     }
 
+    /** The same key may exist on the new server, and a new branch needs no confirmation. */
+    @Test
+    public void settingsThatChangeBeforeTheStartRefuseTheUpload()
+    {
+        unchanged = false;
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_SettingsChanged);
+    }
+
+    @Test
+    public void settingsThatChangeWhileAskingStartNoPipeline()
+    {
+        whileAsking = () -> unchanged = false;
+
+        ciJob("main", "").run(new NullProgressMonitor());
+
+        assertFalse(trigger.triggered);
+        assertEquals(Messages.Analysis_SettingsChanged, lastStatus());
+    }
+
     @Test
     public void aBranchNameTheScannerWouldExpandRefusesTheUpload()
     {
@@ -637,18 +644,17 @@ public class AnalysisJobTest
             SonarConnection.of("https://sonar.example.com", "squ_token", 42),
             new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
 
-        assertEquals("release/1", new AnalysisJob(request, (target, cancelled) -> false,
+        assertEquals("release/1", new AnalysisJob(request, () -> true, (target, cancelled) -> false,
             successes::incrementAndGet, statuses::add).localBranch());
     }
 
-    /** A refresh must be able to run while the scanner does, but two scanner runs of a project must not. */
+    /** The user may go on editing while the scanner runs, but two scanner runs of a project must not overlap. */
     @Test
     public void theAnalysisRuleConflictsOnlyWithAnotherAnalysisOfTheProject()
     {
         AnalysisJob job = uploadJob("main");
 
-        assertFalse(job.getRule().isConflicting(new ProjectAnalysisRule(project.getName())));
-        assertFalse(new ProjectAnalysisRule(project.getName()).isConflicting(job.getRule()));
+        assertFalse(job.getRule().isConflicting(project));
         assertTrue(job.getRule().isConflicting(uploadJob("main").getRule()));
     }
 
@@ -920,7 +926,7 @@ public class AnalysisJobTest
             new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
         // A budget of 60 ms exercises the same code path as the production ten minutes, without spending them;
         // the reported figure is derived from the budget, so it reads as "within 0 min" here.
-        AnalysisJob shortBudget = new AnalysisJob(request, (target, cancelled) -> true,
+        AnalysisJob shortBudget = new AnalysisJob(request, () -> true, (target, cancelled) -> true,
             successes::incrementAndGet, statuses::add, timeout -> trigger, new AnalysisJob.PollingBudget(60L, 5L));
 
         IStatus result = shortBudget.awaitServerProcessing(workDir, new NullProgressMonitor());

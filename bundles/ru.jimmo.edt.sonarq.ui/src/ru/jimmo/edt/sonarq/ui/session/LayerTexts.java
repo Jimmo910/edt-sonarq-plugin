@@ -29,7 +29,7 @@ import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.state.IssueMapping;
 
 /** One accepted list of the server and the texts of the analysis it belongs to. */
-final class LayerTexts
+final class LayerTexts implements OldTexts
 {
     private final LoadedLayer layer;
 
@@ -73,25 +73,14 @@ final class LayerTexts
         }
     }
 
-    /**
-     * @return the identity of the analysis, or {@code null} when it is not known
-     */
-    String analysisId()
+    @Override
+    public String analysisId()
     {
         return layer.issues().analysisId();
     }
 
-    /**
-     * Reads a file as the analysis saw it. A renamed file is looked for at both paths, because nobody knows whether
-     * the analysis already has the new one. Slow.
-     *
-     * @param path the current path, not {@code null}
-     * @param change how the file was changed, or {@code null} when it was not
-     * @param monitor cancels the work, not {@code null}
-     * @return the text, never {@code null}
-     * @throws SonarServerException if the thread was interrupted
-     */
-    OldText read(String path, LocalChange change, IProgressMonitor monitor) throws SonarServerException
+    @Override
+    public OldText read(String path, LocalChange change, IProgressMonitor monitor) throws SonarServerException
     {
         AnalysedTextSource texts = source();
         if (texts == null)

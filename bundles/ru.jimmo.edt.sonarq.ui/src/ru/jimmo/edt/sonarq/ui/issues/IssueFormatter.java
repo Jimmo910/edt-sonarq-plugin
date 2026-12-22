@@ -82,21 +82,21 @@ final class IssueFormatter
 
     /**
      * @param issue the issue, not {@code null}
-     * @param withServer whether there are server issues to compare with
+     * @param source where the full list comes from, not {@code null}
      * @return the texts of its row, never {@code null}
      */
-    RowTexts row(MergedIssue issue, boolean withServer)
+    RowTexts row(MergedIssue issue, ListSource source)
     {
         String ruleKey = issue.issue().ruleKey();
         String name = ruleName(ruleKey);
-        OriginKind origin = origin(issue);
+        OriginKind origin = origin(issue, source);
         return new RowTexts(SeverityGroup.of(issue.issue().severity()), severityName(issue.issue().severity()),
             oneLine(issue.issue().message()), moduleName(issue), path(issue), origin, originName(origin),
-            originHint(origin, withServer), line(issue), lineHint(issue), RuleTexts.shortKey(ruleKey),
+            originHint(origin, source), line(issue), lineHint(issue), RuleTexts.shortKey(ruleKey),
             name.equals(RuleTexts.shortKey(ruleKey)) ? ruleKey : name + '\n' + ruleKey);
     }
 
-    IssueDetails details(MergedIssue issue, boolean withServer)
+    IssueDetails details(MergedIssue issue, ListSource source)
     {
         String key = RuleTexts.shortKey(issue.issue().ruleKey());
         Optional<DiagnosticsCatalog.Entry> rule = rules.find(key);
@@ -108,7 +108,7 @@ final class IssueFormatter
                 List.of(new TextBlock(TextBlock.Kind.PARAGRAPH, IssuesMessages.Details_NoDescription));
         }
         boolean hasLine = issue.issue().line() > 0;
-        return new IssueDetails(oneLine(issue.issue().message()), moduleName(issue), facts(issue, withServer),
+        return new IssueDetails(oneLine(issue.issue().message()), moduleName(issue), facts(issue, source),
             description, hasLine ? IssuesMessages.Action_OpenLine : IssuesMessages.Action_OpenFile,
             issue.path() != null, canSuppress(issue));
     }
@@ -120,7 +120,7 @@ final class IssueFormatter
             && (issue.place() == IssuePlace.LINE || issue.place() == IssuePlace.REPORTED);
     }
 
-    String copyText(MergedIssue issue)
+    String copyText(MergedIssue issue, ListSource source)
     {
         String path = path(issue);
         String place = issue.issue().line() > 0 ? line(issue) : placeInWords(issue);
@@ -130,10 +130,10 @@ final class IssueFormatter
             IssuesMessages.format(IssuesMessages.Copy_Title, severityName(issue.issue().severity()),
                 issue.issue().message()),
             where, IssuesMessages.format(IssuesMessages.Copy_Rule, RuleTexts.shortKey(issue.issue().ruleKey()),
-                originName(origin(issue))));
+                originName(origin(issue, source))));
     }
 
-    static OriginKind origin(MergedIssue issue)
+    static OriginKind origin(MergedIssue issue, ListSource source)
     {
         if (issue.stale())
         {
@@ -141,7 +141,7 @@ final class IssueFormatter
         }
         if (issue.origin() == IssueOrigin.SERVER)
         {
-            return OriginKind.SERVER;
+            return source == ListSource.CHECK ? OriginKind.CHECK : OriginKind.SERVER;
         }
         return issue.novelty() == Novelty.UNVERIFIED ? OriginKind.UNVERIFIED : OriginKind.LIVE;
     }
@@ -151,18 +151,20 @@ final class IssueFormatter
         return switch (origin)
         {
             case SERVER -> IssuesMessages.Origin_Server;
+            case CHECK -> IssuesMessages.Origin_Check;
             case LIVE -> IssuesMessages.Origin_Live;
             case UNVERIFIED -> IssuesMessages.Origin_Unverified;
             case STALE -> IssuesMessages.Origin_Stale;
         };
     }
 
-    private static String originHint(OriginKind origin, boolean withServer)
+    private static String originHint(OriginKind origin, ListSource source)
     {
         return switch (origin)
         {
             case SERVER -> IssuesMessages.Hint_Origin_Server;
-            case LIVE -> withServer ? IssuesMessages.Hint_Origin_Live
+            case CHECK -> IssuesMessages.Hint_Origin_Check;
+            case LIVE -> source == ListSource.SERVER ? IssuesMessages.Hint_Origin_Live
                 : IssuesMessages.Hint_Origin_LiveStandalone;
             case UNVERIFIED -> IssuesMessages.Hint_Origin_Unverified;
             case STALE -> IssuesMessages.Hint_Origin_Stale;
@@ -202,11 +204,11 @@ final class IssueFormatter
         };
     }
 
-    private static String facts(MergedIssue issue, boolean withServer)
+    private static String facts(MergedIssue issue, ListSource source)
     {
         List<String> sentences = new ArrayList<>();
         sentences.add(String.join(", ", severityName(issue.issue().severity()), placeInWords(issue), //$NON-NLS-1$
-            foundBy(issue, withServer)));
+            foundBy(issue, source)));
         if (issue.issue().type() == SonarIssueType.SECURITY_HOTSPOT)
         {
             sentences.add(IssuesMessages.Fact_Hotspot);
@@ -226,17 +228,17 @@ final class IssueFormatter
         return String.join(SPACE, sentences);
     }
 
-    private static String foundBy(MergedIssue issue, boolean withServer)
+    private static String foundBy(MergedIssue issue, ListSource source)
     {
         if (issue.origin() == IssueOrigin.SERVER)
         {
-            return IssuesMessages.Fact_Server;
+            return source == ListSource.CHECK ? IssuesMessages.Fact_Check : IssuesMessages.Fact_Server;
         }
         if (issue.novelty() == Novelty.UNVERIFIED)
         {
             return IssuesMessages.Fact_Unverified;
         }
-        return withServer ? IssuesMessages.Fact_Live : IssuesMessages.Fact_LiveStandalone;
+        return source == ListSource.SERVER ? IssuesMessages.Fact_Live : IssuesMessages.Fact_LiveStandalone;
     }
 
     private static String severityName(SonarSeverity severity)

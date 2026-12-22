@@ -27,8 +27,6 @@ import ru.jimmo.edt.sonarq.core.suppress.SuppressionLineShift;
 import ru.jimmo.edt.sonarq.core.suppress.SuppressionResult;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.markers.IssueMarkers;
-import ru.jimmo.edt.sonarq.ui.resources.AnchorMemory;
-import ru.jimmo.edt.sonarq.ui.views.SonarIssuesView;
 
 /**
  * The single "Suppress" quick fix {@link SuppressMarkerResolutionGenerator} offers for one issue marker
@@ -97,22 +95,19 @@ final class SuppressMarkerResolution implements IMarkerResolution2
         }
         try
         {
-            SuppressedIssue suppressed = SuppressedIssue.of(marker);
             String lineAnchor = marker.getAttribute(IssueMarkers.ATTR_LINE_ANCHOR, ""); //$NON-NLS-1$
             IWorkbenchPage page = activePage();
             SuppressionResult result = SuppressionApplier.apply(file, line, bareRuleKey, lineAnchor, page);
             if (!result.inserted())
             {
-                // Nothing was written (the file changed since the analysis, the line is already suppressed,
-                // or the file has unsaved changes) - leave both the marker and the issue view's line numbers
-                // exactly as they are, and tell the user why the quick fix appears to have done nothing.
+                // Nothing was written, so the marker stays as it is, and the user is told why.
                 notice.show(Messages.Suppress_Refused_Title, SuppressionMessages.describe(result.outcome()));
                 return;
             }
             // Everything below renumbers around result.line(), not around the marker's own line number: the
             // anchor may have found the flagged code a few lines away from where this marker said it was, and
             // that is where the file really grew by two lines.
-            updateModelsAfterEdit(file, marker, result.line(), page, suppressed);
+            updateMarkers(file, marker, result.line());
         }
         catch (CoreException | BadLocationException e)
         {
@@ -121,40 +116,19 @@ final class SuppressMarkerResolution implements IMarkerResolution2
     }
 
     /**
-     * Brings the two line-number models that survive this quick fix - the file's other issue markers and the
-     * issues view's snapshot - in step with the edit that was just written, and tells the user when that
-     * fails.
-     *
-     * <p>The edit is already on disk by the time this runs and cannot be taken back, so a failure here is not
-     * a failure of the suppression: it leaves correct source next to line numbers that are two lines short.
-     * The anchors mean the next quick fix will refuse or relocate rather than cut into the wrong statement, so
-     * nothing can be corrupted by it - but the numbers on screen are wrong until the issues are refreshed, and
-     * a user who is only told through the workspace log is not told at all. Hence the same visible channel the
-     * refusals use.
+     * Brings the markers of the file in step with the edit that was just written, and tells the user when that fails:
+     * the comments are in the file by now, but the line numbers on the screen are wrong until the next update.
      *
      * @param file the edited file, not {@code null}
      * @param resolved the marker whose quick fix was just applied, not {@code null}
-     * @param codeLine the 1-based line the {@code -off}/{@code -on} comments were really wrapped around,
-     *     which the anchor may have moved away from the marker's own line number
-     * @param page the active workbench page, or {@code null} when there is none
-     * @param suppressed the identity of the suppressed issue, or {@code null} when the marker carried none
+     * @param codeLine the 1-based line the comments were really wrapped around, which the anchor may have moved away
+     *     from the marker's own line number
      */
-    private void updateModelsAfterEdit(IFile file, IMarker resolved, int codeLine, IWorkbenchPage page,
-        SuppressedIssue suppressed)
+    private void updateMarkers(IFile file, IMarker resolved, int codeLine)
     {
-        // First, and outside the try: the plug-in's persisted anchor memory is the only one of the three
-        // models here that outlives this session, and it is what the *next* quick fix in this file will
-        // verify its line against - including after a restart, when neither the markers below nor the view
-        // exist any more. A failure of the two session models must not skip it.
-        AnchorMemory.suppressionApplied(file.getProject(), file.getProjectRelativePath().toString(),
-            suppressed != null ? suppressed.issueKey() : "", codeLine); //$NON-NLS-1$
         try
         {
-            // The edit already removed the cause of this finding; drop this one marker and renumber the rest
-            // of the file's markers right away, instead of waiting for the next full issue-tree refresh to
-            // re-sync them all (see ru.jimmo.edt.sonarq.ui.markers.IssueMarkerSynchronizer#sync).
             renumbering.renumber(file, resolved, codeLine);
-            notifyIssuesView(page, suppressed, codeLine);
         }
         catch (CoreException | RuntimeException e)
         {
@@ -165,22 +139,13 @@ final class SuppressMarkerResolution implements IMarkerResolution2
 
     /**
      * Deletes the resolved marker and renumbers the file's remaining issue markers for the two comment lines
-     * just inserted, with the same arithmetic {@link SuppressionLineShift} applies to the issue view's
-     * snapshot.
+     * just inserted, see {@link SuppressionLineShift}.
      *
-     * <p>This is what makes the quick fix correct on its own, without a SonarQube Issues view: markers
-     * outlive that view (they are created by {@code MarkerSyncJob}, survive its closing, and the background
-     * auto-sync creates them for every configured project while the view tracks only one), so relying on
-     * {@link #notifyIssuesView} alone left every other marker of the same file carrying its pre-edit line
-     * number whenever the view was closed or showing another project. The next quick fix in that file then
-     * wrapped a line two lines above the flagged one - committed straight to disk, with no undo, and with
-     * neither of {@code BslSuppression#insert}'s guards firing, because the line it lands on is ordinary
-     * code.
+     * <p>The next snapshot of the session writes the markers again, but it takes a moment, and until then another quick
+     * fix in the same file must not trust a line that is two lines short.
      *
-     * <p>Both steps run in a single {@link IWorkspaceRunnable} on the file's rule, as all other marker
-     * mutation in this plug-in does (see
-     * {@code ru.jimmo.edt.sonarq.ui.markers.IssueMarkerSynchronizer#sync}), so a concurrent marker sync
-     * cannot interleave with a half-renumbered file.
+     * <p>Both steps run in a single {@link IWorkspaceRunnable} on the file's rule, so nobody else writes markers into a
+     * half-renumbered file.
      *
      * @param file the edited file, not {@code null}
      * @param resolved the marker whose quick fix was just applied, not {@code null}; deleted by this call
@@ -233,40 +198,10 @@ final class SuppressMarkerResolution implements IMarkerResolution2
     }
 
     /**
-     * Lets the SonarQube Issues view renumber its in-memory issues for the two comment lines just inserted,
-     * exactly as its own context-menu suppression does. Without this the view would keep pre-edit line
-     * numbers for the rest of the file and the next suppression from its tree would wrap the wrong lines.
-     * This only covers the view's own snapshot - the markers are renumbered by {@link #renumberFileMarkers},
-     * which needs no view at all.
-     *
-     * @param page the workbench page to look the view up in, or {@code null} when there is none
-     * @param suppressed the project-scoped identity of the suppressed issue, or {@code null} when the marker
-     *     is not inside a project
-     * @param codeLine the 1-based line the comments were really wrapped around
-     */
-    private static void notifyIssuesView(IWorkbenchPage page, SuppressedIssue suppressed, int codeLine)
-    {
-        if (page == null || suppressed == null)
-        {
-            return;
-        }
-        // findView returns null when the view is not open at all - then there is no model to update.
-        if (page.findView(SonarIssuesView.VIEW_ID) instanceof SonarIssuesView view)
-        {
-            view.issueSuppressedExternally(suppressed, codeLine);
-        }
-    }
-
-    /**
      * Tells the user something about a quick fix that is not visible in the Problems view itself: that
      * nothing was written and why, or that the edit landed but the line numbers on screen did not follow.
      *
-     * <p>A dialog is the right channel here, and the only one that reaches the user: this method only ever
-     * runs from an {@link IMarkerResolution2#run} call, i.e. in direct response to an explicit click in the
-     * Problems view, which is exactly the case this project's unattended-safety rule allows a modal window
-     * in (the same reason the issues view's "Details" link may open one). It is also the one suppression
-     * entry point that cannot fall back to a status line - the issues view need not even be open. Skipped
-     * with no workbench, which is how the headless tests drive this class.
+     * <p>A dialog is right here, because this only ever answers a click of the user. Skipped without a workbench.
      *
      * @param title the dialog title, not {@code null}
      * @param message the message to show, not {@code null}

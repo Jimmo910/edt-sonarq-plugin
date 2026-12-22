@@ -198,58 +198,6 @@ public final class MirrorWorkspace
     }
 
     /**
-     * Maps a file of the project to its place in the mirror. The file need not exist.
-     *
-     * @param sourceFile an absolute path, not {@code null}
-     * @return the mirrored path, or empty for a path outside the source folder
-     */
-    public Optional<Path> toMirror(Path sourceFile)
-    {
-        return map(sourceFile, source, mirror);
-    }
-
-    /**
-     * Maps a file of the mirror to its place in the project. The file need not exist.
-     *
-     * @param mirrorFile an absolute path, not {@code null}
-     * @return the path in the project, or empty for a path outside the mirror
-     */
-    public Optional<Path> toSource(Path mirrorFile)
-    {
-        return map(mirrorFile, mirror, source);
-    }
-
-    private static Optional<Path> map(Path file, Path from, Path to)
-    {
-        Path normalized = file.toAbsolutePath().normalize();
-        if (!normalized.startsWith(from))
-        {
-            // The caller may have come to the same folder through a link, as /tmp on macOS.
-            normalized = resolveLinks(normalized);
-        }
-        return normalized.startsWith(from) ? Optional.of(to.resolve(from.relativize(normalized))) : Optional.empty();
-    }
-
-    private static Path resolveLinks(Path file)
-    {
-        for (Path existing = file.getParent(); existing != null; existing = existing.getParent())
-        {
-            if (Files.exists(existing))
-            {
-                try
-                {
-                    return existing.toRealPath().resolve(existing.relativize(file));
-                }
-                catch (IOException e)
-                {
-                    return file;
-                }
-            }
-        }
-        return file;
-    }
-
-    /**
      * Resolves the relative path of a module inside a folder.
      *
      * @param root the folder, not {@code null}

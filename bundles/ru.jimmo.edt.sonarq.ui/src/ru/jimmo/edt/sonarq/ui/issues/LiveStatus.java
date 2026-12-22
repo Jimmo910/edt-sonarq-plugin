@@ -10,14 +10,17 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * The state of the live analysis of the changed modules.
  *
  * @param kind the state, not {@code null}
- * @param problem why it failed, one sentence for the user, or {@code null}
+ * @param note a text for the user, or {@code null}: why it failed or does not run, what is being prepared, or why a
+ *     working analysis says less than usual, for example because there are too many changed modules
  */
-public record LiveStatus(Kind kind, String problem)
+public record LiveStatus(Kind kind, String note)
 {
     /** The states of the live analysis. */
     public enum Kind
     {
-        /** Switched off or not available. */
+        /** The user switched it off in the settings. */
+        DISABLED,
+        /** Does not run now for another reason. */
         OFF,
         /** The engine reads the configuration. */
         PREPARING,
@@ -27,7 +30,10 @@ public record LiveStatus(Kind kind, String problem)
         FAILED
     }
 
-    /** The live analysis is switched off. */
+    /** The live analysis is switched off in the settings. */
+    public static final LiveStatus DISABLED = new LiveStatus(Kind.DISABLED, null);
+
+    /** The live analysis does not run. */
     public static final LiveStatus OFF = new LiveStatus(Kind.OFF, null);
 
     /** The live analysis is starting. */

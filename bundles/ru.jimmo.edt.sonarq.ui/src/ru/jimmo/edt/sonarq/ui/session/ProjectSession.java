@@ -23,6 +23,7 @@ import ru.jimmo.edt.sonarq.core.scope.GitHead;
 import ru.jimmo.edt.sonarq.core.serverdata.QualityProfile;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
+import ru.jimmo.edt.sonarq.core.state.ChangeScope;
 import ru.jimmo.edt.sonarq.core.state.IssueMapping;
 import ru.jimmo.edt.sonarq.core.state.Layer;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssues;
@@ -79,7 +80,7 @@ public final class ProjectSession
 
     private volatile boolean disposing;
 
-    private volatile Published published;
+    private volatile SessionContents published;
 
     /** The snapshot the projectors got last, {@code null} before the first one. Used on the lane of the issues only. */
     private ProjectIssuesSnapshot shown;
@@ -87,6 +88,8 @@ public final class ProjectSession
     // Everything below is used on the lane only.
 
     private final ServerLists lists;
+
+    private final WholeCheck check;
 
     private final ChangeScan scan;
 
@@ -134,6 +137,9 @@ public final class ProjectSession
 
     private boolean publishing;
 
+    /** How many changes of the issues have to arrive in {@link #snapshot} before the state is published. */
+    private int awaitedIssues;
+
     /**
      * Creates a session that does nothing until {@link #start} is called.
      *
@@ -154,14 +160,15 @@ public final class ProjectSession
         this.issuesLane = new SerialLane(scheduler, ProjectSession::log);
         this.background = new Background(scheduler, lane);
         this.issues = new ProjectIssues(issuesLane);
-        this.published = new Published(SessionState.initial(host.name()), snapshot);
+        this.published = new SessionContents(SessionState.initial(host.name()), snapshot);
         SessionContext context =
             new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
         this.lists = new ServerLists(context, new ServerResults());
+        this.check = new WholeCheck(context, this::setLayers);
         this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
         this.modules = new ChangedModules(context, liveLimit, this::workChanged);
         this.engine = new EngineControl(context, engines, slot, modules);
-        this.search = new BindingSearch(context, this::bindingFound);
+        this.search = new BindingSearch(context, () -> surroundings.settings().serverUrl(), this::bindingFound);
         this.refreshTimer = context.timer(this::refreshByTimer);
         this.headTimer = context.timer(this::readHead);
         issues.addListener(this::issuesChanged);
@@ -188,6 +195,14 @@ public final class ProjectSession
     public ProjectIssuesSnapshot issues()
     {
         return published.issues();
+    }
+
+    /**
+     * @return the state and the issues that belong together, as published last, never {@code null}
+     */
+    public SessionContents contents()
+    {
+        return published;
     }
 
     /**
@@ -250,12 +265,46 @@ public final class ProjectSession
         });
     }
 
-    /** Uses the project proposed by {@link BindingState#proposal()}. Does nothing when there is none. */
-    public void confirmBinding()
+    /**
+     * Stops the running load of the lists or the running check of the whole project. The earlier list stays.
+     */
+    public void cancelRefresh()
     {
         post(() ->
         {
-            if (binding.kind() == BindingState.Kind.PROPOSED && !binding.proposal().projectKey().isEmpty())
+            lists.cancelLoad();
+            check.cancel();
+        });
+    }
+
+    /**
+     * Checks the whole project on this computer; the result takes the place of the list of a server. Does nothing
+     * unless the user works without a server.
+     */
+    public void checkWholeProject()
+    {
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.WITHOUT_SERVER)
+            {
+                ChangeScope changed = modules.state().scope();
+                check.start(changed.known() ? changed.paths() : null);
+            }
+        });
+    }
+
+    /**
+     * Uses the project the user was asked about.
+     *
+     * @param shown the state with the {@linkplain BindingState#proposal() proposal} the user saw, not {@code null}.
+     *     When there is another one by now, nothing happens
+     */
+    public void confirmBinding(SessionState shown)
+    {
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.PROPOSED && binding.proposal().equals(shown.binding().proposal())
+                && isServer(shown.serverUrl()) && !binding.proposal().projectKey().isEmpty())
             {
                 search.bind(binding.proposal().projectKey(), binding.proposal().prefixCheck().prefix(), binding);
             }
@@ -265,11 +314,19 @@ public final class ProjectSession
     /**
      * Uses a project the user chose. Remembered in the workspace; nothing is written to the project.
      *
+     * @param serverUrl the server it was chosen from, not {@code null}. When the settings name another one by now,
+     *     nothing happens
      * @param projectKey the key of the SonarQube project, not {@code null}
      */
-    public void chooseBinding(String projectKey)
+    public void chooseBinding(String serverUrl, String projectKey)
     {
-        post(() -> search.bind(projectKey, null, binding));
+        post(() ->
+        {
+            if (isServer(serverUrl))
+            {
+                search.bind(projectKey, null, binding);
+            }
+        });
     }
 
     /**
@@ -289,11 +346,20 @@ public final class ProjectSession
     /**
      * Shows another branch or merge request until another branch is checked out.
      *
+     * @param project the SonarQube project the branch or merge request is one of, not {@code null}. When the session
+     *     works with another one by now, nothing happens
      * @param choice the choice, or {@code null} for the automatic scope
      */
-    public void chooseScope(ScopeChoice choice)
+    public void chooseScope(ServerProject project, ScopeChoice choice)
     {
-        post(() -> lists.choose(choice));
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.BOUND && binding.binding().equals(project.binding())
+                && isServer(project.serverUrl()))
+            {
+                lists.choose(choice);
+            }
+        });
     }
 
     /** Tries the live analysis again after it failed. */
@@ -428,6 +494,11 @@ public final class ProjectSession
 
     // The rest runs on the lane.
 
+    private boolean isServer(String serverUrl)
+    {
+        return surroundings != null && serverUrl != null && serverUrl.equals(surroundings.settings().serverUrl());
+    }
+
     private void post(Runnable task)
     {
         lane.execute(() ->
@@ -443,6 +514,7 @@ public final class ProjectSession
     {
         search.cancel();
         lists.cancel();
+        check.cancel();
         scan.stop();
         modules.cancelReads();
         refreshTimer.cancel();
@@ -498,7 +570,7 @@ public final class ProjectSession
             GitHead head = GitHead.read(folder).orElse(null);
             SessionSettings settings = host.settings();
             boolean withSourceFolder = Files.isDirectory(folder.resolve(SOURCE_FOLDER));
-            return new Surroundings(settings, host.storedBinding(), head, withSourceFolder);
+            return new Surroundings(settings, host.storedBinding(settings.serverUrl()), head, withSourceFolder);
         }, (read, failure) ->
         {
             readingSurroundings = false;
@@ -549,6 +621,11 @@ public final class ProjectSession
         }
         else if (load)
         {
+            if (binding.kind() == BindingState.Kind.BOUND)
+            {
+                // Forgets that another project could not be chosen.
+                binding = BindingState.bound(binding.binding());
+            }
             lists.load();
         }
         updatePermissions();
@@ -648,6 +725,7 @@ public final class ProjectSession
             return;
         }
         lists.unbind();
+        check.reset();
         engine.forgetRules();
         String projectKey = host.name();
         String prefix = ""; //$NON-NLS-1$
@@ -658,6 +736,7 @@ public final class ProjectSession
         }
         issues.bind(next.isDecided() ? new IssueMapping(projectKey, prefix) : null);
         String directory = prefix.isEmpty() || prefix.endsWith("/") ? prefix : prefix + '/'; //$NON-NLS-1$
+        modules.setOpenLive(next.kind() == BindingState.Kind.WITHOUT_SERVER);
         modules.reset(surroundings.withSourceFolder() ? SOURCE_FOLDER + '/' : "", //$NON-NLS-1$
             projectKey + ':' + directory);
         if (next.kind() == BindingState.Kind.BOUND)
@@ -680,6 +759,7 @@ public final class ProjectSession
         {
             scan.request();
         }
+        awaitIssues();
     }
 
     private void updatePermissions()
@@ -780,7 +860,9 @@ public final class ProjectSession
         {
             issues.checkoutChanged();
             lists.checkoutChanged(head.branch());
+            check.checkoutChanged();
             modules.restart();
+            awaitIssues();
             if (!active)
             {
                 lists.showCached();
@@ -822,6 +904,12 @@ public final class ProjectSession
         }
     }
 
+    private void setLayers(Map<Layer, OldTexts> layers)
+    {
+        modules.setLayers(layers);
+        awaitIssues();
+    }
+
     private void workChanged()
     {
         engine.update();
@@ -839,6 +927,20 @@ public final class ProjectSession
         });
     }
 
+    /**
+     * Publishes nothing until the issues changed by the running task are in {@link #snapshot}. They come by way of the
+     * other lane, and until then the issues of one branch or project would stand beside the name of another.
+     */
+    private void awaitIssues()
+    {
+        awaitedIssues++;
+        issuesLane.execute(() -> lane.execute(() ->
+        {
+            awaitedIssues--;
+            stateChanged();
+        }));
+    }
+
     /** Publishes once for all changes of the running task. */
     private void stateChanged()
     {
@@ -852,15 +954,20 @@ public final class ProjectSession
     private void publish()
     {
         publishing = false;
+        if (awaitedIssues > 0)
+        {
+            return;
+        }
         SessionState state = new SessionState(host.name(),
-            surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(), lists.list(),
-            modules.state(), engine.status(), openFile);
-        Published last = published;
+            surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(),
+            binding.kind() == BindingState.Kind.WITHOUT_SERVER ? check.list() : lists.list(), modules.state(),
+            engine.status(), openFile);
+        SessionContents last = published;
         if (disposing || last.issues() == snapshot && last.state().equals(state))
         {
             return;
         }
-        published = new Published(state, snapshot);
+        published = new SessionContents(state, snapshot);
         for (SessionListener listener : listeners)
         {
             try
@@ -880,9 +987,9 @@ public final class ProjectSession
         private String lastBase;
 
         @Override
-        public void layersChanged(Map<Layer, LayerTexts> layers)
+        public void layersChanged(Map<Layer, OldTexts> layers)
         {
-            modules.setLayers(layers);
+            setLayers(layers);
         }
 
         @Override
@@ -917,16 +1024,6 @@ public final class ProjectSession
                 scan.request();
             }
         }
-    }
-
-    /**
-     * What was published last.
-     *
-     * @param state the state
-     * @param issues the issues
-     */
-    private record Published(SessionState state, ProjectIssuesSnapshot issues)
-    {
     }
 
     /**

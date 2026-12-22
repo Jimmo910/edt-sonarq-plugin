@@ -69,13 +69,22 @@ final class FakeSonar implements AutoCloseable
     {
     };
 
+    /** Runs before the branches are given, which is before the quality profile is asked for. */
+    volatile Runnable beforeBranches = () ->
+    {
+    };
+
     FakeSonar() throws IOException
     {
         http.respond("/api/server/version", 200, "2026.3");
         on("/api/navigation/global", query -> "{\"edition\":\"" + edition + "\"}");
-        on("/api/project_branches/list", query -> "{\"branches\":[" + branches.stream()
-            .map(name -> "{\"name\":\"" + name + "\",\"isMain\":" + name.equals(branches.get(0)) + "}")
-            .collect(Collectors.joining(",")) + "]}");
+        on("/api/project_branches/list", query ->
+        {
+            beforeBranches.run();
+            return "{\"branches\":[" + branches.stream()
+                .map(name -> "{\"name\":\"" + name + "\",\"isMain\":" + name.equals(branches.get(0)) + "}")
+                .collect(Collectors.joining(",")) + "]}";
+        });
         on("/api/project_pull_requests/list", query -> "{\"pullRequests\":[" + mergeRequests.stream()
             .map(request -> "{\"key\":\"" + request.key() + "\",\"title\":\"t\",\"branch\":\"" + request.branch()
                 + "\",\"base\":\"" + request.target() + "\",\"target\":\"" + request.target()

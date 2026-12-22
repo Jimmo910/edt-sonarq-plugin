@@ -618,7 +618,7 @@ final class IssueTable
         gc.setFont(Fonts.bold(tree));
         int origin = 0;
         for (String name : new String[] { IssuesMessages.Origin_Server, IssuesMessages.Origin_Live,
-            IssuesMessages.Origin_Stale, IssuesMessages.Origin_Unverified })
+            IssuesMessages.Origin_Stale, IssuesMessages.Origin_Unverified, IssuesMessages.Origin_Check })
         {
             origin = Math.max(origin, gc.textExtent(name).x);
         }

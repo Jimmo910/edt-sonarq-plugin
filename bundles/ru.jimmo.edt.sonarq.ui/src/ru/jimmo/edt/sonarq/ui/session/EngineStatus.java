@@ -21,9 +21,11 @@ import ru.jimmo.edt.sonarq.core.live.LiveFailure;
  * @param detail technical text for a log, may be empty, not {@code null}
  * @param downloaded the number of bytes downloaded so far, only for {@link Kind#INSTALLING}
  * @param downloadSize the size of the download, {@code 0} when it is not known
+ * @param localRules whether the project has a server, but its rules could not be loaded, so that the local settings are
+ *     used until they are
  */
 public record EngineStatus(Kind kind, OffReason offReason, Problem problem, LiveFailure failure, String detail,
-    long downloaded, long downloadSize)
+    long downloaded, long downloadSize, boolean localRules)
 {
     /** The states of the live analysis. */
     public enum Kind
@@ -90,6 +92,28 @@ public record EngineStatus(Kind kind, OffReason offReason, Problem problem, Live
         {
             throw new IllegalArgumentException("details of another state"); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * A state with the rules the user expects.
+     *
+     * @param kind the state, not {@code null}
+     * @param offReason why it does not run, or {@code null}
+     * @param problem what failed, or {@code null}
+     * @param failure the details, or {@code null}
+     * @param detail technical text, not {@code null}
+     * @param downloaded the number of bytes downloaded so far
+     * @param downloadSize the size of the download
+     */
+    public EngineStatus(Kind kind, OffReason offReason, Problem problem, LiveFailure failure, String detail,
+        long downloaded, long downloadSize)
+    {
+        this(kind, offReason, problem, failure, detail, downloaded, downloadSize, false);
+    }
+
+    EngineStatus withLocalRules()
+    {
+        return new EngineStatus(kind, offReason, problem, failure, detail, downloaded, downloadSize, true);
     }
 
     static EngineStatus off(OffReason reason)

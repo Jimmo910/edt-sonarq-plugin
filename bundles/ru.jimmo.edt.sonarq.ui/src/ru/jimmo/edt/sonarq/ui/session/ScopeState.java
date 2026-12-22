@@ -18,7 +18,8 @@ import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
 import ru.jimmo.edt.sonarq.core.serverdata.UnknownScopeReason;
 
 /**
- * Which branch and merge request the issues are taken from, and what else there is.
+ * Which branch and merge request the shown issues are taken from, and what else there is. While another branch is being
+ * loaded, this is still the one before.
  *
  * @param scope the scope in use, or {@code null} when none is known yet
  * @param branches the branches of the server, empty when they are not known, not {@code null}
@@ -51,6 +52,28 @@ public record ScopeState(ServerScope scope, List<BranchInfo> branches, List<Merg
     ScopeState withChoice(ScopeChoice newChoice)
     {
         return new ScopeState(scope, branches, mergeRequests, candidates, newChoice, problem, failure);
+    }
+
+    /** The server told the scope, although it is not the one in use yet. */
+    ScopeState withoutProblem()
+    {
+        return new ScopeState(scope, branches, mergeRequests, candidates, choice, null, null);
+    }
+
+    /** The merge request belongs to a branch that is not checked out any more. */
+    ScopeState withoutMergeRequest()
+    {
+        return scope == null || scope.mergeRequest() == null ? this
+            : new ScopeState(new ServerScope(scope.projectKey(), scope.branch(), scope.branchesSupported(), null,
+                scope.reason(), scope.baseBranch(), scope.choiceDropped()), branches, mergeRequests, candidates,
+                choice, problem, failure);
+    }
+
+    /** Tells whether the lists of another scope are the same ones. */
+    boolean hasListsOf(ServerScope other)
+    {
+        return scope != null && scope.baseline().equals(other.baseline())
+            && scope.mergeRequestScope().equals(other.mergeRequestScope());
     }
 
     /** Takes the answer of the server. An unknown scope leaves the one in use. */

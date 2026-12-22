@@ -115,8 +115,13 @@ record HoverContent(List<EditorIssue> issues, List<String> others, IRegion regio
         {
             return severity;
         }
-        return NLS.bind(Messages.IssueHover_Details, severity, issue.origin() == IssueOrigin.LIVE
-            ? Messages.IssueHover_OriginLive : Messages.IssueHover_OriginServer);
+        if (issue.origin() == IssueOrigin.LIVE)
+        {
+            return NLS.bind(Messages.IssueHover_Details, severity, Messages.IssueHover_OriginLive);
+        }
+        return NLS.bind(Messages.IssueHover_Details, severity,
+            issue.file() != null && EditorIssue.isWithoutServer(issue.file()) ? Messages.IssueHover_OriginCheck
+                : Messages.IssueHover_OriginServer);
     }
 
     private static String severityName(SonarSeverity severity)

@@ -35,6 +35,15 @@ public record SessionState(String project, String serverUrl, BindingState bindin
         Objects.requireNonNull(engine);
     }
 
+    /**
+     * @return the SonarQube project with its server, or {@code null} when the project is not bound
+     */
+    public ServerProject serverProject()
+    {
+        return binding.kind() == BindingState.Kind.BOUND && serverUrl != null
+            ? new ServerProject(serverUrl, binding.binding()) : null;
+    }
+
     static SessionState initial(String project)
     {
         return new SessionState(project, null, BindingState.UNKNOWN, ScopeState.UNKNOWN, ListState.EMPTY,

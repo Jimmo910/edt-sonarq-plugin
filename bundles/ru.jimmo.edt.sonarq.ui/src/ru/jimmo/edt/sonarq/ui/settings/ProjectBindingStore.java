@@ -54,13 +54,24 @@ public final class ProjectBindingStore
      */
     public ProjectBinding load(IProject project)
     {
+        return load(project, new SonarConnectionFactory().baseUrl().orElse(null));
+    }
+
+    /**
+     * Loads the binding for a given server: the one set in the project, otherwise the one found there automatically.
+     *
+     * @param project the EDT project, not {@code null}
+     * @param serverUrl the address of the server, or {@code null} for none
+     * @return the binding, {@link ProjectBinding#isConfigured() not configured} when none is stored
+     */
+    public ProjectBinding load(IProject project, String serverUrl)
+    {
         ProjectBinding explicit = loadExplicit(project);
-        if (explicit.isConfigured())
+        if (explicit.isConfigured() || serverUrl == null)
         {
             return explicit;
         }
-        return new SonarConnectionFactory().baseUrl().flatMap(url -> loadAutomatic(project, url))
-            .orElse(explicit);
+        return loadAutomatic(project, serverUrl).orElse(explicit);
     }
 
     /**

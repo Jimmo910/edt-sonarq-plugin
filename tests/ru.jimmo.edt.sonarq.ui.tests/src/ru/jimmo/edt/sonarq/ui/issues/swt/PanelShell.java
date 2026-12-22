@@ -19,6 +19,7 @@ import org.junit.Assume;
 
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesActions;
+import ru.jimmo.edt.sonarq.ui.issues.IssuesActions.Failure;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesPresenter;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
@@ -119,6 +120,24 @@ final class PanelShell implements AutoCloseable
         public void workWithoutServer()
         {
             actions.add("without server");
+        }
+
+        @Override
+        public void enableLive()
+        {
+            actions.add("enable live");
+        }
+
+        @Override
+        public void checkProject()
+        {
+            actions.add("check project");
+        }
+
+        @Override
+        public void hideNotice()
+        {
+            actions.add("hide notice");
         }
 
         @Override

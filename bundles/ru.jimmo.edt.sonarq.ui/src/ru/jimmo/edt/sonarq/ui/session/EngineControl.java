@@ -100,6 +100,9 @@ final class EngineControl implements EngineSlot.Client
     /** The rules of the server, or {@code null} to use the local settings. */
     private QualityProfile profile;
 
+    /** Whether the local settings only stand in for the rules of the server. */
+    private boolean localRules;
+
     private EngineStatus status = EngineStatus.off(OffReason.NOT_BOUND);
 
     /** Whether the slot was asked. */
@@ -173,7 +176,7 @@ final class EngineControl implements EngineSlot.Client
 
     EngineStatus status()
     {
-        return status;
+        return localRules ? status.withLocalRules() : status;
     }
 
     /**
@@ -213,6 +216,7 @@ final class EngineControl implements EngineSlot.Client
     {
         rulesKnown = false;
         profile = null;
+        localRules = false;
     }
 
     /**
@@ -222,6 +226,16 @@ final class EngineControl implements EngineSlot.Client
      */
     void setRules(QualityProfile newProfile)
     {
+        setRules(newProfile, false);
+    }
+
+    private void setRules(QualityProfile newProfile, boolean standIn)
+    {
+        if (localRules != standIn)
+        {
+            localRules = standIn;
+            context.stateChanged().run();
+        }
         boolean same = rulesKnown && Objects.equals(profile, newProfile);
         rulesKnown = true;
         profile = newProfile;
@@ -249,7 +263,7 @@ final class EngineControl implements EngineSlot.Client
     {
         if (!rulesKnown)
         {
-            setRules(null);
+            setRules(null, true);
         }
     }
 

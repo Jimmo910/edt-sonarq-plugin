@@ -36,7 +36,12 @@ public record ViewAction(String label, Look look, UserCommand command)
         return new ViewAction(label, Look.BUTTON, command);
     }
 
-    static ViewAction link(String label, UserCommand command)
+    /**
+     * @param label the text, not {@code null}
+     * @param command what it does, not {@code null}
+     * @return a link, never {@code null}
+     */
+    public static ViewAction link(String label, UserCommand command)
     {
         return new ViewAction(label, Look.LINK, command);
     }

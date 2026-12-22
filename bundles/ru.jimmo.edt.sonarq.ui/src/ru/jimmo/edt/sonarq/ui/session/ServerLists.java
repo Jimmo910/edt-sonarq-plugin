@@ -45,6 +45,9 @@ import ru.jimmo.edt.sonarq.ui.session.Background.Cancellation;
  * cancels it and starts when it has really ended. After a failure that may pass by itself the load is repeated with
  * growing pauses; the user's own request does not wait for them.
  *
+ * <p>The scope and the lists change together: while another branch is being loaded, and when that is cancelled or
+ * fails, the state names the branch whose issues are shown.
+ *
  * <p>Must be used on the lane of the session.
  */
 final class ServerLists
@@ -57,7 +60,7 @@ final class ServerLists
 
     private final Listener listener;
 
-    private final Map<Layer, LayerTexts> layers = new EnumMap<>(Layer.class);
+    private final Map<Layer, OldTexts> layers = new EnumMap<>(Layer.class);
 
     private final Backoff backoff = new Backoff(FIRST_RETRY, LONGEST_RETRY);
 
@@ -77,7 +80,11 @@ final class ServerLists
     /** The time before which nothing is loaded without a request of the user. */
     private long pauseUntil;
 
+    /** The scope of the lists in use, or without lists the one being loaded. */
     private ScopeState scope = ScopeState.UNKNOWN;
+
+    /** Whether the listener got the profile, or knows that there is none. */
+    private boolean profileTold;
 
     private ListState list = ListState.EMPTY;
 
@@ -123,6 +130,7 @@ final class ServerLists
         cancel();
         inputs = null;
         layers.clear();
+        profileTold = false;
         scope = ScopeState.UNKNOWN;
         list = ListState.EMPTY;
         backoff.succeeded();
@@ -137,6 +145,20 @@ final class ServerLists
         if (run != null)
         {
             run.cancellation.cancel();
+        }
+    }
+
+    /** Stops the running load for the user: the scope and the lists before it stay, also for the next refresh. */
+    void cancelLoad()
+    {
+        if (run == null || run.cacheOnly)
+        {
+            return;
+        }
+        cancel();
+        if (inputs != null)
+        {
+            inputs = inputs.withChoice(scope.choice());
         }
     }
 
@@ -158,7 +180,7 @@ final class ServerLists
             run.cancellation.cancel();
             again |= !run.cacheOnly;
         }
-        scope = scope.withChoice(null);
+        scope = scope.withChoice(null).withoutMergeRequest();
         if (list.kind() != ListState.Kind.EMPTY)
         {
             list = list.withKind(ListState.Kind.STALE);
@@ -170,7 +192,7 @@ final class ServerLists
     }
 
     /**
-     * Uses what the user chose and loads it.
+     * Loads what the user chose; it is used when it is there.
      *
      * @param choice the choice, or {@code null} for the automatic scope
      */
@@ -180,8 +202,7 @@ final class ServerLists
         {
             return;
         }
-        inputs = new Inputs(inputs.serverUrl(), inputs.binding(), inputs.localBranch(), choice);
-        scope = scope.withChoice(choice);
+        inputs = inputs.withChoice(choice);
         load();
     }
 
@@ -267,15 +288,11 @@ final class ServerLists
                 () -> new SonarServerException(FailureKind.INVALID_URL, "No such server address", null)); //$NON-NLS-1$
         IServerDataClient client = server.client(connection);
         QualityProfileLoader profiles = new QualityProfileLoader(client, cache);
-        profiles.cached(projectKey).ifPresent(profile -> post(current, () -> listener.profileKnown(profile)));
+        profiles.cached(projectKey).ifPresent(profile -> post(current, () -> profileKnown(profile)));
         ServerCapabilities capabilities =
             RequestCancellation.callWith(monitor, () -> ServerCapabilities.read(client, projectKey));
         ScopeResolution resolution = ServerScopeResolver.resolve(capabilities, current.inputs.request());
-        post(current, () ->
-        {
-            scope = scope.with(capabilities, resolution);
-            listener.scopeChanged();
-        });
+        post(current, () -> resolved(current, capabilities, resolution));
         ServerScope resolved = switch (resolution)
         {
             case ScopeResolution.Resolved found -> found.scope();
@@ -285,7 +302,7 @@ final class ServerLists
         if (resolved == null && mayPass(capabilities.failure()))
         {
             // The server does not answer now; another request would only wait for the same timeout.
-            post(current, listener::profileUnavailable);
+            post(current, this::profileFailed);
             return null;
         }
         loadProfile(current, profiles, projectKey, monitor);
@@ -313,7 +330,7 @@ final class ServerLists
         try
         {
             QualityProfile profile = profiles.load(projectKey, monitor).orElse(null);
-            post(current, () -> listener.profileKnown(profile));
+            post(current, () -> profileKnown(profile));
         }
         catch (SonarServerException e)
         {
@@ -321,8 +338,67 @@ final class ServerLists
             {
                 throw e;
             }
-            post(current, listener::profileUnavailable);
+            post(current, this::profileFailed);
         }
+    }
+
+    private void profileKnown(QualityProfile profile)
+    {
+        profileTold = true;
+        listener.profileKnown(profile);
+    }
+
+    /** No load brings the profile now, so nobody may wait for it: the cached one is used, if there is one. */
+    private void profileFailed()
+    {
+        if (profileTold || inputs == null)
+        {
+            return;
+        }
+        Inputs wanted = inputs;
+        context.background().run(monitor -> QualityProfileLoader.cached(
+            context.host().server().cache(wanted.serverUrl()), wanted.binding().projectKey()).orElse(null),
+            (profile, failure) ->
+            {
+                if (profileTold || inputs == null || !inputs.isSameProject(wanted))
+                {
+                    return;
+                }
+                if (profile != null)
+                {
+                    profileKnown(profile);
+                }
+                else
+                {
+                    listener.profileUnavailable();
+                }
+            });
+    }
+
+    /** Takes the answer about the scope: at once when no other list is shown, else together with its lists. */
+    private void resolved(Run current, ServerCapabilities capabilities, ScopeResolution resolution)
+    {
+        if (resolution instanceof ScopeResolution.Unknown)
+        {
+            use(scope.with(capabilities, resolution));
+            return;
+        }
+        ScopeState next = scope.withChoice(current.inputs.choice()).with(capabilities, resolution);
+        if (layers.isEmpty() || scope.hasListsOf(next.scope()))
+        {
+            use(next);
+        }
+        else
+        {
+            scope = scope.withoutProblem();
+            current.next = next;
+        }
+    }
+
+    private void use(ScopeState newScope)
+    {
+        scope = newScope;
+        listener.scopeChanged();
     }
 
     /** Brings a step of a load to the lane; it is dropped when the load was replaced meanwhile. */
@@ -341,7 +417,9 @@ final class ServerLists
     private void cachedRead(Run current, ServerDataCache cache, ServerScope cachedScope, LoadedIssues cached)
     {
         ProjectIssues issues = context.issues();
-        if (cachedScope != null)
+        boolean usable = cachedScope != null
+            && (cached != null || layers.isEmpty() || scope.hasListsOf(cachedScope));
+        if (usable)
         {
             scope = scope.withCached(cachedScope);
         }
@@ -355,7 +433,7 @@ final class ServerLists
             list = list.withKind(ListState.Kind.CACHED);
             listener.layersChanged(Map.copyOf(layers));
         }
-        if (cachedScope != null)
+        if (usable)
         {
             listener.scopeChanged();
         }
@@ -377,11 +455,11 @@ final class ServerLists
         {
             if (failure != null)
             {
-                failed(ended, kindOf(failure));
+                failed(ended, kindOf(failure), failure.getMessage());
             }
             else if (loaded == null)
             {
-                failed(ended, scope.failure());
+                failed(ended, scope.failure(), null);
             }
             else
             {
@@ -391,6 +469,10 @@ final class ServerLists
         else if (!cancelled && failure != null)
         {
             log(failure);
+        }
+        else if (cancelled && !again && !ended.cacheOnly)
+        {
+            profileFailed();
         }
         if (again)
         {
@@ -408,7 +490,7 @@ final class ServerLists
         context.stateChanged().run();
     }
 
-    private static FailureKind kindOf(Exception failure)
+    static FailureKind kindOf(Exception failure)
     {
         if (failure instanceof SonarServerException server)
         {
@@ -423,37 +505,62 @@ final class ServerLists
         Platform.getLog(ServerLists.class).error(failure.getMessage(), failure);
     }
 
-    private void failed(Run ended, FailureKind kind)
+    private void failed(Run ended, FailureKind kind, String detail)
     {
         if (ended.baseline != null)
         {
             context.issues().failRefresh(ended.baseline);
             context.issues().failRefresh(ended.mergeRequest);
         }
-        listener.profileUnavailable();
-        list = ListState.finished(kind, true);
+        profileFailed();
+        list = ListState.finished(kind, true, detail);
         planRetry(kind);
     }
 
     private void accept(Run ended, LoadedIssues loaded)
     {
+        if (ended.next != null)
+        {
+            ServerScope next = ended.next.scope();
+            boolean sameBranch = scope.scope() != null && scope.scope().baseline().equals(next.baseline());
+            if (!loaded.baseline().isLoaded() && !sameBranch)
+            {
+                // The issues of a merge request alone must not stand beside those of another branch.
+                failed(ended, Objects.requireNonNullElse(loaded.baseline().failure(), FailureKind.OTHER), null);
+                return;
+            }
+            if (loaded.mergeRequest() != null && !loaded.mergeRequest().isLoaded())
+            {
+                dropMergeRequest();
+            }
+            scope = ended.next;
+        }
         boolean baselineTaken = accept(ended.cache, Layer.BASELINE, ended.baseline, loaded.baseline());
         boolean mergeRequestTaken = true;
         FailureKind failure = loaded.baseline().failure();
         if (loaded.mergeRequest() == null)
         {
-            context.issues().clearMergeRequest();
-            layers.remove(Layer.MERGE_REQUEST);
+            dropMergeRequest();
         }
         else
         {
             mergeRequestTaken = accept(ended.cache, Layer.MERGE_REQUEST, ended.mergeRequest, loaded.mergeRequest());
             failure = failure != null ? failure : loaded.mergeRequest().failure();
         }
-        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken);
+        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken, null);
         planRetry(failure);
         listener.layersChanged(Map.copyOf(layers));
+        if (ended.next != null)
+        {
+            listener.scopeChanged();
+        }
         store(ended, loaded, baselineTaken, mergeRequestTaken);
+    }
+
+    private void dropMergeRequest()
+    {
+        context.issues().clearMergeRequest();
+        layers.remove(Layer.MERGE_REQUEST);
     }
 
     /** Returns whether the list is in use now. */
@@ -543,7 +650,7 @@ final class ServerLists
         /**
          * @param layers the lists in use, not {@code null}
          */
-        void layersChanged(Map<Layer, LayerTexts> layers);
+        void layersChanged(Map<Layer, OldTexts> layers);
 
         /** The scope, and with it the base branch, may be another one. */
         void scopeChanged();
@@ -553,7 +660,7 @@ final class ServerLists
          */
         void profileKnown(QualityProfile profile);
 
-        /** The server did not give the profile; one told earlier stays valid. */
+        /** The server did not give the profile, and there is no cached one; it may still come later. */
         void profileUnavailable();
 
         /** A load ended, with or without success, and no other one follows. */
@@ -574,6 +681,16 @@ final class ServerLists
         {
             Objects.requireNonNull(serverUrl);
             Objects.requireNonNull(binding);
+        }
+
+        Inputs withChoice(ScopeChoice newChoice)
+        {
+            return new Inputs(serverUrl, binding, localBranch, newChoice);
+        }
+
+        boolean isSameProject(Inputs other)
+        {
+            return serverUrl.equals(other.serverUrl) && binding.equals(other.binding);
         }
 
         ScopeRequest request()
@@ -598,6 +715,9 @@ final class ServerLists
         private RefreshTicket baseline;
 
         private RefreshTicket mergeRequest;
+
+        /** The scope to use together with the lists, {@code null} when it is in use already. */
+        private ScopeState next;
 
         Run(Inputs inputs, boolean cacheOnly, boolean cacheFirst)
         {

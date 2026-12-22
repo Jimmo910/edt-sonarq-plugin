@@ -227,9 +227,13 @@ final class ServerProcess
         }
     }
 
-    /** Kills the process and everything it is known to have started, without waiting, and ends the connection. */
+    /**
+     * Kills the process and everything it is known to have started, without waiting, and ends the connection. The
+     * connection goes first: its reader would take the end of the killed process for a failure of the server.
+     */
     void kill()
     {
+        connection.close();
         rememberDescendants();
         try
         {
@@ -238,7 +242,6 @@ final class ServerProcess
         finally
         {
             killDescendants();
-            connection.close();
         }
     }
 
