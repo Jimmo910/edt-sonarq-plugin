@@ -80,7 +80,7 @@ public final class ProjectSession
 
     private volatile boolean disposing;
 
-    private volatile Published published;
+    private volatile SessionContents published;
 
     /** The snapshot the projectors got last, {@code null} before the first one. Used on the lane of the issues only. */
     private ProjectIssuesSnapshot shown;
@@ -157,7 +157,7 @@ public final class ProjectSession
         this.issuesLane = new SerialLane(scheduler, ProjectSession::log);
         this.background = new Background(scheduler, lane);
         this.issues = new ProjectIssues(issuesLane);
-        this.published = new Published(SessionState.initial(host.name()), snapshot);
+        this.published = new SessionContents(SessionState.initial(host.name()), snapshot);
         SessionContext context =
             new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
         this.lists = new ServerLists(context, new ServerResults());
@@ -165,7 +165,7 @@ public final class ProjectSession
         this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
         this.modules = new ChangedModules(context, liveLimit, this::workChanged);
         this.engine = new EngineControl(context, engines, slot, modules);
-        this.search = new BindingSearch(context, this::bindingFound);
+        this.search = new BindingSearch(context, () -> surroundings.settings().serverUrl(), this::bindingFound);
         this.refreshTimer = context.timer(this::refreshByTimer);
         this.headTimer = context.timer(this::readHead);
         issues.addListener(this::issuesChanged);
@@ -192,6 +192,14 @@ public final class ProjectSession
     public ProjectIssuesSnapshot issues()
     {
         return published.issues();
+    }
+
+    /**
+     * @return the state and the issues that belong together, as published last, never {@code null}
+     */
+    public SessionContents contents()
+    {
+        return published;
     }
 
     /**
@@ -282,12 +290,18 @@ public final class ProjectSession
         });
     }
 
-    /** Uses the project proposed by {@link BindingState#proposal()}. Does nothing when there is none. */
-    public void confirmBinding()
+    /**
+     * Uses the project the user was asked about.
+     *
+     * @param shown the state with the {@linkplain BindingState#proposal() proposal} the user saw, not {@code null}. When
+     *     there is another one by now, nothing happens
+     */
+    public void confirmBinding(SessionState shown)
     {
         post(() ->
         {
-            if (binding.kind() == BindingState.Kind.PROPOSED && !binding.proposal().projectKey().isEmpty())
+            if (binding.kind() == BindingState.Kind.PROPOSED && binding.proposal().equals(shown.binding().proposal())
+                && isServer(shown.serverUrl()) && !binding.proposal().projectKey().isEmpty())
             {
                 search.bind(binding.proposal().projectKey(), binding.proposal().prefixCheck().prefix(), binding);
             }
@@ -297,11 +311,19 @@ public final class ProjectSession
     /**
      * Uses a project the user chose. Remembered in the workspace; nothing is written to the project.
      *
+     * @param serverUrl the server it was chosen from, not {@code null}. When the settings name another one by now,
+     *     nothing happens
      * @param projectKey the key of the SonarQube project, not {@code null}
      */
-    public void chooseBinding(String projectKey)
+    public void chooseBinding(String serverUrl, String projectKey)
     {
-        post(() -> search.bind(projectKey, null, binding));
+        post(() ->
+        {
+            if (isServer(serverUrl))
+            {
+                search.bind(projectKey, null, binding);
+            }
+        });
     }
 
     /**
@@ -321,11 +343,20 @@ public final class ProjectSession
     /**
      * Shows another branch or merge request until another branch is checked out.
      *
+     * @param project the SonarQube project the branch or merge request is one of, not {@code null}. When the session
+     *     works with another one by now, nothing happens
      * @param choice the choice, or {@code null} for the automatic scope
      */
-    public void chooseScope(ScopeChoice choice)
+    public void chooseScope(ServerProject project, ScopeChoice choice)
     {
-        post(() -> lists.choose(choice));
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.BOUND && binding.binding().equals(project.binding())
+                && isServer(project.serverUrl()))
+            {
+                lists.choose(choice);
+            }
+        });
     }
 
     /** Tries the live analysis again after it failed. */
@@ -460,6 +491,11 @@ public final class ProjectSession
 
     // The rest runs on the lane.
 
+    private boolean isServer(String serverUrl)
+    {
+        return surroundings != null && serverUrl != null && serverUrl.equals(surroundings.settings().serverUrl());
+    }
+
     private void post(Runnable task)
     {
         lane.execute(() ->
@@ -531,7 +567,7 @@ public final class ProjectSession
             GitHead head = GitHead.read(folder).orElse(null);
             SessionSettings settings = host.settings();
             boolean withSourceFolder = Files.isDirectory(folder.resolve(SOURCE_FOLDER));
-            return new Surroundings(settings, host.storedBinding(), head, withSourceFolder);
+            return new Surroundings(settings, host.storedBinding(settings.serverUrl()), head, withSourceFolder);
         }, (read, failure) ->
         {
             readingSurroundings = false;
@@ -901,12 +937,12 @@ public final class ProjectSession
             surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(),
             binding.kind() == BindingState.Kind.WITHOUT_SERVER ? check.list() : lists.list(), modules.state(),
             engine.status(), openFile);
-        Published last = published;
+        SessionContents last = published;
         if (disposing || last.issues() == snapshot && last.state().equals(state))
         {
             return;
         }
-        published = new Published(state, snapshot);
+        published = new SessionContents(state, snapshot);
         for (SessionListener listener : listeners)
         {
             try
@@ -963,16 +999,6 @@ public final class ProjectSession
                 scan.request();
             }
         }
-    }
-
-    /**
-     * What was published last.
-     *
-     * @param state the state
-     * @param issues the issues
-     */
-    private record Published(SessionState state, ProjectIssuesSnapshot issues)
-    {
     }
 
     /**

@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.views;
 
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -40,6 +41,7 @@ import ru.jimmo.edt.sonarq.ui.preferences.ServerProjectQuestion;
 import ru.jimmo.edt.sonarq.ui.preferences.SettingsField;
 import ru.jimmo.edt.sonarq.ui.session.BindingState;
 import ru.jimmo.edt.sonarq.ui.session.ProjectSession;
+import ru.jimmo.edt.sonarq.ui.session.ServerProject;
 import ru.jimmo.edt.sonarq.ui.session.SessionState;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
@@ -76,6 +78,18 @@ final class SessionActions implements IssuesActions
         {
             action.accept(session);
         }
+    }
+
+    /** Does something with what the user sees; the session may have gone on since. */
+    private void withShown(BiConsumer<ProjectSession, SessionState> action)
+    {
+        withSession(session ->
+        {
+            if (view.shown() != null)
+            {
+                action.accept(session, view.shown());
+            }
+        });
     }
 
     @Override
@@ -165,13 +179,19 @@ final class SessionActions implements IssuesActions
     @Override
     public void chooseScope(String scopeId)
     {
-        withSession(session -> session.chooseScope(SessionViewMapper.choice(scopeId)));
+        withShown((session, shown) ->
+        {
+            if (shown.serverProject() != null)
+            {
+                session.chooseScope(shown.serverProject(), SessionViewMapper.choice(scopeId));
+            }
+        });
     }
 
     @Override
     public void confirmProposedProject()
     {
-        withSession(ProjectSession::confirmBinding);
+        withShown(ProjectSession::confirmBinding);
     }
 
     /** A project named in the settings of the workspace project can only be changed there. */
@@ -180,7 +200,8 @@ final class SessionActions implements IssuesActions
     {
         IProject project = view.project();
         ProjectSession session = view.session();
-        if (project == null || session == null)
+        SessionState shown = view.shown();
+        if (project == null || session == null || shown == null || shown.serverUrl() == null)
         {
             return;
         }
@@ -189,8 +210,8 @@ final class SessionActions implements IssuesActions
             openProjectSettings();
             return;
         }
-        new ServerProjectQuestion(shell(), project).ask(session.state().binding().proposal())
-            .ifPresent(session::chooseBinding);
+        new ServerProjectQuestion(shell(), project).ask(shown.serverUrl(), shown.binding().proposal())
+            .ifPresent(key -> session.chooseBinding(shown.serverUrl(), key));
     }
 
     void openProjectSettings()
@@ -316,9 +337,8 @@ final class SessionActions implements IssuesActions
     @Override
     public void openRule(String ruleKey)
     {
-        ProjectSession session = view.session();
-        boolean onServer = session != null && session.state().binding().kind() == BindingState.Kind.BOUND;
-        IssueActions.openRule(onServer ? Optional.ofNullable(session.state().serverUrl()) : Optional.empty(), ruleKey);
+        Optional<ServerProject> bound = Optional.ofNullable(view.shown()).map(SessionState::serverProject);
+        IssueActions.openRule(bound.map(ServerProject::serverUrl), ruleKey);
     }
 
     /**
@@ -328,7 +348,7 @@ final class SessionActions implements IssuesActions
      */
     void openOnServer(MergedIssue issue)
     {
-        withSession(session -> IssueLinks.page(session.state(), issue).ifPresent(IssueActions::openPage));
+        withShown((session, shown) -> IssueLinks.page(shown, issue).ifPresent(IssueActions::openPage));
     }
 
     @Override
@@ -340,11 +360,11 @@ final class SessionActions implements IssuesActions
     @Override
     public void showDetails(Failure failure)
     {
-        withSession(session ->
+        withShown((session, shown) ->
         {
             boolean live = failure == Failure.LIVE;
             new DetailsDialog(shell(), live ? Messages.Details_LiveTitle : Messages.Details_ServerTitle,
-                live ? FailureDetails.live(session.state()) : FailureDetails.server(session.state())).open();
+                live ? FailureDetails.live(shown) : FailureDetails.server(shown)).open();
         });
     }
 

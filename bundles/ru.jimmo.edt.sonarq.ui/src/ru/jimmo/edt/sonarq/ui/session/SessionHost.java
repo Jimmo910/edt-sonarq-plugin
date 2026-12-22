@@ -34,10 +34,12 @@ public interface SessionHost
     SessionSettings settings();
 
     /**
-     * @return the binding set by the user or found earlier for the configured server,
+     * @param serverUrl the address of the server, or {@code null} for none. It is given, because the one in the
+     *     settings may change while they are read
+     * @return the binding set by the user or found earlier on this server,
      *     {@linkplain ProjectBinding#isConfigured() not configured} when there is none; never {@code null}
      */
-    ProjectBinding storedBinding();
+    ProjectBinding storedBinding(String serverUrl);
 
     /**
      * Remembers for this project that the user works without a server, or that he does not any more.

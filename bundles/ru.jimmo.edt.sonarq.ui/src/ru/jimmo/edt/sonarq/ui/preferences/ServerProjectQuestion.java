@@ -54,12 +54,13 @@ public final class ServerProjectQuestion
     /**
      * Lets the user choose among the found projects, or enter a key when nothing similar was found.
      *
+     * @param serverUrl the server to choose from, not {@code null}
      * @param known what a search has found already, or {@code null} to search now, which can be cancelled
      * @return the key of the project, empty when the user chose none, never {@code null}
      */
-    public Optional<String> ask(BindingProposal known)
+    public Optional<String> ask(String serverUrl, BindingProposal known)
     {
-        BindingProposal proposal = known != null && !known.candidates().isEmpty() ? known : search();
+        BindingProposal proposal = known != null && !known.candidates().isEmpty() ? known : search(serverUrl);
         if (proposal == null)
         {
             return Optional.empty();
@@ -82,7 +83,7 @@ public final class ServerProjectQuestion
     }
 
     /** Returns {@code null} when the search was cancelled or failed; the user knows about it then. */
-    private BindingProposal search()
+    private BindingProposal search(String serverUrl)
     {
         BindingProposal[] found = new BindingProposal[1];
         try
@@ -92,7 +93,7 @@ public final class ServerProjectQuestion
                 monitor.beginTask(Messages.Choice_Progress, IProgressMonitor.UNKNOWN);
                 try
                 {
-                    found[0] = search(monitor);
+                    found[0] = search(serverUrl, monitor);
                 }
                 catch (SonarServerException e)
                 {
@@ -120,10 +121,11 @@ public final class ServerProjectQuestion
         return null;
     }
 
-    private BindingProposal search(IProgressMonitor monitor) throws SonarServerException
+    private BindingProposal search(String serverUrl, IProgressMonitor monitor) throws SonarServerException
     {
-        SonarConnection connection = new SonarConnectionFactory().create().orElseThrow(
-            () -> new SonarServerException(FailureKind.INVALID_URL, "No server address", null)); //$NON-NLS-1$
+        SonarConnection connection = new SonarConnectionFactory().create()
+            .filter(found -> found.baseUrl().equals(serverUrl)).orElseThrow(
+                () -> new SonarServerException(FailureKind.INVALID_URL, "No such server address", null)); //$NON-NLS-1$
         Path folder = Path.of(project.getLocation().toOSString());
         return RequestCancellation.callWith(monitor,
             () -> new BindingFinder(SonarHttpClients.shared(connection)).find(folder, project.getName()));

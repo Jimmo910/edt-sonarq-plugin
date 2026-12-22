@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.Platform;
 
@@ -27,6 +28,8 @@ final class BindingSearch
 
     private final SessionContext context;
 
+    private final Supplier<String> server;
+
     private final Consumer<BindingState> results;
 
     private final Backoff backoff = new Backoff(FIRST_RETRY, LONGEST_RETRY);
@@ -37,12 +40,14 @@ final class BindingSearch
 
     /**
      * @param context the session, not {@code null}
+     * @param server gives the address of the server the session knows, {@code null} for none; not {@code null}
      * @param results gets every outcome: {@link BindingState.Kind#BOUND}, {@link BindingState.Kind#PROPOSED} or
      *     {@link BindingState.Kind#NONE}, the last one also with a failure. Not {@code null}
      */
-    BindingSearch(SessionContext context, Consumer<BindingState> results)
+    BindingSearch(SessionContext context, Supplier<String> server, Consumer<BindingState> results)
     {
         this.context = context;
+        this.server = server;
         this.results = results;
         this.retry = context.timer(this::search);
     }
@@ -50,9 +55,10 @@ final class BindingSearch
     /** Searches the server; after a failure that may pass by itself it is repeated with growing pauses. */
     void search()
     {
+        String serverUrl = server.get();
         start(monitor ->
         {
-            BindingResolution found = context.host().server().findBinding(connection(), monitor);
+            BindingResolution found = context.host().server().findBinding(connection(serverUrl), monitor);
             return found.binding().isConfigured() ? BindingState.bound(found.binding())
                 : BindingState.proposed(found.proposal());
         }, BindingState.SEARCHING, true);
@@ -67,8 +73,9 @@ final class BindingSearch
      */
     void bind(String projectKey, String pathPrefix, BindingState before)
     {
+        String serverUrl = server.get();
         start(monitor -> BindingState.bound(
-            context.host().server().bind(connection(), projectKey, pathPrefix, monitor)), before, false);
+            context.host().server().bind(connection(serverUrl), projectKey, pathPrefix, monitor)), before, false);
     }
 
     /** Stops the search. */
@@ -117,9 +124,10 @@ final class BindingSearch
         });
     }
 
-    private SonarConnection connection() throws SonarServerException
+    /** The settings may name another server already; a project found there would be taken for one of this server. */
+    private SonarConnection connection(String serverUrl) throws SonarServerException
     {
-        return context.host().server().connection().orElseThrow(
+        return context.host().server().connection().filter(found -> found.baseUrl().equals(serverUrl)).orElseThrow(
             () -> new SonarServerException(FailureKind.INVALID_URL, "No server address", null)); //$NON-NLS-1$
     }
 }

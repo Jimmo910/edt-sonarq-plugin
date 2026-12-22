@@ -61,6 +61,8 @@ import ru.jimmo.edt.sonarq.ui.issues.swt.IssuesPanel;
 import ru.jimmo.edt.sonarq.ui.session.BindingState;
 import ru.jimmo.edt.sonarq.ui.session.EngineStatus;
 import ru.jimmo.edt.sonarq.ui.session.ProjectSession;
+import ru.jimmo.edt.sonarq.ui.session.ServerProject;
+import ru.jimmo.edt.sonarq.ui.session.SessionContents;
 import ru.jimmo.edt.sonarq.ui.session.SessionListener;
 import ru.jimmo.edt.sonarq.ui.session.SessionManager;
 import ru.jimmo.edt.sonarq.ui.session.SessionState;
@@ -125,6 +127,9 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     private IProject project;
 
     private ProjectSession session;
+
+    /** The state of the session the panel shows, {@code null} without a session. */
+    private SessionState shown;
 
     private BannerModel notice;
 
@@ -225,7 +230,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     private void fillContextMenu(IMenuManager menu)
     {
         MergedIssue issue = panel.getSelectedIssue();
-        if (issue == null || session == null)
+        if (issue == null || shown == null)
         {
             return;
         }
@@ -239,7 +244,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
         menu.add(new Separator());
         menu.add(action(Messages.View_CopyIssue, panel::copySelection));
         Action browser = action(Messages.View_OpenInBrowser, () -> actions.openOnServer(issue));
-        browser.setEnabled(IssueLinks.page(session.state(), issue).isPresent());
+        browser.setEnabled(IssueLinks.page(shown, issue).isPresent());
         menu.add(browser);
     }
 
@@ -276,12 +281,13 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
 
     private void runAnalysis()
     {
-        if (session == null || session.state().binding().kind() != BindingState.Kind.BOUND)
+        ServerProject wanted = shown != null ? shown.serverProject() : null;
+        if (wanted == null)
         {
             showAnalysis(Messages.View_Analysis_NotReady);
             return;
         }
-        launcher.launch(project, session.state().binding().binding());
+        launcher.launch(project, wanted);
     }
 
     private void showAnalysis(String text)
@@ -320,6 +326,14 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     ProjectSession session()
     {
         return session;
+    }
+
+    /**
+     * @return the state the user sees, or {@code null}. The session may have a newer one already
+     */
+    SessionState shown()
+    {
+        return shown;
     }
 
     /**
@@ -445,6 +459,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
             session.removeListener(sessionListener);
             session = null;
         }
+        shown = null;
         project = null;
     }
 
@@ -470,8 +485,10 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     private void update()
     {
         ViewInput input = ViewInput.of(null);
-        SessionState state = session != null ? session.state() : null;
-        ProjectIssuesSnapshot issues = session != null ? session.issues() : ProjectIssuesSnapshot.EMPTY;
+        SessionContents contents = session != null ? session.contents() : null;
+        SessionState state = contents != null ? contents.state() : null;
+        ProjectIssuesSnapshot issues = contents != null ? contents.issues() : ProjectIssuesSnapshot.EMPTY;
+        shown = state;
         if (state != null)
         {
             input = SessionViewMapper.map(state, issues);

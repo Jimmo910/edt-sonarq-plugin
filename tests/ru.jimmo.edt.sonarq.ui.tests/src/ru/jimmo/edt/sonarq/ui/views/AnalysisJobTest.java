@@ -193,7 +193,7 @@ public class AnalysisJobTest
     {
         RecordingJob(AnalysisRequest request)
         {
-            super(request, (target, cancelled) ->
+            super(request, () -> unchanged, (target, cancelled) ->
             {
                 questions.add(target);
                 whileAsking.run();
@@ -223,6 +223,7 @@ public class AnalysisJobTest
 
     private String gitBranch = "main";
     private boolean agree = true;
+    private boolean unchanged = true;
     private Runnable whileAsking = () ->
     {
         // Nothing happens while the question is on screen.
@@ -542,6 +543,28 @@ public class AnalysisJobTest
         assertRefused(Messages.Analysis_TargetChanged);
     }
 
+    /** The same key may exist on the new server, and a new branch needs no confirmation. */
+    @Test
+    public void settingsThatChangeBeforeTheStartRefuseTheUpload()
+    {
+        unchanged = false;
+
+        uploadJob("feature/x").run(new NullProgressMonitor());
+
+        assertRefused(Messages.Analysis_SettingsChanged);
+    }
+
+    @Test
+    public void settingsThatChangeWhileAskingStartNoPipeline()
+    {
+        whileAsking = () -> unchanged = false;
+
+        ciJob("main", "").run(new NullProgressMonitor());
+
+        assertFalse(trigger.triggered);
+        assertEquals(Messages.Analysis_SettingsChanged, lastStatus());
+    }
+
     @Test
     public void aBranchNameTheScannerWouldExpandRefusesTheUpload()
     {
@@ -621,7 +644,7 @@ public class AnalysisJobTest
             SonarConnection.of("https://sonar.example.com", "squ_token", 42),
             new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
 
-        assertEquals("release/1", new AnalysisJob(request, (target, cancelled) -> false,
+        assertEquals("release/1", new AnalysisJob(request, () -> true, (target, cancelled) -> false,
             successes::incrementAndGet, statuses::add).localBranch());
     }
 
@@ -903,7 +926,7 @@ public class AnalysisJobTest
             new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
         // A budget of 60 ms exercises the same code path as the production ten minutes, without spending them;
         // the reported figure is derived from the budget, so it reads as "within 0 min" here.
-        AnalysisJob shortBudget = new AnalysisJob(request, (target, cancelled) -> true,
+        AnalysisJob shortBudget = new AnalysisJob(request, () -> true, (target, cancelled) -> true,
             successes::incrementAndGet, statuses::add, timeout -> trigger, new AnalysisJob.PollingBudget(60L, 5L));
 
         IStatus result = shortBudget.awaitServerProcessing(workDir, new NullProgressMonitor());

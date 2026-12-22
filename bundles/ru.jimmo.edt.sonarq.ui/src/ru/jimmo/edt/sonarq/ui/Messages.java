@@ -46,6 +46,7 @@ public final class Messages extends NLS
     public static String Analysis_ScannerRunning;
     public static String Analysis_ServerProcessing;
     public static String Analysis_ServerTimeout;
+    public static String Analysis_SettingsChanged;
     public static String Analysis_TargetChanged;
     public static String Analysis_WaitCancelled;
     public static String BslChecksPage_ApplyProfile;

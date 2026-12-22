@@ -126,9 +126,9 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     }
 
     @Override
-    public ProjectBinding storedBinding()
+    public ProjectBinding storedBinding(String serverUrl)
     {
-        return bindings.load(project);
+        return bindings.load(project, serverUrl);
     }
 
     @Override

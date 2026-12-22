@@ -34,6 +34,7 @@ import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
+import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 
 /** Tests for {@link WorkspaceHost} and {@link InstalledEngine}. */
 public class WorkspaceHostTest
@@ -101,6 +102,24 @@ public class WorkspaceHostTest
         assertTrue(host.settings().withoutServer());
         host.storeWithoutServer(false);
         assertFalse("going back to the server counts for all", host.settings().withoutServer());
+    }
+
+    /** The address in the settings may change between reading it and reading the binding. */
+    @Test
+    public void aBindingFoundOnAnotherServerIsNotGiven() throws Exception
+    {
+        String server = "https://a.example.org";
+        new ProjectBindingStore().saveAutomatic(project, server, "trade", "conf");
+        try
+        {
+            assertEquals("trade", host.storedBinding(server).projectKey());
+            assertFalse(host.storedBinding("https://b.example.org").isConfigured());
+            assertFalse(host.storedBinding(null).isConfigured());
+        }
+        finally
+        {
+            preferences.node("automaticBindings").removeNode();
+        }
     }
 
     @Test

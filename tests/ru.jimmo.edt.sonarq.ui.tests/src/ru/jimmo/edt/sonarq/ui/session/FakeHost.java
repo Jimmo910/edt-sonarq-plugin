@@ -132,7 +132,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     }
 
     @Override
-    public ProjectBinding storedBinding()
+    public ProjectBinding storedBinding(String serverUrl)
     {
         return binding;
     }

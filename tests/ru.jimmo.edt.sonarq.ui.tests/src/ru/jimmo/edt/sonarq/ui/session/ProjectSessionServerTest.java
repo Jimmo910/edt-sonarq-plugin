@@ -244,7 +244,7 @@ public class ProjectSessionServerTest
         assertEquals(2, kit.session.state().scope().candidates().size());
         assertNull(kit.session.state().scope().scope().mergeRequest());
 
-        kit.session.chooseScope(new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
+        kit.session.chooseScope(kit.session.state().serverProject(), new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
         kit.scheduler.run();
 
         assertEquals("next", kit.session.state().scope().scope().branch());
@@ -303,7 +303,7 @@ public class ProjectSessionServerTest
         assertEquals("nothing is downloaded", 0, kit.engines.installations);
         assertEquals(OffReason.NOT_BOUND, kit.session.state().engine().offReason());
 
-        kit.session.confirmBinding();
+        kit.session.confirmBinding(kit.session.state());
         kit.scheduler.run();
         assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
         assertEquals(FakeSonar.KEY, kit.host.binding.projectKey());
@@ -325,9 +325,63 @@ public class ProjectSessionServerTest
     {
         propose();
         kit.activate();
-        kit.session.chooseBinding("other-key");
+        kit.session.chooseBinding(kit.sonar.http.url(), "other-key");
         kit.scheduler.run();
         assertEquals("other-key", kit.session.state().binding().binding().projectKey());
+    }
+
+    /** The session hears of the new address a little later; what was found there is not a project of the old server. */
+    @Test
+    public void aSearchDoesNotAskAnotherServer()
+    {
+        kit.unbound();
+        kit.host.found = new BindingResolution(BindingResolution.Source.FOUND,
+            new ProjectBinding(FakeSonar.KEY, "", ""), null);
+        kit.host.afterSettings.set(() -> kit.host.setServerUrl("http://127.0.0.1:9"));
+        kit.activate();
+        assertEquals(0, kit.host.searches);
+        assertNull(kit.session.state().serverProject());
+
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        assertEquals(1, kit.host.searches);
+        assertEquals("http://127.0.0.1:9", kit.session.state().serverProject().serverUrl());
+    }
+
+    @Test
+    public void whatWasChosenForAnotherServerOrProjectIsNotUsed()
+    {
+        propose();
+        kit.activate();
+        SessionState shown = kit.session.state();
+        kit.session.chooseBinding("http://127.0.0.1:9", "other-key");
+        kit.scheduler.run();
+        assertEquals(BindingState.Kind.PROPOSED, kit.session.state().binding().kind());
+
+        kit.host.setServerUrl("http://127.0.0.1:9");
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        kit.session.confirmBinding(shown);
+        kit.scheduler.run();
+        assertEquals("the same proposal of another server", BindingState.Kind.PROPOSED,
+            kit.session.state().binding().kind());
+    }
+
+    @Test
+    public void aBranchOfAnotherProjectIsNotChosen()
+    {
+        kit.sonar.branches.add("next");
+        kit.activate();
+        ServerProject shown = kit.session.state().serverProject();
+        kit.host.binding = new ProjectBinding("another", "", "");
+        kit.session.settingsChanged();
+        kit.session.chooseScope(shown, new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        kit.scheduler.run();
+        assertEquals("another", kit.session.state().serverProject().binding().projectKey());
+        kit.session.chooseScope(shown, new ScopeChoice(ScopeChoice.Kind.BRANCH, "next"));
+        kit.scheduler.run();
+        assertNull(kit.session.state().scope().choice());
+        assertEquals("main", kit.session.state().scope().scope().branch());
     }
 
     @Test

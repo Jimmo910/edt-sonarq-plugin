@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 
@@ -69,7 +70,8 @@ import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
  * {@link AnalysisTargetResolver}). When that cannot be established the run is refused, and when the result
  * would, or may, overwrite existing data the {@link AnalysisConfirmation} decides. A scanner run asks the
  * server once more right before the start, because installing the scanner takes long enough for the answer to
- * change. On a successful scanner run the {@code onSuccess} callback is invoked from the job thread.
+ * change. Changed settings refuse the run as well, because the result could land in a project of another server.
+ * On a successful scanner run the {@code onSuccess} callback is invoked from the job thread.
  */
 public class AnalysisJob extends Job
 {
@@ -95,6 +97,7 @@ public class AnalysisJob extends Job
     private static final PollingBudget DEFAULT_POLLING = new PollingBudget(10L * MILLIS_PER_MINUTE, 3000L);
 
     private final AnalysisRequest request;
+    private final BooleanSupplier unchanged;
     private final AnalysisConfirmation confirmation;
     private final Runnable onSuccess;
     private final Consumer<String> statusReporter;
@@ -106,14 +109,15 @@ public class AnalysisJob extends Job
      * Creates the job.
      *
      * @param request the launch inputs, not {@code null}
+     * @param unchanged tells in the job thread whether the settings still are those of the request, not {@code null}
      * @param confirmation asked in the job thread before existing server data is overwritten, not {@code null}
      * @param onSuccess invoked in the job thread only on a successful scanner-path run, not {@code null}
      * @param statusReporter receives user-facing status text; must be thread-safe, not {@code null}
      */
-    public AnalysisJob(AnalysisRequest request, AnalysisConfirmation confirmation, Runnable onSuccess,
-        Consumer<String> statusReporter)
+    public AnalysisJob(AnalysisRequest request, BooleanSupplier unchanged, AnalysisConfirmation confirmation,
+        Runnable onSuccess, Consumer<String> statusReporter)
     {
-        this(request, confirmation, onSuccess, statusReporter, CiTriggerClient::new, DEFAULT_POLLING);
+        this(request, unchanged, confirmation, onSuccess, statusReporter, CiTriggerClient::new, DEFAULT_POLLING);
     }
 
     /**
@@ -121,20 +125,23 @@ public class AnalysisJob extends Job
      *
      * <p>Package-private: it exists so the headless test fragment can drive the CI trigger path against a
      * fake transport and exhaust the polling budget in milliseconds instead of ten minutes. Production code
-     * uses the four-argument constructor.
+     * uses the five-argument constructor.
      *
      * @param request the launch inputs, not {@code null}
+     * @param unchanged tells in the job thread whether the settings still are those of the request, not {@code null}
      * @param confirmation asked in the job thread before existing server data is overwritten, not {@code null}
      * @param onSuccess invoked in the job thread only on a successful scanner-path run, not {@code null}
      * @param statusReporter receives user-facing status text; must be thread-safe, not {@code null}
      * @param ciTriggerFactory builds the CI transport from the connection timeout, not {@code null}
      * @param polling the Compute Engine polling budget, not {@code null}
      */
-    AnalysisJob(AnalysisRequest request, AnalysisConfirmation confirmation, Runnable onSuccess,
-        Consumer<String> statusReporter, IntFunction<ICiTrigger> ciTriggerFactory, PollingBudget polling)
+    AnalysisJob(AnalysisRequest request, BooleanSupplier unchanged, AnalysisConfirmation confirmation,
+        Runnable onSuccess, Consumer<String> statusReporter, IntFunction<ICiTrigger> ciTriggerFactory,
+        PollingBudget polling)
     {
         super(Messages.AnalysisJob_Name);
         this.request = request;
+        this.unchanged = unchanged;
         this.confirmation = confirmation;
         this.onSuccess = onSuccess;
         this.statusReporter = statusReporter;
@@ -304,6 +311,11 @@ public class AnalysisJob extends Job
             return Status.OK_STATUS;
         }
         confirm(branchPassed ? target : target.decidedByPipeline(), monitor);
+        if (!unchanged.getAsBoolean())
+        {
+            report(Messages.Analysis_SettingsChanged);
+            return Status.OK_STATUS;
+        }
         try (ICiTrigger trigger = ciTriggerFactory.apply(request.connection().timeoutSeconds()))
         {
             checkCancelled(monitor);
@@ -414,6 +426,11 @@ public class AnalysisJob extends Job
         if (!target.sameUpload(current))
         {
             report(Messages.Analysis_TargetChanged);
+            return Status.OK_STATUS;
+        }
+        if (!unchanged.getAsBoolean())
+        {
+            report(Messages.Analysis_SettingsChanged);
             return Status.OK_STATUS;
         }
         report(Messages.Analysis_ScannerRunning);

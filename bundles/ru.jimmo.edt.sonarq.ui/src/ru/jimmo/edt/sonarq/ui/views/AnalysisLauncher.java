@@ -25,12 +25,11 @@ import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchConfig;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
-import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
+import ru.jimmo.edt.sonarq.ui.session.ServerProject;
 import ru.jimmo.edt.sonarq.ui.settings.AnalysisLaunchConfigFactory;
 import ru.jimmo.edt.sonarq.ui.settings.SecureTokenStore;
-import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 
 /**
  * Starts the analysis of the checked-out branch on the server for the issues view, one at a time. {@link AnalysisJob}
@@ -62,31 +61,33 @@ final class AnalysisLauncher
     }
 
     /**
-     * Starts an analysis.
+     * Starts an analysis, unless the settings say something else than what the user sees.
      *
      * @param project the project with a location, not {@code null}
-     * @param binding its binding, configured, not {@code null}
+     * @param wanted the SonarQube project the view shows for it, not {@code null}
      */
-    void launch(IProject project, ProjectBinding binding)
+    void launch(IProject project, ServerProject wanted)
     {
         if (running != null)
         {
             status.accept(Messages.Analysis_AlreadyRunning);
             return;
         }
-        Optional<SonarConnection> connection = new SonarConnectionFactory().create();
-        if (connection.isEmpty() || !binding.isConfigured())
+        AnalysisSettings settings = AnalysisSettings.of(project);
+        Optional<SonarConnection> connection = settings.connectionTo(wanted);
+        if (connection.isEmpty())
         {
-            status.accept(Messages.View_Analysis_NotReady);
+            status.accept(Messages.Analysis_SettingsChanged);
             return;
         }
         AnalysisLaunchConfig config = new AnalysisLaunchConfigFactory().create();
-        AnalysisRequest request = new AnalysisRequest(project, binding, connection.get(), config,
+        AnalysisRequest request = new AnalysisRequest(project, wanted.binding(), connection.get(), config,
             new SecureTokenStore().loadCiSecret(config.ciUrl()),
             Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString()),
             SonarHttpClients.shared(connection.get()));
-        AnalysisJob job = new AnalysisJob(request,
-            (target, cancelled) -> UiQuestion.ask(this::post, () -> confirm(target, binding.projectKey()), cancelled),
+        AnalysisJob job = new AnalysisJob(request, () -> settings.isUnchanged(wanted, connection.get()),
+            (target, cancelled) -> UiQuestion.ask(this::post, () -> confirm(target, wanted.binding().projectKey()),
+                cancelled),
             () -> post(() -> tell(() -> success.accept(project))),
             text -> post(() -> tell(() -> status.accept(text))));
         job.addJobChangeListener(new JobChangeAdapter()
