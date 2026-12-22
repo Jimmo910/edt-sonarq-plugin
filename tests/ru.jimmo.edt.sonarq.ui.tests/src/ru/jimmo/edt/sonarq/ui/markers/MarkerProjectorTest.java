@@ -241,11 +241,7 @@ public class MarkerProjectorTest
         assertFalse(projector.isWritten("a.bsl", none));
 
         file.setCharset("UTF-8", null);
-        for (int attempt = 0; attempt < 500 && !projector.isWritten("a.bsl", none); attempt++)
-        {
-            Thread.sleep(20);
-        }
-        assertTrue(projector.isWritten("a.bsl", none));
+        awaitWritten(none);
         assertEquals(Set.of(), keys(file));
     }
 
@@ -264,9 +260,10 @@ public class MarkerProjectorTest
     public void anOutdatedPlanIsNotWritten() throws Exception
     {
         IFile file = create("a.bsl", TEXT);
+        FileIssues current = IssueSamples.file("a.bsl", TEXT, IssueSamples.live("current", 1, TEXT));
         whileTheFileIsLocked(file, IssueSamples.file("a.bsl", TEXT, IssueSamples.live("outdated", 1, TEXT)),
-            () -> projector.issuesChanged(IssueSamples.snapshot(
-                IssueSamples.file("a.bsl", TEXT, IssueSamples.live("current", 1, TEXT))), Set.of("a.bsl")));
+            () -> projector.issuesChanged(IssueSamples.snapshot(current), Set.of("a.bsl")));
+        awaitWritten(current);
 
         assertEquals(Set.of("current"), keys(file));
         assertEquals("the outdated issue was never shown", 1, events.size());
@@ -338,6 +335,17 @@ public class MarkerProjectorTest
             paths.add(file.path());
         }
         projector.issuesChanged(IssueSamples.snapshot(files), paths);
+        await();
+    }
+
+    /** Waits for issues that need more than one run of the job. */
+    private void awaitWritten(FileIssues issues) throws InterruptedException
+    {
+        for (int attempt = 0; attempt < 500 && !projector.isWritten(issues.path(), issues); attempt++)
+        {
+            Thread.sleep(20);
+        }
+        assertTrue(projector.isWritten(issues.path(), issues));
         await();
     }
 
