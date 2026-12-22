@@ -75,7 +75,7 @@ final class IssueIcons
     {
         return get(switch (origin)
         {
-            case SERVER -> "server"; //$NON-NLS-1$
+            case SERVER, CHECK -> "server"; //$NON-NLS-1$
             case LIVE -> "live"; //$NON-NLS-1$
             case UNVERIFIED -> "unverified"; //$NON-NLS-1$
             case STALE -> "stale"; //$NON-NLS-1$

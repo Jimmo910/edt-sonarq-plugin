@@ -71,7 +71,7 @@ final class ChangedModules
     /** When a module was opened, edited or saved, by a counter. */
     private final Map<String, Long> recent = new HashMap<>();
 
-    private final Map<Layer, LayerTexts> layers = new EnumMap<>(Layer.class);
+    private final Map<Layer, OldTexts> layers = new EnumMap<>(Layer.class);
 
     private long uses;
 
@@ -137,6 +137,7 @@ final class ChangedModules
         started = true;
         sourceFolder = newSourceFolder;
         componentPrefix = newComponentPrefix;
+        layers.clear();
         restart();
     }
 
@@ -182,7 +183,7 @@ final class ChangedModules
     /**
      * @param newLayers the lists in use, not {@code null}
      */
-    void setLayers(Map<Layer, LayerTexts> newLayers)
+    void setLayers(Map<Layer, OldTexts> newLayers)
     {
         layers.clear();
         layers.putAll(newLayers);
@@ -665,7 +666,7 @@ final class ChangedModules
         }
         for (Layer layer : NEWEST_FIRST)
         {
-            LayerTexts texts = layers.get(layer);
+            OldTexts texts = layers.get(layer);
             if (texts != null && (module.old(layer) == null || module.old(layer).source != texts))
             {
                 LocalChange change = module.change;
@@ -732,7 +733,7 @@ final class ChangedModules
         }
     }
 
-    private void oldTextRead(TrackedModule module, Layer layer, LayerTexts texts, OldText text)
+    private void oldTextRead(TrackedModule module, Layer layer, OldTexts texts, OldText text)
     {
         if (layers.get(layer) != texts)
         {

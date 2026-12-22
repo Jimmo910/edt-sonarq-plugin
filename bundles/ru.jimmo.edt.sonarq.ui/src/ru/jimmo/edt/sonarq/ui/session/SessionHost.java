@@ -9,6 +9,10 @@ package ru.jimmo.edt.sonarq.ui.session;
 import java.nio.file.Path;
 import java.util.Optional;
 
+import org.eclipse.core.runtime.IProgressMonitor;
+
+import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 
 /** What a session needs of its workspace project. All methods may be slow and are called in the background. */
@@ -49,6 +53,16 @@ public interface SessionHost
      * @return the text, empty when it cannot be read
      */
     Optional<String> read(String path);
+
+    /**
+     * Checks the whole project on this computer. Takes minutes for a large configuration.
+     *
+     * @param monitor cancels the check, not {@code null}
+     * @return the found issues; their components are named by {@link #name()} and the project-relative path. Never
+     *     {@code null}
+     * @throws SonarServerException when the check fails, with a text for the user
+     */
+    IssueSnapshot checkWholeProject(IProgressMonitor monitor) throws SonarServerException;
 
     /**
      * @return the server of the settings, never {@code null}

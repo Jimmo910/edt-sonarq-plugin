@@ -1,0 +1,162 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.session;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import org.eclipse.core.runtime.Platform;
+
+import ru.jimmo.edt.sonarq.core.live.LiveConfigurations;
+import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
+import ru.jimmo.edt.sonarq.core.model.SonarIssue;
+import ru.jimmo.edt.sonarq.core.state.Acceptance;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
+import ru.jimmo.edt.sonarq.core.state.Layer;
+import ru.jimmo.edt.sonarq.core.state.RefreshTicket;
+import ru.jimmo.edt.sonarq.core.state.ServerIssues;
+import ru.jimmo.edt.sonarq.ui.session.Background.Cancellation;
+
+/**
+ * Checks the whole project on this computer when the user works without a server. The result takes the place of the
+ * list of a server. Runs only on request, because it takes minutes and gigabytes on a large configuration.
+ *
+ * <p>Must be used on the lane of the session.
+ */
+final class WholeCheck
+{
+    /** Names the list, so that the result of a later check replaces it. */
+    private static final String SOURCE = "whole check"; //$NON-NLS-1$
+
+    private final SessionContext context;
+
+    private final Consumer<Map<Layer, OldTexts>> layers;
+
+    private ListState list = ListState.EMPTY;
+
+    private Cancellation running;
+
+    /**
+     * @param context the session, not {@code null}
+     * @param layers gets the texts behind the accepted list, not {@code null}
+     */
+    WholeCheck(SessionContext context, Consumer<Map<Layer, OldTexts>> layers)
+    {
+        this.context = context;
+        this.layers = layers;
+    }
+
+    ListState list()
+    {
+        return list;
+    }
+
+    /**
+     * Starts the check unless it runs already.
+     *
+     * @param changed the files that differ from git, or {@code null} when they are not known
+     */
+    void start(Collection<String> changed)
+    {
+        if (running != null)
+        {
+            return;
+        }
+        RefreshTicket ticket = context.issues().startRefresh(Layer.BASELINE);
+        Cancellation started = new Cancellation();
+        running = started;
+        list = list.loading(0, 0);
+        context.stateChanged().run();
+        context.background().run(started, monitor ->
+        {
+            CheckedTexts texts = CheckedTexts.keep(context.host(), changed);
+            return new Result(texts, context.host().checkWholeProject(monitor));
+        }, (result, failure) -> finished(started, ticket, result, failure));
+    }
+
+    /** Stops the running check; the earlier list stays. */
+    void cancel()
+    {
+        if (running != null)
+        {
+            running.cancel();
+            running = null;
+            list = list.idle();
+            context.stateChanged().run();
+        }
+    }
+
+    /** Stops the running check and forgets the list, because the project gets its issues from elsewhere now. */
+    void reset()
+    {
+        cancel();
+        list = ListState.EMPTY;
+    }
+
+    /** Takes note that another branch was checked out, so the list is about other texts. */
+    void checkoutChanged()
+    {
+        cancel();
+        if (list.kind() != ListState.Kind.EMPTY)
+        {
+            list = list.withKind(ListState.Kind.STALE);
+        }
+    }
+
+    private void finished(Cancellation ended, RefreshTicket ticket, Result result, Exception failure)
+    {
+        if (running != ended)
+        {
+            return;
+        }
+        running = null;
+        if (failure != null)
+        {
+            Platform.getLog(WholeCheck.class).warn("The check of the whole project failed", failure); //$NON-NLS-1$
+            context.issues().failRefresh(ticket);
+            list = ListState.finished(ServerLists.kindOf(failure), true, failure.getMessage());
+        }
+        else if (context.issues().acceptRefresh(ticket, result.toIssues()) == Acceptance.ACCEPTED)
+        {
+            list = ListState.finished(null, false, null);
+            layers.accept(Map.of(Layer.BASELINE, result.texts()));
+        }
+        else
+        {
+            list = list.idle();
+        }
+        context.stateChanged().run();
+    }
+
+    /**
+     * The outcome of a check.
+     *
+     * @param texts the texts it saw
+     * @param found what it found
+     */
+    private record Result(CheckedTexts texts, IssueSnapshot found)
+    {
+        ServerIssues toIssues()
+        {
+            List<SonarIssue> issues = found.issues().stream().map(Result::withFullRule).toList();
+            return new ServerIssues(SOURCE, texts.analysisId(), null, issues,
+                found.truncated() ? Completeness.TRUNCATED : Completeness.COMPLETE, Completeness.COMPLETE, Map.of(),
+                found.serverTotal(), found.loadedAt());
+        }
+
+        /** The report names the rules without the repository, the live engine with it. */
+        private static SonarIssue withFullRule(SonarIssue issue)
+        {
+            return issue.ruleKey().indexOf(':') >= 0 ? issue
+                : new SonarIssue(issue.key(), LiveConfigurations.RULE_PREFIX + issue.ruleKey(), issue.severity(),
+                    issue.type(), issue.componentKey(), issue.message(), issue.line(), issue.lineAnchor(),
+                    issue.range(), issue.lineHash());
+        }
+    }
+}

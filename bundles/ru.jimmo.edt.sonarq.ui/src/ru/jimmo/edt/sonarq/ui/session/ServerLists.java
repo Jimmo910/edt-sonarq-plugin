@@ -57,7 +57,7 @@ final class ServerLists
 
     private final Listener listener;
 
-    private final Map<Layer, LayerTexts> layers = new EnumMap<>(Layer.class);
+    private final Map<Layer, OldTexts> layers = new EnumMap<>(Layer.class);
 
     private final Backoff backoff = new Backoff(FIRST_RETRY, LONGEST_RETRY);
 
@@ -375,11 +375,11 @@ final class ServerLists
         {
             if (failure != null)
             {
-                failed(ended, kindOf(failure));
+                failed(ended, kindOf(failure), failure.getMessage());
             }
             else if (loaded == null)
             {
-                failed(ended, scope.failure());
+                failed(ended, scope.failure(), null);
             }
             else
             {
@@ -406,7 +406,7 @@ final class ServerLists
         context.stateChanged().run();
     }
 
-    private static FailureKind kindOf(Exception failure)
+    static FailureKind kindOf(Exception failure)
     {
         if (failure instanceof SonarServerException server)
         {
@@ -421,7 +421,7 @@ final class ServerLists
         Platform.getLog(ServerLists.class).error(failure.getMessage(), failure);
     }
 
-    private void failed(Run ended, FailureKind kind)
+    private void failed(Run ended, FailureKind kind, String detail)
     {
         if (ended.baseline != null)
         {
@@ -429,7 +429,7 @@ final class ServerLists
             context.issues().failRefresh(ended.mergeRequest);
         }
         listener.profileUnavailable();
-        list = ListState.finished(kind, true);
+        list = ListState.finished(kind, true, detail);
         planRetry(kind);
     }
 
@@ -448,7 +448,7 @@ final class ServerLists
             mergeRequestTaken = accept(ended.cache, Layer.MERGE_REQUEST, ended.mergeRequest, loaded.mergeRequest());
             failure = failure != null ? failure : loaded.mergeRequest().failure();
         }
-        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken);
+        list = ListState.finished(failure, failure != null || !baselineTaken || !mergeRequestTaken, null);
         planRetry(failure);
         listener.layersChanged(Map.copyOf(layers));
         store(ended, loaded, baselineTaken, mergeRequestTaken);
@@ -540,7 +540,7 @@ final class ServerLists
         /**
          * @param layers the lists in use, not {@code null}
          */
-        void layersChanged(Map<Layer, LayerTexts> layers);
+        void layersChanged(Map<Layer, OldTexts> layers);
 
         /** The scope, and with it the base branch, may be another one. */
         void scopeChanged();

@@ -23,6 +23,7 @@ import ru.jimmo.edt.sonarq.core.scope.GitHead;
 import ru.jimmo.edt.sonarq.core.serverdata.QualityProfile;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
+import ru.jimmo.edt.sonarq.core.state.ChangeScope;
 import ru.jimmo.edt.sonarq.core.state.IssueMapping;
 import ru.jimmo.edt.sonarq.core.state.Layer;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssues;
@@ -91,6 +92,8 @@ public final class ProjectSession
 
     private final ServerLists lists;
 
+    private final WholeCheck check;
+
     private final ChangeScan scan;
 
     private final ChangedModules modules;
@@ -153,6 +156,7 @@ public final class ProjectSession
         SessionContext context =
             new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
         this.lists = new ServerLists(context, new ServerResults());
+        this.check = new WholeCheck(context, this::setLayers);
         this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
         this.modules = new ChangedModules(context, liveLimit, this::workChanged);
         this.engine = new EngineControl(context, engines, slot, modules);
@@ -242,6 +246,34 @@ public final class ProjectSession
             active = true;
             refreshNow = true;
             readSurroundings();
+        });
+    }
+
+    /**
+     * Stops the running load of the lists or the running check of the whole project. The earlier list stays.
+     */
+    public void cancelRefresh()
+    {
+        post(() ->
+        {
+            lists.cancel();
+            check.cancel();
+        });
+    }
+
+    /**
+     * Checks the whole project on this computer; the result takes the place of the list of a server. Does nothing
+     * unless the user works without a server.
+     */
+    public void checkWholeProject()
+    {
+        post(() ->
+        {
+            if (binding.kind() == BindingState.Kind.WITHOUT_SERVER)
+            {
+                ChangeScope changed = modules.state().scope();
+                check.start(changed.known() ? changed.paths() : null);
+            }
         });
     }
 
@@ -438,6 +470,7 @@ public final class ProjectSession
     {
         search.cancel();
         lists.cancel();
+        check.cancel();
         scan.stop();
         modules.cancelReads();
         refreshTimer.cancel();
@@ -513,6 +546,11 @@ public final class ProjectSession
         }
         else if (load)
         {
+            if (binding.kind() == BindingState.Kind.BOUND)
+            {
+                // Forgets that another project could not be chosen.
+                binding = BindingState.bound(binding.binding());
+            }
             lists.load();
         }
         updatePermissions();
@@ -612,6 +650,7 @@ public final class ProjectSession
             return;
         }
         lists.unbind();
+        check.reset();
         engine.forgetRules();
         String projectKey = host.name();
         String prefix = ""; //$NON-NLS-1$
@@ -723,6 +762,7 @@ public final class ProjectSession
         {
             issues.checkoutChanged();
             lists.checkoutChanged(head.branch());
+            check.checkoutChanged();
             modules.restart();
             if (!active)
             {
@@ -765,6 +805,11 @@ public final class ProjectSession
         }
     }
 
+    private void setLayers(Map<Layer, OldTexts> layers)
+    {
+        modules.setLayers(layers);
+    }
+
     private void workChanged()
     {
         engine.update();
@@ -796,8 +841,9 @@ public final class ProjectSession
     {
         publishing = false;
         SessionState state = new SessionState(host.name(),
-            surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(), lists.list(),
-            modules.state(), engine.status(), openFile);
+            surroundings != null ? surroundings.settings().serverUrl() : null, binding, lists.scope(),
+            binding.kind() == BindingState.Kind.WITHOUT_SERVER ? check.list() : lists.list(), modules.state(),
+            engine.status(), openFile);
         Published last = published;
         if (disposing || last.issues() == snapshot && last.state().equals(state))
         {
@@ -823,9 +869,9 @@ public final class ProjectSession
         private String lastBase;
 
         @Override
-        public void layersChanged(Map<Layer, LayerTexts> layers)
+        public void layersChanged(Map<Layer, OldTexts> layers)
         {
-            modules.setLayers(layers);
+            setLayers(layers);
         }
 
         @Override

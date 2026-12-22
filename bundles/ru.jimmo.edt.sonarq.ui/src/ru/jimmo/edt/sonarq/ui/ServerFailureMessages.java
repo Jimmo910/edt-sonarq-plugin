@@ -51,6 +51,24 @@ public final class ServerFailureMessages
     }
 
     /**
+     * Returns the explanation of a failure of which only the kind is known.
+     *
+     * @param kind the kind, not {@code null}
+     * @return the explanation, never {@code null}
+     */
+    public static String headline(FailureKind kind)
+    {
+        String text = switch (kind)
+        {
+            case REDIRECTED -> Messages.ServerFailure_RedirectedElsewhere;
+            case OTHER -> Messages.ServerFailure_Other;
+            default -> headline(new SonarServerException(kind, "", null)); //$NON-NLS-1$
+        };
+        // The status code is not known.
+        return text.replaceFirst(" \\(HTTP \\d+\\)", ""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * Returns the explanation followed, on the next line, by the technical detail. A status line shows only
      * the first line; tooltips and the details dialog show both.
      *

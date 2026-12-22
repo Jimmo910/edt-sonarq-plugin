@@ -1,0 +1,309 @@
+/**
+ * SonarQ in EDT
+ * Copyright (C) 2026 Jimmo910
+ * Licensed under EPL-2.0
+ */
+
+package ru.jimmo.edt.sonarq.ui.views;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
+import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
+import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.live.LiveFailure;
+import ru.jimmo.edt.sonarq.core.model.BranchInfo;
+import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
+import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
+import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
+import ru.jimmo.edt.sonarq.ui.issues.BannerModel;
+import ru.jimmo.edt.sonarq.ui.issues.ChangesProblem;
+import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
+import ru.jimmo.edt.sonarq.ui.issues.IssuesMessages;
+import ru.jimmo.edt.sonarq.ui.issues.LiveStatus;
+import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
+import ru.jimmo.edt.sonarq.ui.issues.ScopeOption;
+import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
+import ru.jimmo.edt.sonarq.ui.session.BindingState;
+import ru.jimmo.edt.sonarq.ui.session.ChangesState;
+import ru.jimmo.edt.sonarq.ui.session.EngineStatus;
+import ru.jimmo.edt.sonarq.ui.session.ListState;
+import ru.jimmo.edt.sonarq.ui.session.ScopeState;
+import ru.jimmo.edt.sonarq.ui.session.SessionState;
+
+/** Tells the issues view in words what a session knows. */
+public final class SessionViewMapper
+{
+    private static final String AUTOMATIC = "auto"; //$NON-NLS-1$
+
+    private static final String BRANCH = "branch:"; //$NON-NLS-1$
+
+    private static final String MERGE_REQUEST = "request:"; //$NON-NLS-1$
+
+    /** More names than this say nothing in a sentence. */
+    private static final int MAX_NAMES = 3;
+
+    private static final long MEGABYTE = 1_000_000;
+
+    private SessionViewMapper()
+    {
+    }
+
+    /**
+     * @param state the state of the session, not {@code null}
+     * @param issues its issues, not {@code null}
+     * @return what the view shows, without the projects to switch to, never {@code null}
+     */
+    public static ViewInput map(SessionState state, ProjectIssuesSnapshot issues)
+    {
+        ListState list = state.list();
+        ViewInput input = ViewInput.of(state.project()).withConnection(connection(state))
+            .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
+            .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
+            .withLive(live(state.engine(), state.changes()))
+            .withProgress(list.isLoading() ? new RefreshProgress(list.progress().loaded(), list.progress().total())
+                : null);
+        if (!state.scope().candidates().isEmpty())
+        {
+            input = input.withNotice(new BannerModel(IssuesMessages.Banner_ChooseRequest,
+                IssuesMessages.Banner_ChooseRequest_Text, List.of()));
+        }
+        return withChanges(input, state.changes());
+    }
+
+    private static ViewInput withChanges(ViewInput input, ChangesState changes)
+    {
+        if (!changes.calculated())
+        {
+            return input.withUnknownChanges(ChangesProblem.CALCULATING);
+        }
+        return changes.problem() != null || !changes.scope().known()
+            ? input.withUnknownChanges(ChangesProblem.of(changes.problem())) : input.withChanges(changes.scope());
+    }
+
+    // The connection.
+
+    private static ConnectionStatus connection(SessionState state)
+    {
+        BindingState binding = state.binding();
+        return switch (binding.kind())
+        {
+            case UNKNOWN -> ConnectionStatus.of(ConnectionStatus.Kind.STARTING);
+            case NOT_CONFIGURED -> ConnectionStatus.NOT_CONFIGURED;
+            case SEARCHING -> ConnectionStatus.of(ConnectionStatus.Kind.SEARCHING);
+            case NONE -> notFound(binding);
+            case PROPOSED -> proposed(state.serverUrl(), binding);
+            case BOUND -> bound(state);
+            case WITHOUT_SERVER -> state.list().failure() == null ? ConnectionStatus.WITHOUT_SERVER
+                : ConnectionStatus.failed(ConnectionStatus.Kind.WITHOUT_SERVER, firstLine(state.list()));
+        };
+    }
+
+    private static ConnectionStatus notFound(BindingState binding)
+    {
+        if (binding.failure() != null)
+        {
+            return failed(binding.failure());
+        }
+        if (binding.proposal() == null)
+        {
+            // The search begins as soon as the session is active.
+            return ConnectionStatus.of(ConnectionStatus.Kind.STARTING);
+        }
+        List<String> names = binding.proposal().searchedNames();
+        return ConnectionStatus.failed(ConnectionStatus.Kind.NOT_BOUND,
+            names.isEmpty() ? null : IssuesMessages.format(IssuesMessages.Binding_NotFound, join(names)));
+    }
+
+    private static ConnectionStatus proposed(String server, BindingState binding)
+    {
+        BindingProposal proposal = binding.proposal();
+        String problem = binding.failure() != null ? ServerFailureMessages.headline(binding.failure()) : null;
+        if (!proposal.projectKey().isEmpty())
+        {
+            return new ConnectionStatus(ConnectionStatus.Kind.PROPOSED, server, proposal.projectName(), problem);
+        }
+        List<String> names = proposal.candidates().stream().map(BindingCandidate::name).toList();
+        return ConnectionStatus.failed(ConnectionStatus.Kind.NOT_BOUND,
+            problem != null ? problem : IssuesMessages.format(IssuesMessages.Binding_Several, join(names)));
+    }
+
+    private static String join(List<String> names)
+    {
+        String shown = String.join(", ", names.subList(0, Math.min(MAX_NAMES, names.size()))); //$NON-NLS-1$
+        return names.size() > MAX_NAMES ? shown + "..." : shown; //$NON-NLS-1$
+    }
+
+    private static ConnectionStatus bound(SessionState state)
+    {
+        ScopeState scope = state.scope();
+        FailureKind failure = state.list().failure() != null ? state.list().failure() : scope.failure();
+        if (failure != null)
+        {
+            return failed(failure);
+        }
+        if (scope.problem() != null)
+        {
+            return ConnectionStatus.failed(ConnectionStatus.Kind.FAILED, IssuesMessages.Scope_Unknown);
+        }
+        return state.binding().failure() == null ? ConnectionStatus.CONNECTED : ConnectionStatus.failed(
+            ConnectionStatus.Kind.CONNECTED, ServerFailureMessages.headline(state.binding().failure()));
+    }
+
+    private static ConnectionStatus failed(FailureKind failure)
+    {
+        ConnectionStatus.Kind kind = switch (failure)
+        {
+            case UNKNOWN_HOST, CONNECTION_REFUSED, TIMEOUT, NETWORK -> ConnectionStatus.Kind.UNREACHABLE;
+            case INVALID_TOKEN, UNAUTHORIZED -> ConnectionStatus.Kind.DENIED;
+            case INVALID_URL, URL_WITH_CREDENTIALS, TLS, INTERRUPTED, REDIRECTED, FORBIDDEN, NOT_FOUND, RATE_LIMITED,
+                REJECTED, SERVER_ERROR, NOT_SONARQUBE, OTHER -> ConnectionStatus.Kind.FAILED;
+        };
+        return ConnectionStatus.failed(kind, ServerFailureMessages.headline(failure));
+    }
+
+    /** The check of the whole project explains its failures itself; the rest of the text is for the details. */
+    private static String firstLine(ListState list)
+    {
+        return list.detail().lines().filter(line -> !line.isBlank()).findFirst()
+            .orElseGet(() -> ServerFailureMessages.headline(list.failure()));
+    }
+
+    // The branch.
+
+    private static ScopeOption shownScope(ServerScope scope)
+    {
+        if (scope == null)
+        {
+            return null;
+        }
+        if (scope.mergeRequest() != null)
+        {
+            return option(scope.mergeRequest());
+        }
+        return scope.branch().isEmpty() ? null : ScopeOption.branch(BRANCH + scope.branch(), scope.branch());
+    }
+
+    private static ScopeOption option(MergeRequestInfo request)
+    {
+        return ScopeOption.mergeRequest(MERGE_REQUEST + request.key(), request.key(),
+            request.title().isBlank() ? request.branch() : request.title());
+    }
+
+    /** The merge requests of the local branch come first, because the user is asked to choose one of them. */
+    private static List<ScopeOption> scopes(ScopeState state)
+    {
+        List<ScopeOption> options = new ArrayList<>();
+        if (state.choice() != null)
+        {
+            options.add(ScopeOption.automatic(AUTOMATIC));
+        }
+        state.candidates().forEach(request -> options.add(option(request)));
+        state.mergeRequests().stream().filter(request -> !state.candidates().contains(request))
+            .forEach(request -> options.add(option(request)));
+        state.branches().stream().map(BranchInfo::name)
+            .forEach(name -> options.add(ScopeOption.branch(BRANCH + name, name)));
+        return options;
+    }
+
+    /**
+     * @param id the {@link ScopeOption#id()} of an option made here, not {@code null}
+     * @return what to give to the session, {@code null} for the automatic scope
+     */
+    public static ScopeChoice choice(String id)
+    {
+        if (id.startsWith(BRANCH))
+        {
+            return new ScopeChoice(ScopeChoice.Kind.BRANCH, id.substring(BRANCH.length()));
+        }
+        return id.startsWith(MERGE_REQUEST)
+            ? new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, id.substring(MERGE_REQUEST.length())) : null;
+    }
+
+    private static String scopeNote(ServerScope scope)
+    {
+        if (scope == null)
+        {
+            return null;
+        }
+        if (scope.choiceDropped())
+        {
+            return IssuesMessages.Scope_Note_Dropped;
+        }
+        return switch (scope.reason())
+        {
+            case BRANCH_NOT_ANALYSED ->
+                IssuesMessages.format(IssuesMessages.Scope_Note_NotAnalysed, scope.branch());
+            case NO_LOCAL_BRANCH -> IssuesMessages.format(IssuesMessages.Scope_Note_NoBranch, scope.branch());
+            case BRANCH_ANALYSED, BRANCH_CHOSEN, MERGE_REQUEST_TARGET, NO_BRANCH_SUPPORT -> null;
+        };
+    }
+
+    // The live analysis.
+
+    private static LiveStatus live(EngineStatus engine, ChangesState changes)
+    {
+        return switch (engine.kind())
+        {
+            case OFF -> switch (engine.offReason())
+            {
+                case DISABLED -> LiveStatus.DISABLED;
+                case NOT_BOUND -> LiveStatus.OFF;
+                // It starts by itself with the first change.
+                case NO_CHANGES -> ready(changes);
+                case OTHER_PROJECT -> new LiveStatus(LiveStatus.Kind.OFF, IssuesMessages.Live_OtherProject);
+            };
+            case INSTALLING -> new LiveStatus(LiveStatus.Kind.PREPARING, installing(engine));
+            case PREPARING -> engine.failure() == null ? LiveStatus.PREPARING
+                : new LiveStatus(LiveStatus.Kind.PREPARING,
+                    IssuesMessages.format(IssuesMessages.Live_Restarting, reason(engine.failure().reason())));
+            case READY -> ready(changes);
+            case FAILED -> LiveStatus.failed(problem(engine));
+        };
+    }
+
+    private static LiveStatus ready(ChangesState changes)
+    {
+        return changes.leftOut() <= 0 ? LiveStatus.READY : new LiveStatus(LiveStatus.Kind.READY,
+            IssuesMessages.format(IssuesMessages.Live_LeftOut, changes.analysed(), changes.modules()));
+    }
+
+    private static String installing(EngineStatus engine)
+    {
+        return engine.downloadSize() <= 0 ? IssuesMessages.Live_InstallingStart
+            : IssuesMessages.format(IssuesMessages.Live_Installing, engine.downloaded() / MEGABYTE,
+                engine.downloadSize() / MEGABYTE);
+    }
+
+    /**
+     * @param engine a failed engine, not {@code null}
+     * @return what happened, one sentence for the user, never {@code null}
+     */
+    static String problem(EngineStatus engine)
+    {
+        return switch (engine.problem())
+        {
+            case INSTALLATION -> IssuesMessages.Live_Failed_Installation;
+            case MIRROR -> IssuesMessages.Live_Failed_Mirror;
+            case CONFIGURATION -> IssuesMessages.Live_Failed_Rules;
+            case ENGINE -> engine.failure() != null ? reason(engine.failure().reason())
+                : IssuesMessages.Live_Failed_Crashed;
+        };
+    }
+
+    private static String reason(LiveFailure.Reason reason)
+    {
+        return switch (reason)
+        {
+            case LAUNCH_FAILED -> IssuesMessages.Live_Failed_Launch;
+            case START_TIMEOUT -> IssuesMessages.Live_Failed_StartTimeout;
+            case INITIALIZE_REJECTED, PROTOCOL_ERROR -> IssuesMessages.Live_Failed_Protocol;
+            case CRASHED -> IssuesMessages.Live_Failed_Crashed;
+            case OUT_OF_MEMORY -> IssuesMessages.Live_Failed_Memory;
+            case REQUEST_TIMEOUT -> IssuesMessages.Live_Failed_RequestTimeout;
+        };
+    }
+}

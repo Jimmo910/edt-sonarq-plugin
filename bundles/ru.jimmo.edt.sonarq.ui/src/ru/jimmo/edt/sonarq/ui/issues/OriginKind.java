@@ -11,6 +11,8 @@ public enum OriginKind
 {
     /** Reported by the server. */
     SERVER,
+    /** Found by the check of the whole project on this computer. */
+    CHECK,
     /** Found by the live analysis, the server does not know it. */
     LIVE,
     /** Found by the live analysis, but it is not known whether it is new. */

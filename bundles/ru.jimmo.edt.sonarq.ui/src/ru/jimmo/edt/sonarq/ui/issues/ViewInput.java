@@ -25,10 +25,13 @@ import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
  * @param connection the state of the connection, not {@code null}
  * @param live the state of the live analysis, not {@code null}
  * @param progress the progress of the running refresh, or {@code null} when none is running
+ * @param scopeNote what is unusual about the shown branch, one sentence for the user, or {@code null}
+ * @param notice a message of the host above the list, or {@code null}
  */
 public record ViewInput(String project, List<ProjectOption> projects, ScopeOption scope, List<ScopeOption> scopes,
     ProjectIssuesSnapshot snapshot, String openFile, ChangeScope changes, ChangesProblem changesProblem,
-    ConnectionStatus connection, LiveStatus live, RefreshProgress progress)
+    ConnectionStatus connection, LiveStatus live, RefreshProgress progress, String scopeNote,
+    BannerModel notice)
 {
     /** Copies the lists. */
     public ViewInput
@@ -44,7 +47,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public static ViewInput of(String project)
     {
         return new ViewInput(project, List.of(), null, List.of(), null, null, ChangeScope.unknown(),
-            ChangesProblem.CALCULATING, ConnectionStatus.CONNECTED, LiveStatus.OFF, null);
+            ChangesProblem.CALCULATING, ConnectionStatus.CONNECTED, LiveStatus.OFF, null, null, null);
     }
 
     /**
@@ -54,7 +57,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withProjects(List<ProjectOption> newProjects)
     {
         return new ViewInput(project, newProjects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress);
+            connection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -65,7 +68,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withScope(ScopeOption newScope, List<ScopeOption> newScopes)
     {
         return new ViewInput(project, projects, newScope, newScopes, snapshot, openFile, changes, changesProblem,
-            connection, live, progress);
+            connection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -75,7 +78,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withSnapshot(ProjectIssuesSnapshot newSnapshot)
     {
         return new ViewInput(project, projects, scope, scopes, newSnapshot, openFile, changes, changesProblem,
-            connection, live, progress);
+            connection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -85,7 +88,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withOpenFile(String path)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, path, changes, changesProblem, connection,
-            live, progress);
+            live, progress, scopeNote, notice);
     }
 
     /**
@@ -95,7 +98,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withChanges(ChangeScope newChanges)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, newChanges, ChangesProblem.NONE,
-            connection, live, progress);
+            connection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -105,7 +108,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withUnknownChanges(ChangesProblem problem)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, ChangeScope.unknown(), problem,
-            connection, live, progress);
+            connection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -115,7 +118,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withConnection(ConnectionStatus newConnection)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            newConnection, live, progress);
+            newConnection, live, progress, scopeNote, notice);
     }
 
     /**
@@ -125,7 +128,7 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withLive(LiveStatus newLive)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, newLive, progress);
+            connection, newLive, progress, scopeNote, notice);
     }
 
     /**
@@ -135,32 +138,53 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     public ViewInput withProgress(RefreshProgress newProgress)
     {
         return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
-            connection, live, newProgress);
+            connection, live, newProgress, scopeNote, notice);
     }
 
     /**
-     * @return whether the server gave any list of issues
+     * @param note what is unusual about the shown branch, or {@code null}
+     * @return the changed copy, never {@code null}
      */
-    boolean hasServerData()
+    public ViewInput withScopeNote(String note)
+    {
+        return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
+            connection, live, progress, note, notice);
+    }
+
+    /**
+     * @param newNotice a message above the list, or {@code null}
+     * @return the changed copy, never {@code null}
+     */
+    public ViewInput withNotice(BannerModel newNotice)
+    {
+        return new ViewInput(project, projects, scope, scopes, snapshot, openFile, changes, changesProblem,
+            connection, live, progress, scopeNote, newNotice);
+    }
+
+    /**
+     * @return whether there is a full list of issues: that of the server, or without one that of the check of the whole
+     *     project
+     */
+    boolean hasList()
     {
         return snapshot != null && (snapshot.baseline().isLoaded() || snapshot.mergeRequest().isLoaded());
     }
 
     /**
-     * @return whether there is a list of the server or at least one issue of the live analysis
+     * @return whether there is a full list or at least one issue of the live analysis
      */
     boolean hasContent()
     {
-        return hasServerData() || !issues().withoutFile().isEmpty()
+        return hasList() || !issues().withoutFile().isEmpty()
             || issues().files().values().stream().anyMatch(file -> !file.issues().isEmpty());
     }
 
     /**
      * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
      */
-    boolean lacksServerData()
+    boolean lacksList()
     {
-        return !hasServerData() && !withoutServer();
+        return !hasList() && !withoutServer();
     }
 
     /**
@@ -169,6 +193,18 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     boolean withoutServer()
     {
         return connection.kind() == ConnectionStatus.Kind.WITHOUT_SERVER;
+    }
+
+    /**
+     * @return where the full list comes from, never {@code null}
+     */
+    ListSource listSource()
+    {
+        if (!hasList())
+        {
+            return ListSource.NONE;
+        }
+        return withoutServer() ? ListSource.CHECK : ListSource.SERVER;
     }
 
     /**

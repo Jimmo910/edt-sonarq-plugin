@@ -225,8 +225,10 @@ public final class Messages extends NLS
     public static String ServerFailure_Network;
     public static String ServerFailure_NotFound;
     public static String ServerFailure_NotSonarQube;
+    public static String ServerFailure_Other;
     public static String ServerFailure_RateLimited;
     public static String ServerFailure_Redirected;
+    public static String ServerFailure_RedirectedElsewhere;
     public static String ServerFailure_Rejected;
     public static String ServerFailure_ServerError;
     public static String ServerFailure_Timeout;

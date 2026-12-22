@@ -132,7 +132,7 @@ public final class SessionManager implements EditorFeed.Target
     }
 
     /**
-     * @return the manager of the workbench, empty when the sessions are switched off or stopped
+     * @return the manager of the workbench, empty before its start and after its end
      */
     public static synchronized Optional<SessionManager> getInstance()
     {
@@ -140,16 +140,14 @@ public final class SessionManager implements EditorFeed.Target
     }
 
     /**
-     * Starts the sessions of the workbench, unless they are switched off by
-     * {@link PreferenceConstants#PREF_PROJECT_SESSIONS} or started already. Must be called in the UI thread, after the
-     * editors are watched.
+     * Starts the sessions of the workbench, unless they are started already. Must be called in the UI thread, after
+     * the editors are watched.
      *
      * @param workbench the running workbench, not {@code null}
      */
     public static synchronized void start(IWorkbench workbench)
     {
-        if (instance != null || !Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
-            PreferenceConstants.PREF_PROJECT_SESSIONS, false, null))
+        if (instance != null)
         {
             return;
         }
@@ -231,6 +229,23 @@ public final class SessionManager implements EditorFeed.Target
             setActive(project);
         });
         return session;
+    }
+
+    /**
+     * @return the open projects that may have a session, in alphabetical order, never {@code null}
+     */
+    public List<IProject> projects()
+    {
+        return Arrays.stream(ResourcesPlugin.getWorkspace().getRoot().getProjects()).filter(this::isSuitable).toList();
+    }
+
+    /**
+     * @param project the project, not {@code null}
+     * @return whether it may have a session: it is open and one of 1C
+     */
+    public boolean isSuitable(IProject project)
+    {
+        return project.isAccessible() && project.getLocation() != null && suitable.test(project);
     }
 
     /**
@@ -340,7 +355,7 @@ public final class SessionManager implements EditorFeed.Target
         {
             return Optional.of(known.session());
         }
-        if (closed || !project.isAccessible() || project.getLocation() == null || !suitable.test(project))
+        if (closed || !isSuitable(project))
         {
             return Optional.empty();
         }

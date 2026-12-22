@@ -6,10 +6,12 @@
 
 package ru.jimmo.edt.sonarq.ui;
 
+import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
 
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
+import ru.jimmo.edt.sonarq.ui.settings.PreferenceMigration;
 
 /**
  * The plug-in activator: holds the shared instance and the plug-in id.
@@ -36,6 +38,7 @@ public class SonarqPlugin extends AbstractUIPlugin
     {
         super.start(context);
         instance = this;
+        PreferenceMigration.migrate(InstanceScope.INSTANCE.getNode(PLUGIN_ID));
     }
 
     @Override

@@ -17,16 +17,10 @@ public final class PreferenceConstants
     /** The HTTP request timeout, in seconds, preference key. */
     public static final String PREF_TIMEOUT_SECONDS = "timeoutSeconds"; //$NON-NLS-1$
 
-    /** The connection mode preference key. */
-    public static final String PREF_MODE = "mode"; //$NON-NLS-1$
+    /** The preference key telling that the user works without a server in the whole workspace. */
+    public static final String PREF_WITHOUT_SERVER = "workWithoutServer"; //$NON-NLS-1$
 
-    /** The {@link #PREF_MODE} value for a plain SonarQube/SonarCloud server. */
-    public static final String MODE_SERVER = "server"; //$NON-NLS-1$
-
-    /** The {@link #PREF_MODE} value for local analysis with the BSL Language Server. */
-    public static final String MODE_LOCAL = "local"; //$NON-NLS-1$
-
-    /** The BSL Language Server executable path preference key, used only in {@link #MODE_LOCAL}. */
+    /** The BSL Language Server executable path preference key; empty to download it. */
     public static final String PREF_BSL_LS_PATH = "bslLsPath"; //$NON-NLS-1$
 
     /** The default request timeout, in seconds. */
@@ -44,10 +38,13 @@ public final class PreferenceConstants
     /** The extra scanner arguments preference key. */
     public static final String PREF_EXTRA_ARGS = "scannerExtraArgs"; //$NON-NLS-1$
 
-    /** The preference key controlling whether SonarQube issues are shown as editor markers. */
+    /** The preference key controlling whether the issues are underlined in the editors. On by default. */
+    public static final String PREF_SHOW_IN_EDITOR = "showInEditor"; //$NON-NLS-1$
+
+    /** The preference key controlling whether the issues get markers, that is are shown in the Problems view. */
     public static final String PREF_SHOW_MARKERS = "showMarkers"; //$NON-NLS-1$
 
-    /** The preference key controlling whether issues are refreshed automatically in the background. */
+    /** The preference key controlling whether issues are refreshed automatically in the background. On by default. */
     public static final String PREF_AUTO_SYNC = "autoSync"; //$NON-NLS-1$
 
     /** The automatic background refresh interval, in minutes, preference key. */
@@ -57,15 +54,15 @@ public final class PreferenceConstants
     public static final int DEFAULT_AUTO_SYNC_MINUTES = 15;
 
     /**
-     * The preference key holding the comma-separated list of disabled BSL diagnostic keys, used only in
-     * {@link #MODE_LOCAL} to generate the BSL Language Server checks configuration. Empty (the default)
+     * The preference key holding the comma-separated list of disabled BSL diagnostic keys, used only for the work
+     * without a server. Empty (the default)
      * means every diagnostic is enabled.
      */
     public static final String PREF_DISABLED_BSL_DIAGNOSTICS = "disabledBslDiagnostics"; //$NON-NLS-1$
 
     /**
-     * The BSL Language Server maximum JVM heap, in gigabytes, preference key, used only in
-     * {@link #MODE_LOCAL}. The bundled jpackage app-image pins {@code -Xmx4g} in its own launcher
+     * The maximum JVM heap, in gigabytes, of the check of a whole project. The live analysis has a limit of its own.
+     * The bundled jpackage app-image pins {@code -Xmx4g} in its own launcher
      * configuration file, which is too little for large 1C configurations and fails analysis with an
      * {@link OutOfMemoryError}; this preference is rewritten into that file before every local analysis
      * run (see {@code BslServerInstaller#configureHeap}).
@@ -76,7 +73,7 @@ public final class PreferenceConstants
     public static final int DEFAULT_BSL_LS_MAX_HEAP_GB = 4;
 
     /**
-     * The BSL Language Server engine update-channel preference key, used only in {@link #MODE_LOCAL}. Stored
+     * The BSL Language Server engine update-channel preference key. Stored
      * as one of {@link #UPDATE_CHANNEL_FIXED}, {@link #UPDATE_CHANNEL_STABLE} or
      * {@link #UPDATE_CHANNEL_PRERELEASE}; see {@link #channelFromPreference(String)}.
      */
@@ -96,13 +93,6 @@ public final class PreferenceConstants
 
     /** The preference key controlling whether changed modules are analysed live. On by default. */
     public static final String PREF_LIVE_ANALYSIS = "liveAnalysis"; //$NON-NLS-1$
-
-    /**
-     * The preference key that turns on the project sessions ({@code ru.jimmo.edt.sonarq.ui.session}): they then load
-     * the issues, analyse changed modules and write the markers instead of the automatic refresh. Read once at the
-     * start of the plug-in. Off by default and without a control in the settings, as long as no view shows them.
-     */
-    public static final String PREF_PROJECT_SESSIONS = "projectSessions"; //$NON-NLS-1$
 
     private PreferenceConstants()
     {

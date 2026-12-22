@@ -27,6 +27,10 @@ public enum UserCommand
     RETRY_SERVER,
     /** Starts the live analysis again. */
     RETRY_LIVE,
+    /** Switches the live analysis on. */
+    ENABLE_LIVE,
+    /** Checks the whole project without a server. */
+    CHECK_PROJECT,
     /** Shows what the server answered. */
     SERVER_DETAILS,
     /** Shows why the live analysis failed. */
@@ -34,5 +38,7 @@ public enum UserCommand
     /** Opens the tab of the whole project. */
     SHOW_WHOLE_PROJECT,
     /** Clears the search and switches all severities on. */
-    CLEAR_FILTER
+    CLEAR_FILTER,
+    /** Hides the message of the host. */
+    HIDE_NOTICE
 }

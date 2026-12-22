@@ -29,6 +29,15 @@ public interface IssuesActions
     /** Switches to the live analysis without a server. */
     void workWithoutServer();
 
+    /** Switches the live analysis on in the settings. */
+    void enableLive();
+
+    /** Checks the whole project on this computer; only for the work without a server. */
+    void checkProject();
+
+    /** Hides {@link ViewInput#notice()}. */
+    void hideNotice();
+
     /**
      * Shows another workspace project.
      *

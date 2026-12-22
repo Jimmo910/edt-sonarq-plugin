@@ -35,15 +35,20 @@ final class HeaderPresenter
         State state = state(input);
         // Without a server there is no analysed branch.
         ScopeOption scope = input.withoutServer() ? null : input.scope();
+        // While the analysis is being prepared, its note is a part of the state.
+        String note = input.live().kind() != LiveStatus.Kind.PREPARING ? input.live().note() : null;
+        String hint = String.join("\n", state.text, PagePresenter.sentence(note), //$NON-NLS-1$
+            PagePresenter.sentence(input.scopeNote()), hotspots(input));
         return new HeaderModel(input.project() != null ? input.project() : EMPTY,
             scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null, state.dot,
-            state.text, state.brief, (state.text + '\n' + hotspots(input)).strip(), input.progress() != null);
+            state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
+            input.progress() != null);
     }
 
     /** What the server did not tell about security hotspots; not a reason for a warning. */
     private static String hotspots(ViewInput input)
     {
-        if (!input.hasServerData())
+        if (!input.hasList())
         {
             return EMPTY;
         }
@@ -65,17 +70,19 @@ final class HeaderPresenter
     {
         if (input.progress() != null)
         {
-            return loading(input.progress());
+            return input.withoutServer()
+                ? new State(Dot.BUSY, IssuesMessages.State_Checking, IssuesMessages.State_Checking)
+                : loading(input.progress());
         }
         if (input.withoutServer())
         {
-            return withoutServer(input.live().kind());
+            return withoutServer(input);
         }
         if (input.connection().kind() == ConnectionStatus.Kind.SEARCHING)
         {
             return new State(Dot.BUSY, IssuesMessages.Page_Searching, IssuesMessages.Page_Searching);
         }
-        if (!input.hasServerData())
+        if (!input.hasList())
         {
             return new State(Dot.NONE, IssuesMessages.State_NotLoaded, IssuesMessages.State_NotLoaded);
         }
@@ -95,22 +102,8 @@ final class HeaderPresenter
             return new State(Dot.WARNING,
                 IssuesMessages.format(IssuesMessages.State_Incomplete, time.at(loaded)), time.brief(loaded));
         }
-        return fresh(input.live().kind(), loaded);
-    }
-
-    private State fresh(LiveStatus.Kind live, Instant loaded)
-    {
-        String at = time.at(loaded);
-        String brief = time.brief(loaded);
-        return switch (live)
-        {
-            case OFF -> new State(Dot.GOOD, IssuesMessages.format(IssuesMessages.State_Server, at), brief);
-            case READY -> new State(Dot.GOOD, IssuesMessages.format(IssuesMessages.State_Live, at), brief);
-            case PREPARING -> new State(Dot.BUSY, IssuesMessages.format(IssuesMessages.State_Preparing, at),
-                IssuesMessages.State_PreparingShort);
-            case FAILED -> new State(Dot.WARNING, IssuesMessages.format(IssuesMessages.State_LiveFailed, at),
-                brief);
-        };
+        return withLive(IssuesMessages.format(IssuesMessages.State_Server, time.at(loaded)), time.brief(loaded),
+            input.live(), Dot.GOOD);
     }
 
     private static State loading(RefreshProgress progress)
@@ -122,16 +115,36 @@ final class HeaderPresenter
                 IssuesMessages.format(IssuesMessages.State_LoadingShort, progress.loaded(), progress.total()));
     }
 
-    private static State withoutServer(LiveStatus.Kind live)
+    private State withoutServer(ViewInput input)
     {
-        String brief = IssuesMessages.State_WithoutServer;
-        return switch (live)
+        if (!input.hasList())
         {
-            case READY -> new State(Dot.GOOD, IssuesMessages.State_WithoutServer_Live, brief);
-            case PREPARING -> new State(Dot.BUSY, IssuesMessages.State_WithoutServer_Preparing,
+            return withLive(IssuesMessages.State_WithoutServer, IssuesMessages.State_WithoutServer, input.live(),
+                Dot.NONE);
+        }
+        Instant checked = LoadTime.of(input.snapshot());
+        if (input.snapshot().baseline().stale())
+        {
+            return new State(Dot.WARNING,
+                IssuesMessages.format(IssuesMessages.State_CheckOutdated, time.at(checked)), time.brief(checked));
+        }
+        return withLive(IssuesMessages.format(IssuesMessages.State_Checked, time.at(checked)), time.brief(checked),
+            input.live(), Dot.GOOD);
+    }
+
+    /** Adds what the live analysis does to the state of the list. */
+    private static State withLive(String list, String brief, LiveStatus live, Dot idle)
+    {
+        return switch (live.kind())
+        {
+            case OFF -> new State(idle, list, brief);
+            case DISABLED -> new State(idle, IssuesMessages.format(IssuesMessages.State_LiveDisabled, list), brief);
+            case READY -> new State(Dot.GOOD, IssuesMessages.format(IssuesMessages.State_Live, list), brief);
+            case PREPARING -> new State(Dot.BUSY, IssuesMessages.format(IssuesMessages.State_Preparing, list,
+                live.note() != null ? live.note() : IssuesMessages.State_PreparingLong),
                 IssuesMessages.State_PreparingShort);
-            case FAILED -> new State(Dot.WARNING, brief, brief);
-            case OFF -> new State(Dot.NONE, brief, brief);
+            case FAILED ->
+                new State(Dot.WARNING, IssuesMessages.format(IssuesMessages.State_LiveFailed, list), brief);
         };
     }
 
@@ -140,6 +153,10 @@ final class HeaderPresenter
      */
     BannerModel banner(ViewInput input)
     {
+        if (input.notice() != null)
+        {
+            return input.notice();
+        }
         BannerModel connection = input.progress() == null ? connectionBanner(input) : null;
         if (connection != null)
         {
@@ -147,8 +164,8 @@ final class HeaderPresenter
         }
         if (input.live().kind() == LiveStatus.Kind.FAILED && input.snapshot() != null)
         {
-            String problem = PagePresenter.sentence(input.live().problem());
-            String shown = input.hasServerData() ? IssuesMessages.Banner_ServerOnly : EMPTY;
+            String problem = PagePresenter.sentence(input.live().note());
+            String shown = input.listSource() == ListSource.SERVER ? IssuesMessages.Banner_ServerOnly : EMPTY;
             return new BannerModel(IssuesMessages.Banner_LiveFailed, (problem + SPACE + shown).strip(),
                 PagePresenter.liveFailure());
         }
@@ -160,12 +177,15 @@ final class HeaderPresenter
     {
         ConnectionStatus connection = input.connection();
         String shown = shownWithoutConnection(input);
+        String problem = PagePresenter.sentence(connection.problem());
         return switch (connection.kind())
         {
             case UNREACHABLE -> new BannerModel(IssuesMessages.Banner_Unreachable, shown,
                 PagePresenter.failure(connection));
             case DENIED -> new BannerModel(IssuesMessages.Banner_Denied,
                 IssuesMessages.Banner_Denied_Text + SPACE + shown, PagePresenter.failure(connection));
+            case FAILED -> new BannerModel(IssuesMessages.Banner_Failed, (problem + SPACE + shown).strip(),
+                PagePresenter.failure(connection));
             case NOT_CONFIGURED -> new BannerModel(IssuesMessages.Banner_NotConnected, shown,
                 List.of(ViewAction.link(IssuesMessages.Action_Connect, UserCommand.CONNECT)));
             case NOT_BOUND -> new BannerModel(IssuesMessages.Banner_NotBound, shown,
@@ -175,13 +195,18 @@ final class HeaderPresenter
                     connection.proposedProject()),
                 List.of(ViewAction.link(IssuesMessages.Action_Yes, UserCommand.CONFIRM_PROJECT),
                     ViewAction.link(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT)));
-            case SEARCHING, CONNECTED, WITHOUT_SERVER -> null;
+            case CONNECTED -> problem.isEmpty() ? null : new BannerModel(IssuesMessages.Banner_OtherProject, problem,
+                List.of(ViewAction.link(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT)));
+            case WITHOUT_SERVER -> problem.isEmpty() ? null : new BannerModel(IssuesMessages.Banner_CheckFailed,
+                problem, List.of(ViewAction.link(IssuesMessages.Action_Retry, UserCommand.CHECK_PROJECT),
+                    ViewAction.link(IssuesMessages.Action_Details, UserCommand.SERVER_DETAILS)));
+            case STARTING, SEARCHING -> null;
         };
     }
 
     private String shownWithoutConnection(ViewInput input)
     {
-        if (!input.hasServerData())
+        if (!input.hasList())
         {
             return IssuesMessages.Banner_LiveIssuesOnly;
         }
@@ -193,7 +218,7 @@ final class HeaderPresenter
     /** What is missing in the list, in words; empty when it is complete. */
     static String incomplete(ViewInput input)
     {
-        if (!input.hasServerData())
+        if (!input.hasList())
         {
             return EMPTY;
         }
@@ -202,6 +227,11 @@ final class HeaderPresenter
         if (baseline.completeness() == Completeness.PARTIAL || mergeRequest.completeness() == Completeness.PARTIAL)
         {
             return IssuesMessages.Status_Partial;
+        }
+        if (input.listSource() == ListSource.CHECK)
+        {
+            return baseline.completeness() == Completeness.TRUNCATED ? IssuesMessages
+                .format(IssuesMessages.Status_CheckTruncated, baseline.loaded(), baseline.serverTotal()) : EMPTY;
         }
         LayerStatus truncated = baseline.completeness() == Completeness.TRUNCATED ? baseline : mergeRequest;
         return truncated.completeness() == Completeness.TRUNCATED ? IssuesMessages

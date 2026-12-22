@@ -35,6 +35,14 @@ record AnnotationPlan(Source source, List<Place> issues)
     }
 
     /**
+     * @return the plan of an editor that shows neither markers nor issues, never {@code null}
+     */
+    static AnnotationPlan nothing()
+    {
+        return new AnnotationPlan(Source.ISSUES, List.of());
+    }
+
+    /**
      * Decides what to show. Reads and compares whole texts, so it must not run in the UI thread.
      *
      * @param text the text of the editor, not {@code null}
