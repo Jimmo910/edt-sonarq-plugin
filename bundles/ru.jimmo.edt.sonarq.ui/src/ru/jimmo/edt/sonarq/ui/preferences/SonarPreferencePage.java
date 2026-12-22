@@ -60,6 +60,9 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
     /** How long to wait for the answer of a tried engine. */
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(30);
 
+    private final ConnectionTests tests =
+        new ConnectionTests(test -> inBackground(Messages.PreferencePage_TestConnection, test), this::inForm);
+
     private SettingsForm form;
 
     @Override
@@ -337,15 +340,11 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             String certificateFile = form.certificateFile();
             Network network = Network.current().withCertificateFile(certificateFile);
             form.showTestResult(Messages.RulePanel_Loading, null);
-            inBackground(Messages.PreferencePage_TestConnection, monitor ->
+            tests.start(monitor -> ConnectionCheck.run(connection, network, monitor), outcome ->
             {
-                ConnectionCheck.Outcome outcome = ConnectionCheck.run(connection, network, monitor);
-                inForm(() ->
-                {
-                    boolean current = certificateFile.equals(form.certificateFile());
-                    form.showTestResult(connection, current ? outcome.text() : "", //$NON-NLS-1$
-                        current ? outcome.details() : null);
-                });
+                boolean current = certificateFile.equals(form.certificateFile());
+                form.showTestResult(connection, current ? outcome.text() : "", //$NON-NLS-1$
+                    current ? outcome.details() : null);
             });
         }
 
