@@ -28,7 +28,8 @@ final class Failures
      */
     static final String TUNNEL_SCHEMES = "jdk.http.auth.tunneling.disabledSchemes"; //$NON-NLS-1$
 
-    private static final String BASIC = "basic"; //$NON-NLS-1$
+    /** The only scheme in which the plug-in sends the password of a proxy. */
+    static final String BASIC = "basic"; //$NON-NLS-1$
 
     /** How a refused tunnel is reported by {@code HttpClient} and by {@code HttpURLConnection}. */
     private static final List<String> TUNNEL_REFUSED =
@@ -107,23 +108,22 @@ final class Failures
      * @param route the way through the proxy, not {@code null}
      * @param tunnel whether the server has an https address
      * @param challenges the {@code Proxy-Authenticate} headers, not {@code null}
-     * @param basicOnly whether the client knows no other scheme than Basic
      * @param cause the failure, or {@code null}
      * @return the explanation, never {@code null}
      */
     static ConnectionException authentication(ProxyRoute route, boolean tunnel, List<String> challenges,
-        boolean basicOnly, Throwable cause)
+        Throwable cause)
     {
         List<String> schemes = challenges.stream()
             .map(challenge -> challenge.strip().split("[\\s,]", 2)[0]) //$NON-NLS-1$
             .filter(scheme -> !scheme.isEmpty()).distinct().toList();
         boolean basic = schemes.isEmpty() || schemes.stream().anyMatch(BASIC::equalsIgnoreCase);
         FailureKind kind = FailureKind.PROXY_AUTHENTICATION;
-        if (basicOnly && !basic)
+        if (!basic)
         {
             kind = FailureKind.PROXY_SCHEME;
         }
-        else if (basic && route.hasCredentials() && tunnel && isBasicDisabledForTunnels())
+        else if (route.hasCredentials() && tunnel && isBasicDisabledForTunnels())
         {
             kind = FailureKind.PROXY_PASSWORD_BLOCKED;
         }

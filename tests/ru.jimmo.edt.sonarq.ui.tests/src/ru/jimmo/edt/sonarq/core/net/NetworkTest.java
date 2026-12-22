@@ -183,6 +183,23 @@ public class NetworkTest
         assertEquals(FailureKind.PROXY_SCHEME, assertThrows(ConnectionException.class, () -> get(SECURE)).kind());
     }
 
+    /** The downloads of Java know Digest, but the user is told that the password goes out with Basic only. */
+    @Test(timeout = TIMEOUT)
+    public void thePasswordIsNotUsedForAnotherScheme()
+    {
+        proxy.protect("user", PASSWORD).challenge("Digest realm=\"test\", nonce=\"1\", qop=\"auth\"");
+        route.set(proxy.route("user", PASSWORD));
+        for (String address : new String[] { PLAIN, SECURE })
+        {
+            assertThrows(IOException.class, () -> download(address));
+        }
+        assertTrue(proxy.requests().stream().map(String::toLowerCase)
+            .noneMatch(head -> head.contains("proxy-authorization")));
+        route.set(proxy.route());
+        assertBothFail(FailureKind.PROXY_SCHEME, PLAIN);
+        assertBothFail(FailureKind.PROXY_SCHEME, SECURE);
+    }
+
     @Test(timeout = TIMEOUT)
     public void aProxyThatRefusesTheTunnelIsNamed()
     {
