@@ -33,7 +33,24 @@ jobs:
           path: ~/.m2/repository
           key: m2-${{ runner.os }}-edt-${{ matrix.edt }}-${{ hashFiles('**/pom.xml', 'targets/**/*.target') }}
 
+      # RealLanguageServerTest runs the live engine against this server; without it the test is skipped.
+      - name: Cache the BSL Language Server
+        id: bsl
+        uses: actions/cache@v5
+        with:
+          path: ~/bsl-language-server.jar
+          key: bsl-language-server-1.0.7
+      - name: Download the BSL Language Server
+        if: steps.bsl.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o ~/bsl-language-server.jar \
+            https://github.com/1c-syntax/bsl-language-server/releases/download/v1.0.7/bsl-language-server-1.0.7-exec.jar
+      - name: Check the BSL Language Server
+        run: echo "9f62765edd344d66456da24c906eaf623a03c56e90e5aafee466200100909f64  $HOME/bsl-language-server.jar" | sha256sum -c -
+
       - name: Build and test
+        env:
+          SONARQ_BSL_LANGUAGE_SERVER: /home/runner/bsl-language-server.jar
         run: mvn --batch-mode --no-transfer-progress clean verify -Dedt.target=${{ matrix.edt }}
 
       # For installing a pull request into EDT by hand.
