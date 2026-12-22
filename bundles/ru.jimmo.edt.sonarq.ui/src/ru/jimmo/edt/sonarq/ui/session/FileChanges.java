@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -62,15 +63,34 @@ public record FileChanges(Set<String> written, Set<String> deleted, Map<String, 
     }
 
     /**
+     * Leaves out other files. For the rest a file moved to them is a deleted one, and a file moved from them a new one.
+     *
      * @param wanted chooses files by their paths, not {@code null}
      * @return the changes of these files, never {@code null}
      */
     FileChanges only(Predicate<String> wanted)
     {
-        return new FileChanges(written.stream().filter(wanted).collect(Collectors.toSet()),
-            deleted.stream().filter(wanted).collect(Collectors.toSet()),
-            moved.entrySet().stream().filter(move -> wanted.test(move.getKey()))
-                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)),
-            structure);
+        Set<String> newWritten = written.stream().filter(wanted).collect(Collectors.toCollection(HashSet::new));
+        Set<String> newDeleted = deleted.stream().filter(wanted).collect(Collectors.toCollection(HashSet::new));
+        Map<String, String> newMoved = new HashMap<>();
+        moved.forEach((path, old) ->
+        {
+            if (wanted.test(path) && wanted.test(old))
+            {
+                newMoved.put(path, old);
+            }
+            else if (wanted.test(path))
+            {
+                newWritten.add(path);
+            }
+            else if (wanted.test(old))
+            {
+                newDeleted.add(old);
+            }
+        });
+        // Another file may have taken the place of one that was moved away.
+        newDeleted.removeAll(newWritten);
+        newDeleted.removeAll(newMoved.keySet());
+        return new FileChanges(newWritten, newDeleted, newMoved, structure);
     }
 }

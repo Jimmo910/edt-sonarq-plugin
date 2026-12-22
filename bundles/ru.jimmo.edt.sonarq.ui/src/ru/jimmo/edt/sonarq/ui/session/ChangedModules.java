@@ -207,8 +207,8 @@ final class ChangedModules
      */
     void setChanges(LocalChanges changes, Set<String> savedMeanwhile)
     {
-        found = changes;
-        edits.gitTold(changes, savedMeanwhile);
+        found = inScope(changes);
+        edits.gitTold(found, savedMeanwhile);
         if (changes.isKnown())
         {
             presumed.retainAll(savedMeanwhile);
@@ -216,6 +216,22 @@ final class ChangedModules
         presume(savedMeanwhile);
         modules.values().stream().filter(module -> module.unreadable).forEach(TrackedModule::wantText);
         update();
+    }
+
+    /** Makes a file that was moved out of the modules a deleted one, and a file moved into them an added one. */
+    private LocalChanges inScope(LocalChanges changes)
+    {
+        Map<String, LocalChange> files = new HashMap<>(changes.files());
+        for (LocalChange change : changes.files().values())
+        {
+            if (change.kind() == Kind.RENAMED && isModule(change.path()) != isModule(change.oldPath()))
+            {
+                files.put(change.path(), new LocalChange(change.path(), Kind.ADDED, null));
+                files.putIfAbsent(change.oldPath(),
+                    new LocalChange(change.oldPath(), Kind.DELETED, change.oldPath()));
+            }
+        }
+        return new LocalChanges(changes.problem(), changes.mergeBase(), files);
     }
 
     /**
@@ -287,12 +303,13 @@ final class ChangedModules
     }
 
     /**
-     * Records that modules were written, created, moved or deleted on the disk.
+     * Records that files were written, created, moved or deleted on the disk. Only the modules among them count.
      *
-     * @param changes the modules, not {@code null}
+     * @param files the files, not {@code null}
      */
-    void saved(FileChanges changes)
+    void saved(FileChanges files)
     {
+        FileChanges changes = files.only(this::isModule);
         edits.changedOnDisk(changes);
         Set<String> paths = changes.paths();
         for (String path : paths)
