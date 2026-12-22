@@ -20,9 +20,11 @@ import java.util.regex.Pattern;
  * {@link IllegalArgumentException} whose message quotes the offending URL verbatim, token included, so
  * every message derived from such a failure must pass through here first.
  *
- * <p>Redaction happens in four passes:
+ * <p>Redaction happens in five passes:
  * <ol>
  * <li>literal occurrences of the known secrets handed to {@link #scrub(String, String...)};</li>
+ * <li>the value after a {@code Bearer} or {@code Basic} scheme name: up to the closing quote when the header
+ *     value is quoted, as in the JDK messages, otherwise up to the next whitespace;</li>
  * <li>the query string of every URL - everything from the first {@code ?} to the end of that line, since
  *     a well-formed query never contains whitespace and a malformed one is exactly the case at hand;
  *     the scheme, host and path survive, which is what makes the error actionable;</li>
@@ -37,6 +39,10 @@ public final class SecretScrubber
     /** The text substituted for every redacted value. */
     public static final String REDACTED = "***"; //$NON-NLS-1$
 
+    private static final Pattern QUOTED_AUTH_HEADER =
+        Pattern.compile("(?i)(\"\\s*(?:Bearer|Basic)\\s+)[^\"]+"); //$NON-NLS-1$
+    private static final Pattern AUTH_HEADER =
+        Pattern.compile("(?i)\\b((?:Bearer|Basic)\\s+)[^\\s\"']+"); //$NON-NLS-1$
     private static final Pattern URL_QUERY =
         Pattern.compile("([a-zA-Z][a-zA-Z0-9+.\\-]*://[^\\s?#]*)\\?[^\\r\\n]*"); //$NON-NLS-1$
     private static final Pattern URL_USER_INFO =
@@ -64,6 +70,8 @@ public final class SecretScrubber
             return text;
         }
         String result = replaceLiterals(text, knownSecrets);
+        result = QUOTED_AUTH_HEADER.matcher(result).replaceAll("$1" + REDACTED); //$NON-NLS-1$
+        result = AUTH_HEADER.matcher(result).replaceAll("$1" + REDACTED); //$NON-NLS-1$
         result = URL_QUERY.matcher(result).replaceAll("$1?" + REDACTED); //$NON-NLS-1$
         result = URL_USER_INFO.matcher(result).replaceAll("$1" + REDACTED + "@"); //$NON-NLS-1$ //$NON-NLS-2$
         return CREDENTIAL_ASSIGNMENT.matcher(result).replaceAll("$1" + REDACTED); //$NON-NLS-1$

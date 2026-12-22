@@ -6,26 +6,29 @@
 
 package ru.jimmo.edt.sonarq.ui.preferences;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.Adapters;
 import org.eclipse.core.runtime.IPath;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
+import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.jface.action.LegacyActionTools;
 import org.eclipse.jface.viewers.CheckboxTreeViewer;
 import org.eclipse.jface.viewers.ITreeContentProvider;
 import org.eclipse.jface.viewers.LabelProvider;
-import org.eclipse.jgit.api.Git;
-import org.eclipse.jgit.lib.Ref;
-import org.eclipse.jgit.lib.Repository;
 import org.eclipse.osgi.util.NLS;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.events.SelectionListener;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.widgets.Button;
@@ -39,10 +42,8 @@ import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.dialogs.PropertyPage;
 import org.osgi.service.prefs.BackingStoreException;
 
-import ru.jimmo.edt.sonarq.core.client.SonarConnection;
-import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
-import ru.jimmo.edt.sonarq.core.client.SonarServerException;
-import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
+import ru.jimmo.edt.sonarq.core.binding.BindingCandidate;
+import ru.jimmo.edt.sonarq.core.binding.RepositoryFacts;
 import ru.jimmo.edt.sonarq.core.scope.SubsystemNode;
 import ru.jimmo.edt.sonarq.core.scope.SubsystemTreeReader;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
@@ -54,10 +55,15 @@ import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
 /**
  * Per-project SonarQube binding: project key, fixed branch, path prefix, and the local-analysis
  * scope (base branch to diff against and the subsystems to restrict analysis to).
+ *
+ * <p>Git, the subsystem tree and the server are read in background jobs, which are cancelled when the page is
+ * closed.
  */
 public class SonarProjectPropertyPage extends PropertyPage
 {
     private static final int SUBSYSTEM_TREE_HEIGHT = 120;
+
+    private Display display;
 
     private Text projectKeyText;
 
@@ -65,18 +71,29 @@ public class SonarProjectPropertyPage extends PropertyPage
 
     private Text prefixText;
 
+    private Button findButton;
+
     private Label findResultLabel;
 
     private Combo baseBranchCombo;
 
     private CheckboxTreeViewer subsystemViewer;
 
+    private SubsystemSelection subsystemSelection;
+
     private Path projectRoot;
+
+    private Job fillJob;
+
+    private Job branchesJob;
+
+    private Job subsystemsJob;
 
     @Override
     protected Control createContents(Composite parent)
     {
         noDefaultAndApplyButton();
+        display = parent.getDisplay();
         Composite composite = new Composite(parent, SWT.NONE);
         composite.setLayout(new GridLayout(2, false));
 
@@ -86,9 +103,9 @@ public class SonarProjectPropertyPage extends PropertyPage
         projectKeyText.setMessage(Messages.PropertyPage_ProjectKey_Hint);
         projectKeyText.setToolTipText(Messages.PropertyPage_ProjectKey_Hint);
 
-        Button findButton = new Button(composite, SWT.PUSH);
+        findButton = new Button(composite, SWT.PUSH);
         findButton.setText(Messages.PropertyPage_FindKey);
-        findButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> findKey()));
+        findButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> fill()));
         findResultLabel = new Label(composite, SWT.WRAP);
         findResultLabel.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
 
@@ -107,20 +124,26 @@ public class SonarProjectPropertyPage extends PropertyPage
 
         IPath location = getProject().getLocation();
         projectRoot = location == null ? null : Path.of(location.toOSString());
+        findButton.setEnabled(projectRoot != null);
         createScopeGroup(composite);
 
-        ProjectBinding binding = new ProjectBindingStore().load(getProject());
+        // Only the settings of the project itself: OK writes the fields back to the project.
+        ProjectBinding binding = new ProjectBindingStore().loadExplicit(getProject());
         projectKeyText.setText(binding.projectKey());
         branchText.setText(binding.branchOverride());
         prefixText.setText(binding.pathPrefix());
-        loadScope(binding);
+        baseBranchCombo.setText(binding.baseBranch());
+        subsystemSelection = new SubsystemSelection(binding.subsystems());
+        showAutomaticBinding(binding);
+        loadBranches();
+        loadSubsystems();
         return composite;
     }
 
     /**
      * Builds the "Analysis scope (local mode)" group: an editable base-branch combo (populated from
      * local git branches, best-effort) and a checkbox tree of the project's subsystems with a Refresh
-     * button that re-reads the tree from disk.
+     * button that re-reads the tree from disk. Both are filled later, by background jobs.
      *
      * @param parent the page composite, not {@code null}
      */
@@ -142,7 +165,7 @@ public class SonarProjectPropertyPage extends PropertyPage
         new Label(group, SWT.NONE).setText(Messages.PropertyPage_Subsystems);
         Button refreshButton = new Button(group, SWT.PUSH);
         refreshButton.setText(Messages.PropertyPage_RefreshSubsystems);
-        refreshButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> refreshSubsystems()));
+        refreshButton.addSelectionListener(SelectionListener.widgetSelectedAdapter(e -> loadSubsystems()));
 
         subsystemViewer = new CheckboxTreeViewer(group, SWT.BORDER);
         subsystemViewer.setContentProvider(new ITreeContentProvider()
@@ -176,7 +199,9 @@ public class SonarProjectPropertyPage extends PropertyPage
             @Override
             public String getText(Object element)
             {
-                return ((SubsystemNode)element).name();
+                SubsystemNode node = (SubsystemNode)element;
+                return subsystemSelection.isMissing(node)
+                    ? NLS.bind(Messages.PropertyPage_SubsystemMissing, node.name()) : node.name();
             }
         });
         GridData treeData = new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1);
@@ -188,59 +213,119 @@ public class SonarProjectPropertyPage extends PropertyPage
         subsystemsHint.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
     }
 
-    /**
-     * Pre-fills the base-branch combo and the subsystem tree from the stored binding.
-     *
-     * @param binding the loaded project binding, not {@code null}
-     */
-    private void loadScope(ProjectBinding binding)
+    private void showAutomaticBinding(ProjectBinding explicit)
     {
-        baseBranchCombo.setItems(localBranchNames(projectRoot).toArray(new String[0]));
-        baseBranchCombo.setText(binding.baseBranch());
-        reloadSubsystemTree(new HashSet<>(binding.subsystems()));
-    }
-
-    /**
-     * Re-reads the subsystem tree from disk, re-checking whichever names are currently checked so a
-     * refresh does not silently discard the user's in-progress selection.
-     */
-    private void refreshSubsystems()
-    {
-        reloadSubsystemTree(new HashSet<>(checkedSubsystemNames()));
-    }
-
-    /**
-     * Reloads the subsystem tree input and checks the nodes whose name is in {@code checkedNames}, at
-     * any depth.
-     *
-     * @param checkedNames the subsystem names to check, not {@code null}
-     */
-    private void reloadSubsystemTree(Set<String> checkedNames)
-    {
-        List<SubsystemNode> roots = projectRoot == null ? List.of() : SubsystemTreeReader.read(projectRoot);
-        subsystemViewer.setInput(roots);
-        subsystemViewer.setCheckedElements(collectMatching(roots, checkedNames).toArray());
-    }
-
-    /**
-     * Collects every node (at any depth) whose name is in {@code names}.
-     *
-     * @param nodes the subsystem forest to search, not {@code null}
-     * @param names the subsystem names to match, not {@code null}
-     * @return the matching nodes, never {@code null}
-     */
-    private static List<SubsystemNode> collectMatching(List<SubsystemNode> nodes, Set<String> names)
-    {
-        List<SubsystemNode> result = new ArrayList<>();
-        for (SubsystemNode node : nodes)
+        ProjectBinding effective = new ProjectBindingStore().load(getProject());
+        if (!explicit.isConfigured() && effective.isConfigured())
         {
-            if (names.contains(node.name()))
-            {
-                result.add(node);
-            }
-            result.addAll(collectMatching(node.children(), names));
+            showResult(NLS.bind(Messages.PropertyPage_AutomaticBinding, effective.projectKey()));
         }
-        return result;
+    }
+
+    /** Reads the local branches and offers them in the combo; without git the free text still works. */
+    private void loadBranches()
+    {
+        if (projectRoot == null)
+        {
+            return;
+        }
+        Path folder = projectRoot;
+        branchesJob = schedule(Messages.PropertyPage_BaseBranch, monitor ->
+        {
+            List<String> names = localBranchNames(folder);
+            inPage(monitor, () -> showBranches(names));
+        });
+    }
+
+    private void showBranches(List<String> names)
+    {
+        // Setting the items clears the text, which may be the stored value or what the user is typing.
+        String text = baseBranchCombo.getText();
+        Point selection = baseBranchCombo.getSelection();
+        baseBranchCombo.setItems(names.toArray(new String[0]));
+        baseBranchCombo.setText(text);
+        baseBranchCombo.setSelection(selection);
+    }
+
+    /** Reads the subsystem tree; what is checked by the time it is there stays checked. */
+    private void loadSubsystems()
+    {
+        if (projectRoot == null)
+        {
+            return;
+        }
+        cancel(subsystemsJob);
+        Path folder = projectRoot;
+        subsystemsJob = schedule(Messages.PropertyPage_Subsystems, monitor ->
+        {
+            List<SubsystemNode> roots = SubsystemTreeReader.read(folder);
+            inPage(monitor, () -> showSubsystems(roots));
+        });
+    }
+
+    private void showSubsystems(List<SubsystemNode> roots)
+    {
+        SubsystemSelection.Tree tree = subsystemSelection.show(roots, checkedSubsystemNames());
+        subsystemViewer.setInput(tree.roots());
+        subsystemViewer.setCheckedElements(tree.checked().toArray());
+    }
+
+    private static Job schedule(String name, Consumer<IProgressMonitor> work)
+    {
+        Job job = Job.create(LegacyActionTools.removeMnemonics(name), monitor ->
+        {
+            try
+            {
+                work.accept(monitor);
+                return Status.OK_STATUS;
+            }
+            catch (OperationCanceledException e)
+            {
+                return Status.CANCEL_STATUS;
+            }
+            catch (RuntimeException e)
+            {
+                // The page works without this data, so there is no reason for an error dialog.
+                SonarqPlugin.getInstance().getLog().error(e.toString(), e);
+                return Status.OK_STATUS;
+            }
+        });
+        job.setSystem(true);
+        job.schedule();
+        return job;
+    }
+
+    /** Runs an update in the UI thread unless the job was cancelled or the page is closed by then. */
+    private void inPage(IProgressMonitor monitor, Runnable update)
+    {
+        if (display.isDisposed())
+        {
+            return;
+        }
+        display.asyncExec(() ->
+        {
+            if (!monitor.isCanceled() && !findResultLabel.isDisposed())
+            {
+                update.run();
+            }
+        });
+    }
+
+    private static void cancel(Job job)
+    {
+        if (job != null)
+        {
+            job.cancel();
+        }
+    }
+
+    @Override
+    public void dispose()
+    {
+        cancel(fillJob);
+        cancel(branchesJob);
+        cancel(subsystemsJob);
+        super.dispose();
     }
 
     /**
@@ -259,28 +344,19 @@ public class SonarProjectPropertyPage extends PropertyPage
     }
 
     /**
-     * Lists the local branch names of the git repository containing {@code projectRoot}, best-effort:
-     * any failure (not a repository, IO error) yields an empty list rather than throwing into the UI.
+     * Lists the local branch names of the git repository containing {@code projectRoot}.
      *
-     * @param projectRoot the EDT project location, may be {@code null}
-     * @return the local branch names, never {@code null}
+     * @param projectRoot the EDT project location, not {@code null}
+     * @return the names, never {@code null}; empty without a readable repository
      */
     private static List<String> localBranchNames(Path projectRoot)
     {
-        if (projectRoot == null)
+        Optional<RepositoryFacts> repository = RepositoryFacts.read(projectRoot);
+        try
         {
-            return List.of();
+            return repository.isEmpty() ? List.of() : repository.get().localBranches();
         }
-        try (Git git = Git.open(projectRoot.toFile()))
-        {
-            List<String> names = new ArrayList<>();
-            for (Ref ref : git.branchList().call())
-            {
-                names.add(Repository.shortenRefName(ref.getName()));
-            }
-            return names;
-        }
-        catch (Exception e) // not a repo / IO - no branch suggestions, free text still works
+        catch (IOException e)
         {
             return List.of();
         }
@@ -291,56 +367,69 @@ public class SonarProjectPropertyPage extends PropertyPage
         return Adapters.adapt(getElement(), IProject.class);
     }
 
-    private void findKey()
+    private void fill()
     {
-        Optional<SonarConnection> connection = new SonarConnectionFactory().create();
-        if (connection.isEmpty())
+        // The factory reads the secure storage, so it is called by the job and not here.
+        BindingFill fill = new BindingFill(new SonarConnectionFactory()::create, projectRoot);
+        new BindingFillFlow(new PageForm(), fill, getProject().getName()).start();
+    }
+
+    /** The binding fields of this page. */
+    private final class PageForm implements BindingFillFlow.Form
+    {
+        @Override
+        public BindingFill.Fields fields()
         {
-            findResultLabel.setText(Messages.IssuesView_Status_NotConfigured);
-            return;
+            return new BindingFill.Fields(projectKeyText.getText().trim(), prefixText.getText().trim());
         }
-        String projectName = getProject().getName();
-        Job job = Job.create(Messages.PropertyPage_FindKey, monitor ->
+
+        @Override
+        public void setFields(BindingFill.Fields fields)
         {
-            String key = null;
-            String error = null;
-            // A one-shot lookup: the client is closed here rather than left for the garbage collector to
-            // reclaim along with its selector thread (the shared client of a refresh is not disturbed).
-            try (SonarHttpClient client = new SonarHttpClient(connection.get()))
+            projectKeyText.setText(fields.projectKey());
+            prefixText.setText(fields.pathPrefix());
+        }
+
+        @Override
+        public void setLocked(boolean locked)
+        {
+            findButton.setEnabled(!locked);
+            projectKeyText.setEnabled(!locked);
+            prefixText.setEnabled(!locked);
+            // Disables OK of the dialog.
+            setValid(!locked);
+        }
+
+        @Override
+        public void showResult(String text)
+        {
+            SonarProjectPropertyPage.this.showResult(text);
+        }
+
+        @Override
+        public BindingCandidate choose(BindingFill.Outcome outcome)
+        {
+            BindingCandidate chosen =
+                new SonarProjectChooser(getShell(), outcome.question(), outcome.choices()).choose();
+            return findResultLabel.isDisposed() ? null : chosen;
+        }
+
+        @Override
+        public void inBackground(Function<IProgressMonitor, BindingFill.Outcome> work,
+            Consumer<BindingFill.Outcome> then)
+        {
+            fillJob = schedule(Messages.PropertyPage_FindKey, monitor ->
             {
-                List<ComponentInfo> found = client.searchProjects(projectName);
-                key = found.isEmpty() ? null : found.get(0).key();
-            }
-            catch (SonarServerException e)
-            {
-                error = e.getMessage();
-            }
-            String foundKey = key;
-            String failure = error;
-            Display.getDefault().asyncExec(() ->
-            {
-                if (findResultLabel.isDisposed())
-                {
-                    return;
-                }
-                if (failure != null)
-                {
-                    findResultLabel.setText(NLS.bind(Messages.PreferencePage_TestFailure, failure));
-                }
-                else if (foundKey == null)
-                {
-                    findResultLabel.setText(Messages.PropertyPage_FindKeyNoMatch);
-                }
-                else
-                {
-                    projectKeyText.setText(foundKey);
-                    findResultLabel.setText(""); //$NON-NLS-1$
-                }
-                findResultLabel.getParent().layout();
+                BindingFill.Outcome outcome = work.apply(monitor);
+                inPage(monitor, () -> then.accept(outcome));
             });
-        });
-        job.setSystem(true);
-        job.schedule();
+        }
+    }
+
+    private void showResult(String text)
+    {
+        findResultLabel.setText(LegacyActionTools.escapeMnemonics(text));
+        findResultLabel.requestLayout();
     }
 
     @Override
@@ -348,7 +437,7 @@ public class SonarProjectPropertyPage extends PropertyPage
     {
         ProjectBinding binding = new ProjectBinding(projectKeyText.getText().trim(),
             branchText.getText().trim(), prefixText.getText().trim(),
-            baseBranchCombo.getText().trim(), checkedSubsystemNames());
+            baseBranchCombo.getText().trim(), subsystemSelection.names(checkedSubsystemNames()));
         try
         {
             new ProjectBindingStore().save(getProject(), binding);

@@ -18,6 +18,19 @@ import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 public final class SonarConnectionFactory
 {
     /**
+     * Returns the configured server URL without reading the token.
+     *
+     * @return the URL in the form of {@link SonarConnection#baseUrl()}, or empty when it is not configured
+     */
+    public Optional<String> baseUrl()
+    {
+        String url = Platform.getPreferencesService().getString(SonarqPlugin.PLUGIN_ID,
+            PreferenceConstants.PREF_SERVER_URL, "", null); //$NON-NLS-1$
+        return url.isBlank() ? Optional.empty()
+            : Optional.of(SonarConnection.of(url.trim(), "", 0).baseUrl()); //$NON-NLS-1$
+    }
+
+    /**
      * Creates a connection from the current workspace settings.
      *
      * @return the connection, or empty when the server URL is not configured

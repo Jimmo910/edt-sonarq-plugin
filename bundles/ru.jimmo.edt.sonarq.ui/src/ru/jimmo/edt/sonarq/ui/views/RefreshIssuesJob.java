@@ -17,8 +17,8 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.osgi.util.NLS;
 
+import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.mapping.GitBranchDetector;
@@ -30,6 +30,7 @@ import ru.jimmo.edt.sonarq.core.provider.BranchState;
 import ru.jimmo.edt.sonarq.core.provider.IIssueProvider;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.markers.MarkerStateVersion;
 import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
@@ -101,8 +102,8 @@ public class RefreshIssuesJob extends Job
         // background - must never pop up a progress dialog, so this stays scoped to the local branch only
         // (see the CLAUDE.md unattended-safety rule).
         setUser(isLocalProvider(provider));
-        // Serialize with the analysis job of the same project so replacement runs never race on the shared
-        // analyzer install and output directories; this rule does not conflict with resource operations.
+        // Serialize the refreshes of a project so replacement runs never race on the shared analyzer install
+        // and output directories; this rule conflicts neither with resource operations nor with AnalysisJob.
         setRule(new ProjectAnalysisRule(project.getName()));
     }
 
@@ -140,19 +141,7 @@ public class RefreshIssuesJob extends Job
         long stateVersion = MarkerStateVersion.publish(project);
         try
         {
-            String requested = resolveRequestedBranch();
-            List<BranchInfo> branches = provider.branchAnalysisSupported()
-                ? provider.listBranches(binding.projectKey())
-                : List.<BranchInfo>of();
-            BranchState state = BranchResolver.resolve(requested, branches);
-            IssueQuery query = new IssueQuery(binding.projectKey(),
-                state.branchesSupported() ? state.effectiveBranch() : null);
-            IssueSnapshot result = provider.fetchIssues(query, monitor);
-            if (anchoring != null)
-            {
-                result = anchoring.anchor(result, state, stateVersion);
-            }
-            callback.accept(new RefreshResult(result, state, null, stateVersion));
+            callback.accept(RequestCancellation.callWith(monitor, () -> load(monitor, stateVersion)));
             return Status.OK_STATUS;
         }
         catch (OperationCanceledException e)
@@ -162,7 +151,7 @@ public class RefreshIssuesJob extends Job
         catch (SonarServerException e)
         {
             Platform.getLog(getClass()).warn(e.getMessage(), e);
-            callback.accept(RefreshResult.error(toUserMessage(e)));
+            callback.accept(RefreshResult.error(ServerFailureMessages.describe(e)));
             return Status.OK_STATUS;
         }
         catch (RuntimeException e)
@@ -171,6 +160,23 @@ public class RefreshIssuesJob extends Job
             callback.accept(RefreshResult.error(toUserMessage(e)));
             return Status.OK_STATUS;
         }
+    }
+
+    private RefreshResult load(IProgressMonitor monitor, long stateVersion) throws SonarServerException
+    {
+        String requested = resolveRequestedBranch();
+        List<BranchInfo> branches = provider.branchAnalysisSupported()
+            ? provider.listBranches(binding.projectKey())
+            : List.<BranchInfo>of();
+        BranchState state = BranchResolver.resolve(requested, branches);
+        IssueQuery query = new IssueQuery(binding.projectKey(),
+            state.branchesSupported() ? state.effectiveBranch() : null);
+        IssueSnapshot result = provider.fetchIssues(query, monitor);
+        if (anchoring != null)
+        {
+            result = anchoring.anchor(result, state, stateVersion);
+        }
+        return RefreshResult.success(result, state, stateVersion);
     }
 
     /**
@@ -190,15 +196,6 @@ public class RefreshIssuesJob extends Job
     static String toUserMessage(RuntimeException e)
     {
         return Messages.IssuesView_Status_UnexpectedError + System.lineSeparator() + e;
-    }
-
-    private static String toUserMessage(SonarServerException e)
-    {
-        if (e.getStatusCode() == 401 || e.getStatusCode() == 403)
-        {
-            return NLS.bind(Messages.IssuesView_Status_AuthError, String.valueOf(e.getStatusCode()));
-        }
-        return e.getMessage();
     }
 
     private String resolveRequestedBranch()

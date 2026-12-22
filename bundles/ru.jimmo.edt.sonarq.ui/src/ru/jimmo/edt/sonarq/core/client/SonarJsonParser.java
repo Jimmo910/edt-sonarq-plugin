@@ -11,16 +11,19 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import ru.jimmo.edt.sonarq.core.model.AlmBinding;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
 import ru.jimmo.edt.sonarq.core.model.ComponentInfo;
 import ru.jimmo.edt.sonarq.core.model.IssuesPage;
+import ru.jimmo.edt.sonarq.core.model.ResultPage;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
@@ -102,6 +105,43 @@ public final class SonarJsonParser
     }
 
     /**
+     * Parses one page of {@code /api/components/search} response.
+     *
+     * @param json the response body, not {@code null}
+     * @return the page, never {@code null}
+     */
+    public static ResultPage<ComponentInfo> parseComponentsPage(String json)
+    {
+        return parseComponentsPage(json, component -> new ComponentInfo(
+            asString(component, "key"), //$NON-NLS-1$
+            asString(component, "name"))); //$NON-NLS-1$
+    }
+
+    /**
+     * Parses one page of {@code /api/components/tree} response into file paths.
+     *
+     * @param json the response body, not {@code null}
+     * @return the page, never {@code null}
+     */
+    public static ResultPage<String> parseFilePathsPage(String json)
+    {
+        return parseComponentsPage(json, component -> asString(component, "path")); //$NON-NLS-1$
+    }
+
+    /**
+     * Parses {@code /api/alm_settings/get_binding} response.
+     *
+     * @param json the response body, not {@code null}
+     * @return the binding, never {@code null}
+     */
+    public static AlmBinding parseAlmBinding(String json)
+    {
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        return new AlmBinding(asString(root, "alm"), asString(root, "repository"), //$NON-NLS-1$ //$NON-NLS-2$
+            asString(root, "repositoryUrl")); //$NON-NLS-1$
+    }
+
+    /**
      * Parses {@code /api/languages/list} response.
      *
      * @param json the response body, not {@code null}
@@ -147,6 +187,39 @@ public final class SonarJsonParser
     {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         return asString(root, "edition").toLowerCase(Locale.ROOT); //$NON-NLS-1$
+    }
+
+    /**
+     * Parses {@code /api/authentication/validate} response.
+     *
+     * @param json the response body, not {@code null}
+     * @return the {@code valid} flag
+     * @throws IllegalStateException if the answer has no such flag
+     */
+    public static boolean parseTokenValid(String json)
+    {
+        JsonElement valid = JsonParser.parseString(json).getAsJsonObject().get("valid"); //$NON-NLS-1$
+        if (valid == null)
+        {
+            throw new IllegalStateException("No \"valid\" member"); //$NON-NLS-1$
+        }
+        return valid.getAsBoolean();
+    }
+
+    private static <T> ResultPage<T> parseComponentsPage(String json, Function<JsonObject, T> item)
+    {
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        List<T> items = new ArrayList<>();
+        // Always present in a real answer; without it the text is not from this endpoint.
+        for (JsonElement element : root.getAsJsonArray("components")) //$NON-NLS-1$
+        {
+            items.add(item.apply(element.getAsJsonObject()));
+        }
+        JsonObject paging = root.getAsJsonObject("paging"); //$NON-NLS-1$
+        return paging == null ? new ResultPage<>(items, 1, items.size(), items.size())
+            : new ResultPage<>(items, asInt(paging, "pageIndex", 1), //$NON-NLS-1$
+                asInt(paging, "pageSize", items.size()), //$NON-NLS-1$
+                asInt(paging, "total", items.size())); //$NON-NLS-1$
     }
 
     private static SonarIssue parseIssue(JsonObject issue)

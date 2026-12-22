@@ -104,6 +104,29 @@ public class ScannerCommandBuilderTest
         assertEquals(6, emptyArgs.command().size());
     }
 
+    /** Extra arguments come last on the command line, so a target property among them would win. */
+    @Test
+    public void extraArgsThatRedefineTheTargetAreRecognized()
+    {
+        for (String args : List.of("-Dsonar.branch.name=main", "-X \"-Dsonar.projectKey=other\"",
+            "-D sonar.host.url=https://sonar.example.com", "--define sonar.branch.name=main",
+            "-D\"sonar.pullrequest.key=1\""))
+        {
+            assertTrue(args, ScannerCommandBuilder.overridesTarget(args));
+        }
+    }
+
+    @Test
+    public void ordinaryExtraArgsDoNotRedefineTheTarget()
+    {
+        for (String args : List.of("", "-X", "-Dsonar.exclusions=\"a b\"", "-Dsonar.projectVersion=1.0",
+            "-Dsonar.exclusions=sonar.branch.name=x"))
+        {
+            assertFalse(args, ScannerCommandBuilder.overridesTarget(args));
+        }
+        assertFalse(ScannerCommandBuilder.overridesTarget(null));
+    }
+
     @Test
     public void quotedExtraArgsSplitIntoTwoTokens()
     {

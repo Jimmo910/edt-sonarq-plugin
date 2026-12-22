@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 
@@ -18,6 +19,13 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 public final class ScannerCommandBuilder
 {
     private static final char QUOTE = '"';
+
+    private static final String DEFINE_FLAG = "-D"; //$NON-NLS-1$
+
+    /** The properties that decide where a report is uploaded to. */
+    private static final Pattern TARGET_PROPERTY = Pattern.compile(
+        "sonar\\.(host\\.url|projectKey|branch\\.name|pullrequest\\.(key|branch|base))\\s*(=.*)?", //$NON-NLS-1$
+        Pattern.DOTALL);
 
     private ScannerCommandBuilder()
     {
@@ -60,6 +68,21 @@ public final class ScannerCommandBuilder
         environment.put("JAVA_HOME", System.getProperty("java.home")); //$NON-NLS-1$ //$NON-NLS-2$
 
         return new ScannerLaunch(command, environment, baseDir);
+    }
+
+    /**
+     * Tells whether the extra arguments set the server, project or branch. They follow the generated ones on
+     * the command line and would win, so the report would land elsewhere than the user was told.
+     *
+     * @param extraArgs the raw arguments, may be {@code null}
+     * @return {@code true} when the arguments redefine the upload target
+     */
+    public static boolean overridesTarget(String extraArgs)
+    {
+        // A bare "sonar.x=y" token is the value of a preceding separate "-D" or "--define".
+        return splitArguments(extraArgs).stream()
+            .map(token -> token.startsWith(DEFINE_FLAG) ? token.substring(DEFINE_FLAG.length()) : token)
+            .anyMatch(property -> TARGET_PROPERTY.matcher(property.strip()).matches());
     }
 
     /**

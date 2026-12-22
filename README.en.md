@@ -95,7 +95,7 @@ inside this view.
 | Control | What it does |
 |---|---|
 | **Refresh** | Reload issues. In server mode — fetch them from the server; in local mode — re-run the local analysis. |
-| **Run Branch Analysis** | In server mode — analyze the current state of the working copy the configured way (local scanner or CI trigger). Overwriting an already-analyzed branch pops up a confirmation dialog. In local mode this is the same as **Refresh**. |
+| **Run Branch Analysis** | In server mode — analyze the current state of the working copy the configured way (local scanner or CI trigger). The plugin first asks the server where the result will go, and asks you to confirm if it will overwrite anything. In local mode this is the same as **Refresh**. |
 | **Project** | Pick a workspace project when there is more than one. |
 | **Severity** | Multi-select of severities: BLOCKER, CRITICAL, MAJOR, MINOR, INFO. |
 | **Type** | Filter by type: BUG, VULNERABILITY, CODE_SMELL. |
@@ -142,7 +142,8 @@ Also in the view:
   in the secure storage (including ones for URLs you no longer use) and removes only the
   entries you tick, after a confirmation. The storage is shared by every workspace of the
   installation, so nothing is ever pruned automatically.
-- **Timeout (seconds)** — the HTTP request timeout.
+- **Timeout (seconds)** — how long to wait while the server is silent. A download goes on as long as
+  data keeps arriving, but one request never takes longer than ten timeouts.
 - **Test Connection** verifies the URL and token and reports the server version.
 
 
@@ -150,11 +151,13 @@ Also in the view:
 
 **Right-click the project** → **Properties** → **SonarQube**:
 
-- **Project key** — the project key in SonarQube. The **Fill from Server** button looks it up
-  by the EDT project name (a hint is shown in the field).
+- **Project key** — the project key in SonarQube. The **Fill from Server** button finds it
+  by the git repository name, then by the EDT project name, and fills in the path prefix as well.
+  If several projects match, or only the name does, a list opens: choose your project there.
 - **Fixed branch** — leave empty to detect the branch from git automatically.
-- **Repository path prefix** — set it only when the EDT project lives in a sub-directory of
-  the git repository that CI analyzes; otherwise leave it empty.
+- **Repository path prefix** — needed when the EDT project lives in a sub-directory of
+  the git repository that CI analyzes; otherwise leave it empty. If you type the key by hand and leave
+  the prefix empty, **Fill from Server** computes the prefix and compares it with the files on the server.
 
 ### 3. Loading issues
 
@@ -192,8 +195,14 @@ https://gitlab.example.com/api/v4/projects/<id>/trigger/pipeline?token=<trigger_
 
 On commercial SonarQube editions the view shows the branch matching the project's current git
 branch. On SonarQube Community Edition branches are not supported — the main branch is shown,
-and analysis always lands in the single default branch (a confirmation dialog warns before
-overwriting an already-analyzed branch).
+and an analysis replaces the only analysis of the project.
+
+Before every launch (scanner or CI trigger) the plugin asks the server for its edition and the
+project's branches. If the result will overwrite the main branch, another analyzed branch or the
+only analysis, the plugin names it and asks you to confirm. If the server does not report its
+edition or the main branch, the analysis is not started. If the **CI trigger URL** has no `{branch}`,
+the pipeline chooses the branch itself, so the plugin always asks. The server, project key and branch
+cannot be set in **Extra scanner arguments**; use the fixed branch in the project properties instead.
 
 ## Configuring local mode (no server)
 
