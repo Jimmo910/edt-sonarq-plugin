@@ -16,8 +16,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import org.junit.After;
@@ -85,7 +88,7 @@ public class DiskCacheTest
     @Test
     public void theOldestEntriesAreEvicted() throws Exception
     {
-        DiskCache cache = new DiskCache(folder, 3_500);
+        DiskCache cache = new DiskCache(folder, 4_000);
         cache.put("a", bytes(1_000));
         age(100);
         cache.put("b", bytes(1_000));
@@ -113,6 +116,60 @@ public class DiskCacheTest
     }
 
     @Test
+    public void evictionMakesRoomForMoreThanOneEntry() throws Exception
+    {
+        DiskCache cache = new DiskCache(folder, 10_000);
+        for (int i = 0; i < 10; i++)
+        {
+            cache.put("k" + i, bytes(1_000));
+        }
+        assertEquals("80 percent of the limit are left", 7, files().size());
+        cache.put("k10", bytes(1_000));
+        cache.put("k11", bytes(1_000));
+        assertEquals("and the next entries evict nothing", 9, files().size());
+        assertTrue(cache.get("k2").isEmpty());
+        assertTrue(cache.get("k3").isPresent());
+    }
+
+    @Test
+    public void theFolderIsListedOnce() throws Exception
+    {
+        DiskCache cache = new DiskCache(folder, 3_500);
+        cache.put("a", bytes(1_000));
+        Files.write(folder.resolve("unseen"), bytes(3_000));
+        cache.put("b", bytes(1_000));
+        assertTrue("a listing would find too much and evict", cache.get("a").isPresent());
+        new DiskCache(folder, 3_500).put("c", bytes(1_000));
+        assertFalse("another start lists it again", Files.exists(folder.resolve("unseen")));
+    }
+
+    @Test
+    public void entriesAreReadWhileOthersAreWrittenAndEvicted() throws Exception
+    {
+        DiskCache cache = new DiskCache(folder, 5_000);
+        AtomicBoolean written = new AtomicBoolean();
+        Thread writer = new Thread(() ->
+        {
+            for (int i = 0; i < 200; i++)
+            {
+                cache.put("k" + i % 10, bytes(1_000));
+            }
+            written.set(true);
+        });
+        writer.start();
+        int damaged = 0;
+        for (int i = 0; !written.get() && writer.isAlive(); i++)
+        {
+            Optional<byte[]> found = cache.get("k" + i % 10);
+            damaged += found.isPresent() && !Arrays.equals(bytes(1_000), found.get()) ? 1 : 0;
+        }
+        writer.join();
+        assertTrue(written.get());
+        assertEquals(0, damaged);
+        assertTrue("files: " + files().size(), files().size() <= 4);
+    }
+
+    @Test
     public void anEntryOverTheLimitIsNotStored() throws Exception
     {
         DiskCache cache = new DiskCache(folder, 1_500);
@@ -129,7 +186,7 @@ public class DiskCacheTest
         cache.put("a", "text".repeat(1_000).getBytes(StandardCharsets.UTF_8));
         Path file = files().get(0);
         byte[] content = Files.readAllBytes(file);
-        Files.write(file, java.util.Arrays.copyOf(content, content.length / 2));
+        Files.write(file, Arrays.copyOf(content, content.length / 2));
         assertTrue(cache.get("a").isEmpty());
         Files.writeString(file, "not compressed");
         assertTrue(cache.get("a").isEmpty());
