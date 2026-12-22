@@ -279,6 +279,35 @@ public class ServerIssuesLoaderTest
         assertEquals(FailureKind.ANALYSES_REFUSED, layer.failure());
     }
 
+    /** Loads an empty list of a branch whose history is refused, while the list of branches tells a date. */
+    private LoadedLayer loadEmptyWithDateOfTheBranch(int projectStatus) throws SonarServerException
+    {
+        project.analysesStatus = 403;
+        project.server.respond("/api/project_branches/list", 200,
+            "{\"branches\":[{\"name\":\"main\",\"isMain\":true,\"analysisDate\":\"D1\"}]}");
+        project.server.respond("/api/components/show", projectStatus, "{\"component\":{\"key\":\"trade\"}}");
+        return load(BRANCH_ONLY).baseline();
+    }
+
+    /** As with a token that may run an analysis, but not read the project. */
+    @Test
+    public void theDateOfTheBranchDoesNotProveThatTheProjectMayBeRead() throws Exception
+    {
+        LoadedLayer layer = loadEmptyWithDateOfTheBranch(403);
+        assertFalse(layer.isLoaded());
+        assertEquals(FailureKind.NOT_FOUND, layer.failure());
+    }
+
+    @Test
+    public void aReadableProjectWithTheDateOfTheBranchIsClean() throws Exception
+    {
+        LoadedLayer layer = loadEmptyWithDateOfTheBranch(200);
+        assertNull(layer.failure());
+        assertEquals(Completeness.COMPLETE, layer.issues().completeness());
+        assertEquals("D1", layer.analysis().date());
+        assertEquals(List.of(), layer.issues().issues());
+    }
+
     @Test
     public void anAnalysedProjectWithoutIssuesIsClean() throws Exception
     {

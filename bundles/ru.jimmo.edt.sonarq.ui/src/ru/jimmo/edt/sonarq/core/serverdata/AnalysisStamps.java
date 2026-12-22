@@ -43,15 +43,29 @@ final class AnalysisStamps
     }
 
     /**
-     * Finds out why {@link #read} does not know the analysis of a branch that seems to have no issues.
+     * @param stamp what {@link #read} gave for a branch, not {@code null}
+     * @return whether the history of the analyses told it: it is neither unknown nor only the date from the list of
+     *     branches, which also a user gets who may not read the project
+     */
+    static boolean isFromHistory(AnalysisStamp stamp)
+    {
+        return !stamp.key().isEmpty();
+    }
+
+    /**
+     * Finds out whether a branch that seems to have no issues, and whose history of analyses told nothing, is really
+     * clean: it is when the project may be read and the date of an analysis is known.
      *
      * @param client the client, not {@code null}
      * @param scope the branch, not {@code null}
-     * @return the reason as a failure: {@link FailureKind#NOT_FOUND}, also for a project the user may not read,
-     *     {@link FailureKind#NOT_ANALYSED} or {@link FailureKind#ANALYSES_REFUSED}; never {@code null}
+     * @param stamp what {@link #read} gave for it, not {@code null}
+     * @return {@code null} for a clean branch, otherwise the reason as a failure: {@link FailureKind#NOT_FOUND}, also
+     *     for a project the user may not read, {@link FailureKind#NOT_ANALYSED} or
+     *     {@link FailureKind#ANALYSES_REFUSED}
      * @throws SonarServerException if a call fails for another reason
      */
-    static SonarServerException whyUnknown(IServerDataClient client, AnalysedScope scope) throws SonarServerException
+    static SonarServerException whyUnknown(IServerDataClient client, AnalysedScope scope, AnalysisStamp stamp)
+        throws SonarServerException
     {
         try
         {
@@ -67,6 +81,10 @@ final class AnalysisStamps
                 return new SonarServerException(404, e.getMessage());
             }
             throw e;
+        }
+        if (stamp.isKnown())
+        {
+            return null;
         }
         try
         {
