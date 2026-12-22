@@ -13,10 +13,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
+import ru.jimmo.edt.sonarq.core.merge.Novelty;
 import ru.jimmo.edt.sonarq.core.state.IssueProjection;
 
 /** Filters the issues of a tab and puts them into groups. */
@@ -38,41 +40,64 @@ final class IssueGrouper
     }
 
     /**
+     * Among the changes of the user the new issues come first, and so do the modules that have some.
+     *
      * @param projection the issues of the tab, not {@code null}
-     * @param choices the filter and the grouping, not {@code null}
+     * @param choices the tab, the filter and the grouping, not {@code null}
      * @return the rows, never {@code null}
      */
     IssueList group(IssueProjection projection, ViewChoices choices)
     {
         String[] words = choices.search().isBlank() ? new String[0]
             : choices.search().strip().toLowerCase(Locale.ROOT).split("\\s+"); //$NON-NLS-1$
+        // The title of the only module would repeat the name of the tab.
+        boolean oneModule = choices.tab() == IssuesTab.OPEN_MODULE && choices.grouping() == Grouping.MODULE;
+        boolean flat = oneModule || choices.grouping() == Grouping.NONE;
         Groups groups = switch (choices.grouping())
         {
-            case MODULE -> new ByModule();
+            case MODULE -> oneModule ? new OneModule() : new ByModule();
             case RULE -> new ByRule();
             case SEVERITY -> new BySeverity();
             case NONE -> new Flat();
         };
+        Predicate<MergedIssue> matching = issue -> !choices.hidden()
+            .contains(SeverityGroup.of(issue.issue().severity())) && (words.length == 0 || matches(issue, words));
         int shown = 0;
-        for (FileIssues file : projection.files())
+        if (choices.tab() == IssuesTab.MY_CHANGES)
         {
-            shown += add(file.issues(), words, choices, groups);
+            Predicate<MergedIssue> isNew = issue -> issue.novelty() == Novelty.NEW;
+            shown += add(projection, isNew.and(matching), groups);
+            shown += add(projection, isNew.negate().and(matching), groups);
         }
-        shown += add(projection.withoutFile(), words, choices, groups);
+        else
+        {
+            shown += add(projection, matching, groups);
+        }
         List<Draft> drafts = groups.sorted();
         boolean expandAll = shown <= AUTO_EXPAND_LIMIT || drafts.size() == 1;
-        return new IssueList(choices.grouping(), drafts.stream().map(draft -> new IssueGroup(draft.key,
+        return new IssueList(choices.grouping(), flat, drafts.stream().map(draft -> new IssueGroup(draft.key,
             draft.title, draft.detail, draft.tooltip, List.copyOf(draft.issues),
-            choices.expansion().getOrDefault(draft.key, Boolean.valueOf(expandAll)).booleanValue())).toList(), shown);
+            flat || choices.expansion().getOrDefault(draft.key, Boolean.valueOf(expandAll)).booleanValue())).toList(),
+            shown);
     }
 
-    private int add(List<MergedIssue> issues, String[] words, ViewChoices choices, Groups groups)
+    /** Adds the wanted issues in the order of the projection and counts them. */
+    private static int add(IssueProjection projection, Predicate<MergedIssue> wanted, Groups groups)
+    {
+        int added = 0;
+        for (FileIssues file : projection.files())
+        {
+            added += add(file.issues(), wanted, groups);
+        }
+        return added + add(projection.withoutFile(), wanted, groups);
+    }
+
+    private static int add(List<MergedIssue> issues, Predicate<MergedIssue> wanted, Groups groups)
     {
         int added = 0;
         for (MergedIssue issue : issues)
         {
-            if (!choices.hidden().contains(SeverityGroup.of(issue.issue().severity()))
-                && (words.length == 0 || matches(issue, words)))
+            if (wanted.test(issue))
             {
                 groups.draft(issue).issues.add(issue);
                 added++;
@@ -133,7 +158,25 @@ final class IssueGrouper
         List<Draft> sorted();
     }
 
-    /** Keeps the order of the snapshot: by path, issues without a file last. */
+    /** The issues of one module in the order of its lines. */
+    private static final class OneModule implements Groups
+    {
+        private final Draft all = new Draft("all", IssuesMessages.Group_Flat, EMPTY); //$NON-NLS-1$
+
+        @Override
+        public Draft draft(MergedIssue issue)
+        {
+            return all;
+        }
+
+        @Override
+        public List<Draft> sorted()
+        {
+            return all.issues.isEmpty() ? List.of() : List.of(all);
+        }
+    }
+
+    /** Keeps the order the issues come in: by path, issues without a file last. */
     private final class ByModule implements Groups
     {
         private final Map<String, Draft> drafts = new HashMap<>();

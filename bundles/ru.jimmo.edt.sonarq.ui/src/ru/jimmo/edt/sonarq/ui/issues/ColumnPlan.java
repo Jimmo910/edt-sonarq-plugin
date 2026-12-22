@@ -6,6 +6,9 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.Arrays;
+import java.util.List;
+
 /**
  * The widths of the columns of the list. The message always gets the most space; in a narrow list the rule goes
  * first, then the origin becomes an icon, then the module goes.
@@ -24,6 +27,21 @@ public record ColumnPlan(int message, int module, int origin, boolean originAsIc
 
     /** The part of the list the message takes at least, in percent. */
     private static final int MESSAGE_SHARE = 40;
+
+    /** The columns in their order. */
+    public enum Column
+    {
+        /** The severity as an icon and the message. */
+        MESSAGE,
+        /** The module. */
+        MODULE,
+        /** Who found the issue. */
+        ORIGIN,
+        /** The line number. */
+        LINE,
+        /** The key of the rule. */
+        RULE
+    }
 
     /**
      * The widths the texts of the columns need.
@@ -66,5 +84,33 @@ public record ColumnPlan(int message, int module, int origin, boolean originAsIc
         }
         return new ColumnPlan(Math.max(0, width - module - origin - needs.line() - rule), module, origin,
             origin != needs.originText(), needs.line(), rule);
+    }
+
+    /**
+     * Gives the columns to create. A hidden one must not exist: on macOS a column without a width still takes the gap
+     * between two cells, where nothing is painted, and makes the list wider than its window.
+     *
+     * @return the columns that are shown, in their order, never {@code null}
+     */
+    public List<Column> columns()
+    {
+        return Arrays.stream(Column.values()).filter(column -> column == Column.MESSAGE || width(column) > 0)
+            .toList();
+    }
+
+    /**
+     * @param column a column, not {@code null}
+     * @return its width, {@code 0} when it is hidden
+     */
+    public int width(Column column)
+    {
+        return switch (column)
+        {
+            case MESSAGE -> message;
+            case MODULE -> module;
+            case ORIGIN -> origin;
+            case LINE -> line;
+            case RULE -> rule;
+        };
     }
 }

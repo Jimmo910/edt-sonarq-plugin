@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -14,10 +15,10 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.accessibility.ACC;
 import org.eclipse.swt.accessibility.AccessibleAdapter;
 import org.eclipse.swt.accessibility.AccessibleEvent;
+import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.graphics.Point;
-import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Tree;
@@ -26,6 +27,8 @@ import org.eclipse.swt.widgets.TreeItem;
 
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan;
+import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan.Column;
+import ru.jimmo.edt.sonarq.ui.issues.GroupLine;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
 import ru.jimmo.edt.sonarq.ui.issues.IssueGroup;
 import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
@@ -71,15 +74,8 @@ final class IssueTable
     /** The width to plan the columns for until the real one is known. */
     private static final int INITIAL_WIDTH = 600;
 
-    private static final int COLUMN_MESSAGE = 0;
-
-    private static final int COLUMN_MODULE = 1;
-
-    private static final int COLUMN_ORIGIN = 2;
-
-    private static final int COLUMN_LINE = 3;
-
-    private static final int COLUMN_RULE = 4;
+    /** The index of the only column that is always there. */
+    private static final int MESSAGE = 0;
 
     private static final int CELL_PADDING = 18;
 
@@ -91,10 +87,6 @@ final class IssueTable
 
     /** The expander, the icon and the gaps before the message of a row. */
     private static final int ROW_INDENT = 66;
-
-    private static final int GROUP_INDENT = 42;
-
-    private static final int COUNT_GAP = 8;
 
     private static final int ROW_PADDING = 7;
 
@@ -108,7 +100,10 @@ final class IssueTable
 
     private IssueList list = IssueList.EMPTY;
 
-    private ColumnPlan columns;
+    private ColumnPlan plan;
+
+    /** What the columns of the tree show, in their order. */
+    private List<Column> columns = List.of(Column.values());
 
     private Palette palette;
 
@@ -131,15 +126,13 @@ final class IssueTable
         this.texts = texts;
         this.handler = handler;
         tree = new Tree(parent, SWT.VIRTUAL | SWT.FULL_SELECTION | SWT.SINGLE | SWT.V_SCROLL);
-        for (int i = COLUMN_MESSAGE; i <= COLUMN_RULE; i++)
-        {
-            new TreeColumn(tree, SWT.LEFT).setResizable(false);
-        }
+        // With all of them from the beginning GTK has room for the texts of every column.
+        columns.forEach(_ -> addColumn());
         palette = Palette.of(tree);
         applyColumns(ColumnPlan.compute(INITIAL_WIDTH, Grouping.MODULE, needs()));
         tree.addListener(SWT.SetData, this::fill);
         tree.addListener(SWT.MeasureItem, event -> event.height = Math.max(event.height, rowHeight(event.gc)));
-        tree.addListener(SWT.EraseItem, IssueTable::erase);
+        tree.addListener(SWT.EraseItem, this::erase);
         tree.addListener(SWT.PaintItem, this::paint);
         tree.addListener(SWT.Resize, _ -> fitColumns());
         tree.addListener(SWT.Selection, event -> userSelected((TreeItem)event.item));
@@ -226,7 +219,7 @@ final class IssueTable
 
     private boolean flat()
     {
-        return list.grouping() == Grouping.NONE;
+        return list.flat();
     }
 
     private void createRows()
@@ -245,10 +238,26 @@ final class IssueTable
             {
                 // Asking the tree for all its roots would create every one of them.
                 TreeItem root = tree.getItem(i);
-                root.setItemCount(group.issues().size());
-                root.setExpanded(group.expanded());
+                if (group.expanded())
+                {
+                    setExpanded(root, i, true);
+                }
+                else
+                {
+                    root.setItemCount(group.issues().size());
+                }
             }
         }
+    }
+
+    /**
+     * Folds or unfolds a group. Its texts are set before: on macOS setExpanded marks the row of a virtual tree as
+     * filled, and the tree never asks for its texts afterwards.
+     */
+    private void setExpanded(TreeItem item, int group, boolean expanded)
+    {
+        fillGroup(item, list.groups().get(group));
+        item.setExpanded(expanded);
     }
 
     private void reselect(Change change)
@@ -297,8 +306,7 @@ final class IssueTable
         if (!flat() && !list.groups().get(position.group()).expanded())
         {
             TreeItem group = tree.getItem(position.group());
-            group.setItemCount(list.groups().get(position.group()).issues().size());
-            group.setExpanded(true);
+            setExpanded(group, position.group(), true);
             expansionChanged(group, true);
         }
     }
@@ -456,21 +464,14 @@ final class IssueTable
         {
             item.setItemCount(group.issues().size());
         }
-        GC gc = new GC(tree);
-        gc.setFont(Fonts.bold(tree));
-        String title =
-            TextCut.cut(group.title(), columns.message() - GROUP_INDENT, text -> gc.textExtent(text).x);
-        int room = tree.getClientArea().width - GROUP_INDENT - gc.textExtent(title).x
-            - gc.textExtent(String.valueOf(group.issues().size())).x - 2 * COUNT_GAP;
-        item.setText(COLUMN_MESSAGE, title);
-        item.setData(TextCut.cut(group.detail(), room, text -> gc.textExtent(text).x));
-        gc.dispose();
-        item.setFont(COLUMN_MESSAGE, Fonts.bold(tree));
+        // The whole title, for screen readers; paintGroup draws it.
+        item.setText(MESSAGE, group.title());
+        item.setFont(MESSAGE, Fonts.bold(tree));
         item.setBackground(palette.shade());
         if (list.grouping() == Grouping.SEVERITY)
         {
             severityOf(group).ifPresent(
-                severity -> item.setImage(COLUMN_MESSAGE, icons.get(severity, palette.dark())));
+                severity -> item.setImage(MESSAGE, icons.get(severity, palette.dark())));
         }
     }
 
@@ -483,31 +484,43 @@ final class IssueTable
     {
         GC gc = new GC(tree);
         gc.setFont(tree.getFont());
-        item.setImage(COLUMN_MESSAGE, icons.get(row.severity(), palette.dark()));
-        item.setText(COLUMN_MESSAGE,
-            TextCut.cut(row.message(), columns.message() - ROW_INDENT, text -> gc.textExtent(text).x));
-        if (columns.module() > 0)
+        for (int i = 0; i < columns.size(); i++)
         {
-            item.setText(COLUMN_MODULE,
-                TextCut.cut(row.module(), columns.module() - CELL_PADDING, text -> gc.textExtent(text).x));
+            Column column = columns.get(i);
+            int room = plan.width(column) - (column == Column.MESSAGE ? ROW_INDENT : CELL_PADDING);
+            switch (column)
+            {
+                case MESSAGE ->
+                {
+                    item.setImage(i, icons.get(row.severity(), palette.dark()));
+                    item.setText(i, cut(row.message(), room, gc));
+                }
+                case MODULE -> item.setText(i, cut(row.module(), room, gc));
+                case ORIGIN -> fillOrigin(item, i, row);
+                case LINE -> item.setText(i, row.line());
+                case RULE -> item.setText(i, cut(row.rule(), room, gc));
+            }
         }
-        if (columns.originAsIcon())
+        gc.dispose();
+        item.setData(Boolean.valueOf(row.origin() == OriginKind.LIVE || row.origin() == OriginKind.UNVERIFIED));
+    }
+
+    private void fillOrigin(TreeItem item, int index, RowTexts row)
+    {
+        if (plan.originAsIcon())
         {
-            item.setImage(COLUMN_ORIGIN, icons.get(row.origin(), palette.dark()));
+            item.setImage(index, icons.get(row.origin(), palette.dark()));
         }
         else
         {
-            item.setText(COLUMN_ORIGIN, row.originName());
+            item.setText(index, row.originName());
         }
-        item.setText(COLUMN_LINE, row.line());
-        if (columns.rule() > 0)
-        {
-            item.setText(COLUMN_RULE,
-                TextCut.cut(row.rule(), columns.rule() - CELL_PADDING, text -> gc.textExtent(text).x));
-        }
-        gc.dispose();
-        item.setFont(COLUMN_ORIGIN, row.origin() == OriginKind.LIVE ? Fonts.bold(tree) : null);
-        item.setData(Boolean.valueOf(row.origin() == OriginKind.LIVE || row.origin() == OriginKind.UNVERIFIED));
+        item.setFont(index, row.origin() == OriginKind.LIVE ? Fonts.bold(tree) : null);
+    }
+
+    private static String cut(String text, int width, GC gc)
+    {
+        return TextCut.cut(text, width, part -> gc.textExtent(part).x);
     }
 
     private int rowHeight(GC gc)
@@ -517,11 +530,12 @@ final class IssueTable
 
     /**
      * The secondary columns are drawn here: GTK draws the text of a tree with a listener for its cells always in
-     * black. The selected row keeps the colour of the system.
+     * black. So are the rows of the groups, whose texts go over several cells. The selected row keeps the colour of the
+     * system.
      */
-    private static void erase(Event event)
+    private void erase(Event event)
     {
-        if (event.index != COLUMN_MESSAGE)
+        if (event.index != MESSAGE || !flat() && ((TreeItem)event.item).getParentItem() == null)
         {
             event.detail &= ~SWT.FOREGROUND;
         }
@@ -533,9 +547,9 @@ final class IssueTable
         IssueGroup group = group(item);
         if (group != null)
         {
-            paintAfterTitle(event, item, group);
+            paintGroup(event, item, group);
         }
-        else if (event.index != COLUMN_MESSAGE)
+        else if (event.index != MESSAGE)
         {
             paintSecondary(event, item);
         }
@@ -543,17 +557,11 @@ final class IssueTable
 
     private void paintSecondary(Event event, TreeItem item)
     {
-        Image image = item.getImage(event.index);
-        if (image != null)
-        {
-            Rectangle size = image.getBounds();
-            event.gc.drawImage(image, item.getImageBounds(event.index).x,
-                event.y + (event.height - size.height) / 2);
-        }
+        paintImage(event, item);
         String text = item.getText(event.index);
         if (!text.isEmpty())
         {
-            boolean live = event.index == COLUMN_ORIGIN && Boolean.TRUE.equals(item.getData());
+            boolean live = columns.get(event.index) == Column.ORIGIN && Boolean.TRUE.equals(item.getData());
             event.gc.setFont(item.getFont(event.index));
             if ((event.detail & SWT.SELECTED) == 0)
             {
@@ -564,27 +572,47 @@ final class IssueTable
         }
     }
 
-    /**
-     * Writes the rule key and the number of rows after the title of a group. They go on in the next columns, which are
-     * empty in such a row: every cell draws the same texts and shows its own part of them.
-     */
-    private void paintAfterTitle(Event event, TreeItem item, IssueGroup group)
+    private static void paintImage(Event event, TreeItem item)
     {
+        Image image = item.getImage(event.index);
+        if (image != null)
+        {
+            event.gc.drawImage(image, item.getImageBounds(event.index).x,
+                event.y + (event.height - image.getBounds().height) / 2);
+        }
+    }
+
+    /** Draws the part of the row of a group that is in one cell; SWT clips it to this cell on every system. */
+    private void paintGroup(Event event, TreeItem item, IssueGroup group)
+    {
+        paintImage(event, item);
         GC gc = event.gc;
-        if ((event.detail & SWT.SELECTED) == 0)
+        Font bold = Fonts.bold(tree);
+        Font plain = tree.getFont();
+        GroupLine line = GroupLine.compute(group, item.getTextBounds(MESSAGE).x, left(columns.size()),
+            text -> width(gc, bold, text), text -> width(gc, plain, text));
+        for (GroupLine.Part part : line.touching(left(event.index), left(event.index + 1)))
         {
-            gc.setForeground(palette.dim());
+            boolean title = part.role() == GroupLine.Role.TITLE;
+            gc.setFont(title ? bold : plain);
+            if ((event.detail & SWT.SELECTED) == 0)
+            {
+                gc.setForeground(title ? palette.text() : palette.dim());
+            }
+            gc.drawText(part.text(), part.x(), event.y + (event.height - gc.getFontMetrics().getHeight()) / 2, true);
         }
-        gc.setFont(Fonts.bold(tree));
-        int x = item.getTextBounds(COLUMN_MESSAGE).x + gc.textExtent(item.getText(COLUMN_MESSAGE)).x + COUNT_GAP;
-        gc.setFont(tree.getFont());
-        int y = event.y + (event.height - gc.getFontMetrics().getHeight()) / 2;
-        if (item.getData() instanceof String detail && !detail.isEmpty())
-        {
-            gc.drawText(detail, x, y, true);
-            x += gc.textExtent(detail).x + COUNT_GAP;
-        }
-        gc.drawText(String.valueOf(group.issues().size()), x, y, true);
+    }
+
+    private static int width(GC gc, Font font, String text)
+    {
+        gc.setFont(font);
+        return gc.textExtent(text).x;
+    }
+
+    /** The left edge of a column, or the right edge of the last one. */
+    private int left(int index)
+    {
+        return columns.subList(0, index).stream().mapToInt(plan::width).sum();
     }
 
     private void fitColumns()
@@ -594,22 +622,36 @@ final class IssueTable
         {
             return;
         }
-        ColumnPlan plan = ColumnPlan.compute(width, list.grouping(), needs());
-        if (!plan.equals(columns))
+        ColumnPlan newPlan = ColumnPlan.compute(width, list.grouping(), needs());
+        if (!newPlan.equals(plan))
         {
-            applyColumns(plan);
+            applyColumns(newPlan);
             tree.clearAll(true);
         }
     }
 
-    private void applyColumns(ColumnPlan plan)
+    /** Leaves only the columns that are shown, see {@link ColumnPlan#columns()}. */
+    private void applyColumns(ColumnPlan newPlan)
     {
-        columns = plan;
-        int[] widths = { plan.message(), plan.module(), plan.origin(), plan.line(), plan.rule() };
-        for (int i = 0; i < widths.length; i++)
+        plan = newPlan;
+        columns = plan.columns();
+        while (tree.getColumnCount() > columns.size())
         {
-            tree.getColumn(i).setWidth(widths[i]);
+            tree.getColumn(tree.getColumnCount() - 1).dispose();
         }
+        while (tree.getColumnCount() < columns.size())
+        {
+            addColumn();
+        }
+        for (int i = 0; i < columns.size(); i++)
+        {
+            tree.getColumn(i).setWidth(plan.width(columns.get(i)));
+        }
+    }
+
+    private void addColumn()
+    {
+        new TreeColumn(tree, SWT.LEFT).setResizable(false);
     }
 
     private ColumnPlan.Needs needs()
@@ -648,7 +690,7 @@ final class IssueTable
         else if (item != null)
         {
             boolean expanded = !item.getExpanded();
-            item.setExpanded(expanded);
+            setExpanded(item, tree.indexOf(item), expanded);
             expansionChanged(item, expanded);
         }
     }
@@ -694,21 +736,20 @@ final class IssueTable
                 : null;
         }
         RowTexts row = texts.apply(issue);
-        for (int column = COLUMN_MODULE; column <= COLUMN_RULE; column++)
+        int index = columns.size() - 1;
+        while (index > MESSAGE && !item.getBounds(index).contains(point))
         {
-            if (item.getBounds(column).contains(point))
-            {
-                return escaped(switch (column)
-                {
-                    case COLUMN_MODULE -> row.module() + '\n' + row.path();
-                    case COLUMN_ORIGIN -> row.originHint();
-                    case COLUMN_LINE -> row.lineHint();
-                    default -> row.ruleHint();
-                });
-            }
+            index--;
         }
-        return escaped(row.severityName() + ": " + row.message() + '\n' + row.module() + '\n' //$NON-NLS-1$
-            + row.path());
+        return escaped(switch (columns.get(index))
+        {
+            case MESSAGE -> row.severityName() + ": " + row.message() + '\n' + row.module() + '\n' //$NON-NLS-1$
+                + row.path();
+            case MODULE -> row.module() + '\n' + row.path();
+            case ORIGIN -> row.originHint();
+            case LINE -> row.lineHint();
+            case RULE -> row.ruleHint();
+        });
     }
 
     private static String escaped(String text)
