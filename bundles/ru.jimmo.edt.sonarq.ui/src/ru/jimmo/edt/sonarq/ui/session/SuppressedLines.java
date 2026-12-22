@@ -15,6 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import ru.jimmo.edt.sonarq.core.merge.SourceText;
+import ru.jimmo.edt.sonarq.core.suppress.BslCommentScanner;
 import ru.jimmo.edt.sonarq.core.suppress.BslSuppression;
 
 /**
@@ -49,17 +50,19 @@ final class SuppressedLines
     {
         SuppressedLines result = new SuppressedLines();
         Map<String, Integer> open = new HashMap<>();
+        BslCommentScanner comments = new BslCommentScanner();
         for (int line = 1; line <= text.size(); line++)
         {
             String content = text.line(line);
-            Matcher comment = content.contains("//") ? COMMENT.matcher(content) : null; //$NON-NLS-1$
-            if (comment == null || !comment.find())
+            int start = comments.next(content);
+            Matcher comment = start != BslCommentScanner.NONE ? COMMENT.matcher(content) : null;
+            if (comment == null || !comment.find(start))
             {
                 continue;
             }
             String rule = comment.group(1) != null ? lower(comment.group(1)) : ALL;
             boolean off = OFF.contains(lower(comment.group(2)));
-            if (!content.substring(0, comment.start()).isBlank())
+            if (!content.substring(0, start).isBlank())
             {
                 if (off)
                 {
