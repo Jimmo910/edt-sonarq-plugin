@@ -277,6 +277,8 @@ public class ProjectSessionLiveTest
         assertEquals(5, changes.modules());
         assertEquals(2, changes.analysed());
         assertEquals(3, changes.leftOut());
+        assertEquals(2, changes.chosen().size());
+        assertEquals("the rest is known by name", 3, changes.skipped().size());
         assertEquals(2, kit.asked().stream().distinct().count());
 
         kit.edit(SessionKit.C, MORE);

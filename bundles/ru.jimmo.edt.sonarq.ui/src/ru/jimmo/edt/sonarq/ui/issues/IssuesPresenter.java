@@ -10,7 +10,9 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveMode;
@@ -120,24 +122,37 @@ public final class IssuesPresenter
         ChangeScope changes = input.changes();
         return switch (tab)
         {
-            case OPEN_MODULE -> snapshot.file(input.openFile() != null ? input.openFile() : "", changes); //$NON-NLS-1$
-            case MY_CHANGES -> withUnread(snapshot.changes(changes), input);
-            case WHOLE_PROJECT -> snapshot.whole(changes);
+            case OPEN_MODULE ->
+            {
+                String path = input.openFile() != null ? input.openFile() : ""; //$NON-NLS-1$
+                Map<String, LiveState> unread = input.unread();
+                unread.keySet().retainAll(Set.of(path));
+                yield withUnread(snapshot.file(path, changes), unread);
+            }
+            case MY_CHANGES -> withUnread(snapshot.changes(changes), input.unread());
+            case WHOLE_PROJECT -> withUnread(snapshot.whole(changes), input.unread());
         };
     }
 
-    /** Adds the modules without any result as awaited ones. */
-    private static IssueProjection withUnread(IssueProjection mine, ViewInput input)
+    /** Shows the changed modules without a live result as awaited or not checked ones. */
+    private static IssueProjection withUnread(IssueProjection known, Map<String, LiveState> unread)
     {
-        Set<String> unread = input.unread();
-        if (unread.isEmpty())
+        if (!known.known() || unread.isEmpty())
         {
-            return mine;
+            return known;
         }
-        List<FileIssues> files = new ArrayList<>(mine.files());
-        unread.forEach(path -> files.add(new FileIssues(path, null, List.of(), List.of(), LiveState.PENDING,
-            LiveMode.NONE, false, SeverityCounts.ZERO)));
-        return new IssueProjection(mine.known(), files, mine.withoutFile(), mine.counts(), mine.fixedLocally());
+        Map<String, FileIssues> files = new TreeMap<>();
+        known.files().forEach(file -> files.put(file.path(), file));
+        unread.forEach((path, state) ->
+        {
+            FileIssues file = files.get(path);
+            files.put(path, file == null
+                ? new FileIssues(path, null, List.of(), List.of(), state, LiveMode.NONE, false, SeverityCounts.ZERO)
+                : new FileIssues(path, file.text(), file.issues(), file.hidden(), state, file.liveMode(),
+                    file.stale(), file.counts()));
+        });
+        return new IssueProjection(true, List.copyOf(files.values()), known.withoutFile(), known.counts(),
+            known.fixedLocally());
     }
 
     private static List<TabModel> tabs(ViewInput input, IssuesTab selected)

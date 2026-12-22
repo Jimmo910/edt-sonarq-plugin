@@ -320,6 +320,18 @@ public class SessionViewMapperTest
         assertNull(input.openFile());
     }
 
+    @Test
+    public void changedModulesAreToldByWhetherTheyAreAnalysed()
+    {
+        SessionState good = SessionSamples.good();
+        ChangesState changes = new ChangesState(true, null, ChangeScope.of(Set.of(Samples.ORDERS, Samples.ORDER)),
+            Set.of(), 2, 1, Set.of(Samples.ORDERS), Set.of(Samples.ORDER));
+        ViewInput input = map(new SessionState(good.project(), good.serverUrl(), good.binding(), good.scope(),
+            good.list(), changes, good.engine(), null));
+        assertEquals(Set.of(Samples.ORDERS), input.chosen());
+        assertEquals(Set.of(Samples.ORDER), input.skipped());
+    }
+
     // Changes and progress
 
     @Test
@@ -335,7 +347,8 @@ public class SessionViewMapperTest
 
     private static ChangesProblem changes(SessionState state, boolean calculated, LocalChanges.Problem problem)
     {
-        ChangesState changes = new ChangesState(calculated, problem, ChangeScope.unknown(), Set.of(), 0, 0);
+        ChangesState changes = new ChangesState(calculated, problem, ChangeScope.unknown(), Set.of(), 0, 0,
+            Set.of(), Set.of());
         ViewInput input = map(new SessionState(state.project(), state.serverUrl(), state.binding(), state.scope(),
             state.list(), changes, state.engine(), null));
         assertFalse(input.changes().known());

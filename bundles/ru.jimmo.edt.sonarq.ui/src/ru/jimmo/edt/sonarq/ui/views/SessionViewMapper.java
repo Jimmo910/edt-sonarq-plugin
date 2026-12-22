@@ -71,7 +71,8 @@ public final class SessionViewMapper
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
-            .withProgress(progress(list)).withUncovered(list.uncovered());
+            .withProgress(progress(list)).withUncovered(list.uncovered())
+            .withModules(state.changes().chosen(), state.changes().skipped());
         if (!state.scope().candidates().isEmpty())
         {
             input = input.withNotice(new BannerModel(IssuesMessages.Banner_ChooseRequest,

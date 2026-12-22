@@ -564,9 +564,11 @@ final class ChangedModules
             : found != null ? found : new LocalChanges(null, null, Map.of());
         Set<String> edited = known || found == null ? Set.of()
             : changes.keySet().stream().filter(this::isModule).collect(Collectors.toSet());
+        Map<Boolean, Set<String>> chosen = candidates.stream().filter(changes::containsKey)
+            .collect(Collectors.partitioningBy(analysed::contains, Collectors.toSet()));
         state = new ChangesState(found != null, found != null ? found.problem() : null,
             known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), edited, candidates.size(),
-            analysedCandidates);
+            analysedCandidates, chosen.get(true), chosen.get(false));
         startReads();
         context.stateChanged().run();
         workChanged.run();
