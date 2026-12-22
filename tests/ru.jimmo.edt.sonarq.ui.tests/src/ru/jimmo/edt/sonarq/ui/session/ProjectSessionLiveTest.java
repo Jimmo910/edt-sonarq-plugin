@@ -549,6 +549,25 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void anUpdateFromTheInfobaseDoesNotDisplaceWhatTheUserSaved() throws Exception
+    {
+        kit.create(kit.scheduler, 2);
+        kit.activate();
+        loseGit();
+        kit.session.editorChanged(SessionKit.A, SessionKit.TEXT, false);
+        kit.edit(SessionKit.A, MORE);
+        kit.session.editorChanged(SessionKit.A, MORE, false);
+        kit.save(SessionKit.A, MORE);
+        kit.session.editorClosed(SessionKit.A);
+        writeMany(25);
+        kit.scan();
+        ChangesState changes = kit.session.state().changes();
+        assertEquals(26, changes.modules());
+        assertTrue(changes.chosen().contains(SessionKit.A));
+        assertEquals(LiveState.COMPLETE, kit.file(SessionKit.A).liveState());
+    }
+
+    @Test
     public void droppedChangesAreNotEdits() throws Exception
     {
         kit.activate();

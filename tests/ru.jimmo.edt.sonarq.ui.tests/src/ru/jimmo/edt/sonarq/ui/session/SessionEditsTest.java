@@ -7,6 +7,8 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Map;
 import java.util.Set;
@@ -42,6 +44,19 @@ public class SessionEditsTest
         edits.changedOnDisk(FileChanges.written("c.bsl"));
         edits.gitTold(NO_GIT, Set.of());
         assertEquals(Set.of("a.bsl"), edits.all().keySet());
+    }
+
+    @Test
+    public void whatWasSavedInAnEditorIsToldFromOtherFiles()
+    {
+        edits.gitTold(NO_GIT, Set.of());
+        edits.saved("a.bsl");
+        edits.changedOnDisk(FileChanges.written("a.bsl", "b.bsl"));
+        assertTrue(edits.isSavedInEditor("a.bsl"));
+        assertFalse(edits.isSavedInEditor("b.bsl"));
+        assertFalse(edits.isSavedInEditor("c.bsl"));
+        edits.changedOnDisk(move("a.bsl", "d.bsl"));
+        assertTrue("it is still the user's", edits.isSavedInEditor("d.bsl"));
     }
 
     @Test

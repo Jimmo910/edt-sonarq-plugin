@@ -45,7 +45,8 @@ import ru.jimmo.edt.sonarq.ui.session.TrackedModule.LinesBase;
  *
  * <p>For each of them it gets the current text (of the editor, or the saved one), the texts the server analysed and,
  * when these cannot be read, the changed lines; gives all of that to {@link ProjectIssues}; and tells the engine what
- * to analyse next. The active module comes first, then the other open ones, then those edited last.
+ * to analyse next. The active module comes first, then the other open ones, then those the user saved in an editor,
+ * which many files written at once must not displace, then those changed last.
  *
  * <p>Must be used on the lane of the session.
  */
@@ -514,6 +515,7 @@ final class ChangedModules
     {
         return Comparator.comparing((String path) -> !path.equals(active))
             .thenComparing(path -> !open.containsKey(path))
+            .thenComparing(path -> !edits.isSavedInEditor(path))
             .thenComparing(path -> -recent.getOrDefault(path, 0L))
             .thenComparing(Comparator.naturalOrder());
     }

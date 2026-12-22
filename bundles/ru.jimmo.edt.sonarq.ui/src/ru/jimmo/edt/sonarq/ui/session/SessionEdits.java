@@ -60,6 +60,15 @@ final class SessionEdits
     }
 
     /**
+     * @param path the project-relative path, not {@code null}
+     * @return whether the user saved the file in an editor, and it was not written by something else only
+     */
+    boolean isSavedInEditor(String path)
+    {
+        return edits.containsKey(path) && !onlyOnDisk.contains(path);
+    }
+
+    /**
      * Records that the user saved a module in an editor.
      *
      * @param path the project-relative path, not {@code null}
