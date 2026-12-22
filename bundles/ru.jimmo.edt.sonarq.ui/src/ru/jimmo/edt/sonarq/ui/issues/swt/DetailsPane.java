@@ -42,6 +42,9 @@ final class DetailsPane extends Composite
 
     private static final int GAP = 6;
 
+    /** In a lower pane the way back is beside the title, to leave more room for the text. */
+    private static final int LOW = 200;
+
     private final FlatButton back;
 
     private final Label title;
@@ -179,17 +182,22 @@ final class DetailsPane extends Composite
         {
             Rectangle area = composite.getClientArea();
             int width = Math.max(1, area.width - 2 * MARGIN);
+            int titleWidth = width;
             int y = back.getVisible() ? GAP : MARGIN - 2;
             if (back.getVisible())
             {
-                back.setBounds(MARGIN - 3, y, back.widthOf(false), back.height());
-                y += back.height() + 2;
+                int backWidth = back.widthOf(false);
+                boolean low = area.height < LOW && width > 2 * backWidth;
+                back.setBounds(low ? area.width - MARGIN - backWidth : MARGIN - 3, y, backWidth, back.height());
+                titleWidth -= low ? backWidth + GAP : 0;
+                // The text of the link has a margin of its own.
+                y += low ? 3 : back.height() + 2;
             }
             title.setVisible(details != null);
             if (details != null)
             {
-                int titleHeight = title.computeSize(width, SWT.DEFAULT).y;
-                title.setBounds(MARGIN, y, width, titleHeight);
+                int titleHeight = title.computeSize(titleWidth, SWT.DEFAULT).y;
+                title.setBounds(MARGIN, y, titleWidth, titleHeight);
                 y += titleHeight + GAP;
                 int buttonsHeight = buttons.computeSize(width, SWT.DEFAULT).y;
                 buttons.setBounds(MARGIN, y, width, buttonsHeight);

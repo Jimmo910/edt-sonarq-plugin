@@ -30,6 +30,7 @@ import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeColumn;
@@ -519,7 +520,8 @@ public class IssuesPanelTest
         StyledText text = find(pane, StyledText.class).getFirst();
         FlatButton open = button("Перейти к строке");
         assertTrue(open.getParent().getBounds().y < text.getBounds().y);
-        assertTrue("some lines are visible: " + text.getSize(), text.getSize().y >= text.getLineHeight());
+        assertTrue("some lines are visible: " + text.getSize(), text.getSize().y >= 2 * text.getLineHeight());
+        assertFalse(button("Назад к списку").getBounds().intersects(find(pane, Label.class).getFirst().getBounds()));
         assertTrue(text.getBounds().y + text.getSize().y <= pane.getClientArea().height);
         assertTrue(text.getText(), text.getText().startsWith("Общий модуль ЗаказыСервер\nКритичное, строка 47"));
         assertTrue(text.getText(), text.getText().contains("обращается к базе"));
@@ -528,6 +530,7 @@ public class IssuesPanelTest
     @Test
     public void manyBranchesAreFilteredByAnyWordAndKeepTheirOrder()
     {
+        open(590, 380, Samples.input());
         List<ScopeOption> scopes = List.of(ScopeOption.mergeRequest("a", "148", "Склад"),
             ScopeOption.mergeRequest("b", "99", "Остатки по складам"), ScopeOption.branch("c", "main"));
         ScopeChooser.Words words = new ScopeChooser.Words();
@@ -535,8 +538,17 @@ public class IssuesPanelTest
         assertEquals(List.of("b"), scopes.stream().filter(words::match).map(ScopeOption::id).toList());
         words.setFilter("", true, false);
         assertTrue(scopes.stream().allMatch(words::match));
-        assertEquals(scopes.stream().map(ScopeOption::label).toList(), scopes.stream().map(ScopeOption::label)
-            .sorted().sorted(ScopeChooser.order(scopes)).toList());
+
+        // The table itself is filled only in a running workbench.
+        ScopeChooser chooser = new ScopeChooser(window.shell, scopes, scopes.get(1));
+        chooser.create();
+        for (int i = 0; i < scopes.size(); i++)
+        {
+            assertEquals(scopes.get(i), chooser.getFoldedElements(i)[0]);
+        }
+        chooser.setFilter("99");
+        assertEquals(scopes.get(1), chooser.getFoldedElements(0)[0]);
+        chooser.close();
     }
 
     @Test

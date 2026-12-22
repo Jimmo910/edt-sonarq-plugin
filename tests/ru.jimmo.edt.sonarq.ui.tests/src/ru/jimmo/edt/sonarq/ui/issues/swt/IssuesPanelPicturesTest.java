@@ -7,7 +7,6 @@
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,7 +37,6 @@ import ru.jimmo.edt.sonarq.ui.issues.LiveStatus;
 import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
-import ru.jimmo.edt.sonarq.ui.issues.ScopeOption;
 import ru.jimmo.edt.sonarq.ui.issues.SeverityGroup;
 import ru.jimmo.edt.sonarq.ui.issues.ViewChoices;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
@@ -115,26 +113,6 @@ public class IssuesPanelPicturesTest
             Tree tree = window.panel.table().control();
             tree.setSelection(tree.getItem(0));
         });
-    }
-
-    @Test
-    public void manyBranches() throws IOException
-    {
-        List<ScopeOption> scopes = new ArrayList<>();
-        for (int number = 160; number > 140; number--)
-        {
-            scopes.add(ScopeOption.mergeRequest("r" + number, String.valueOf(number), "Доработка " + number));
-        }
-        scopes.add(ScopeOption.branch("main", "main"));
-        try (PanelShell window = new PanelShell(NARROW.x, NARROW.y, Samples.input()))
-        {
-            ScopeChooser chooser = new ScopeChooser(window.shell, scopes, scopes.get(3));
-            chooser.setBlockOnOpen(false);
-            chooser.open();
-            window.settle();
-            Pictures.save(chooser.getShell(), "40-choose-branch");
-            chooser.close();
-        }
     }
 
     @Test
