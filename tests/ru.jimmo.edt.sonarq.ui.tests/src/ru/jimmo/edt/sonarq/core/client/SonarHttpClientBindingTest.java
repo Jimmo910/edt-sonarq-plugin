@@ -109,6 +109,41 @@ public class SonarHttpClientBindingTest
         assertEquals("Bearer token", server.authHeaders().get(server.authHeaders().size() - 1));
     }
 
+    private void assertSchemeKeptAfterBasic(int basicStatus) throws Exception
+    {
+        server.on(BINDING, exchange ->
+        {
+            boolean basic = exchange.getRequestHeaders().getFirst("Authorization").startsWith("Basic ");
+            StubSonarServer.answer(exchange, basic ? basicStatus : 401, "{}");
+        });
+        server.respond("/api/server/version", 200, "2026.3.0");
+        try
+        {
+            client.projectBinding("k");
+        }
+        catch (SonarServerException e)
+        {
+            assertEquals(basicStatus, e.getStatusCode());
+        }
+        client.serverVersion();
+        List<String> sent = server.authHeaders();
+        assertEquals(3, sent.size());
+        assertTrue(sent.get(1).startsWith("Basic "));
+        assertEquals("Bearer token", sent.get(2));
+    }
+
+    @Test
+    public void aForbiddenBasicAttemptKeepsTheScheme() throws Exception
+    {
+        assertSchemeKeptAfterBasic(403);
+    }
+
+    @Test
+    public void aServerErrorOfTheBasicAttemptKeepsTheScheme() throws Exception
+    {
+        assertSchemeKeptAfterBasic(500);
+    }
+
     @Test
     public void otherBindingFailuresAreReported()
     {

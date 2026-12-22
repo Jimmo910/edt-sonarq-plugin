@@ -369,13 +369,10 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
                 response = sendWithRetries(uri, true, deadline);
                 if (response.statusCode() == 401)
                 {
-                    // Refused either way, so this says nothing about the scheme the server understands.
                     checkTokenDelivered(pathAndQuery, response);
                 }
-                else
-                {
-                    useBasicAuth = true;
-                }
+                // Only an accepted request proves the scheme; a 403 or 5xx says nothing about it.
+                useBasicAuth |= response.statusCode() / 100 == 2;
             }
         }
         checkStatus(pathAndQuery, response);
