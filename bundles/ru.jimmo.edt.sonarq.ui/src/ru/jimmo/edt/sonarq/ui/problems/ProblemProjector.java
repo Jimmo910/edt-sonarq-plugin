@@ -32,7 +32,7 @@ import ru.jimmo.edt.sonarq.ui.session.SessionScheduler;
  * <p>Every change leads to the same step: read what this plug-in has in the store, compare it with the issues and
  * write the modules that differ. So the notification about an own write finds nothing to do, and what EDT removed
  * together with its own problems comes back. A module that differs again and again, although its issues are the same,
- * is given up for a while.
+ * has to wait for a while. When the store has never kept anything after many writes, the projector gives up.
  *
  * <p>Modules with unsaved changes stay as they are until they are saved. While EDT builds or checks the project,
  * nothing is written.
@@ -58,6 +58,9 @@ public final class ProblemProjector implements ProjectIssuesListener
 
     /** After how many quiet milliseconds a module may be written again. */
     static final long REPEAT_WINDOW = 60_000;
+
+    /** After how many writes nothing of which was ever seen in the store it is given up. */
+    static final int MAX_LOST_WRITES = 9;
 
     private static final long NEVER = -1;
 
@@ -95,6 +98,11 @@ public final class ProblemProjector implements ProjectIssuesListener
     private boolean listening;
 
     private boolean failing;
+
+    /** Writes since the last look that found a problem of this plug-in in the store. */
+    private int lostWrites;
+
+    private boolean gaveUp;
 
     private final Map<String, Prepared> prepared = new HashMap<>();
 
@@ -237,17 +245,33 @@ public final class ProblemProjector implements ProjectIssuesListener
             listening = true;
         }
         Map<String, List<EdtProblem>> present = store.read(project);
+        if (!present.isEmpty())
+        {
+            lostWrites = 0;
+        }
+        else if (lostWrites >= MAX_LOST_WRITES)
+        {
+            giveUp();
+            return NEVER;
+        }
         Set<String> paths = new HashSet<>(issues.files().keySet());
         paths.addAll(present.keySet());
         prepared.keySet().retainAll(paths);
         Map<String, List<EdtProblem>> batch = new LinkedHashMap<>();
         long again = NEVER;
+        long throttled = NEVER;
         int size = 0;
         for (String path : paths)
         {
             List<EdtProblem> wanted = wanted(path, issues.files().get(path));
-            if (wanted == null || wanted.equals(present.getOrDefault(path, List.of())) || !mayWrite(path))
+            if (wanted == null || wanted.equals(present.getOrDefault(path, List.of())))
             {
+                continue;
+            }
+            long pause = pauseOf(path);
+            if (pause > 0)
+            {
+                throttled = throttled == NEVER ? pause : Math.min(throttled, pause);
                 continue;
             }
             batch.put(path, wanted);
@@ -264,7 +288,23 @@ public final class ProblemProjector implements ProjectIssuesListener
                 size = 0;
             }
         }
-        return batch.isEmpty() ? again : Math.max(again, write(batch, issues));
+        if (!batch.isEmpty())
+        {
+            again = Math.max(again, write(batch, issues));
+        }
+        return again != NEVER ? again : throttled;
+    }
+
+    /** Ends the work with a store that keeps nothing, until the project or the setting is opened again. */
+    private void giveUp()
+    {
+        if (!gaveUp)
+        {
+            gaveUp = true;
+            Platform.getLog(ProblemProjector.class).warn(
+                "EDT does not keep the issues written for its Configuration Problems view: " //$NON-NLS-1$
+                    + project.getName());
+        }
     }
 
     /**
@@ -286,7 +326,6 @@ public final class ProblemProjector implements ProjectIssuesListener
             if (edited || newest.files().get(path) != issues.files().get(path) || !hasPreparedText(path, batch))
             {
                 batch.remove(path);
-                repeats.remove(path);
                 again |= !edited;
             }
         }
@@ -329,18 +368,22 @@ public final class ProblemProjector implements ProjectIssuesListener
         return known.problems();
     }
 
-    /** Counts the writes of a module, and refuses one when the same problems were written too often. */
-    private boolean mayWrite(String path)
+    /**
+     * @return how long a module has to wait, because the same problems were written too often, in milliseconds
+     */
+    private long pauseOf(String path)
+    {
+        Repeats before = repeats.get(path);
+        return before == null || before.count() < MAX_REPEATS ? 0
+            : before.last() + REPEAT_WINDOW - scheduler.now();
+    }
+
+    private void countWrite(String path)
     {
         long now = scheduler.now();
         Repeats before = repeats.get(path);
-        int count = before != null && now - before.last() < REPEAT_WINDOW ? before.count() : 0;
-        if (count >= MAX_REPEATS)
-        {
-            return false;
-        }
-        repeats.put(path, new Repeats(count + 1, now));
-        return true;
+        boolean repeated = before != null && now - before.last() < REPEAT_WINDOW;
+        repeats.put(path, new Repeats(repeated ? before.count() + 1 : 1, now));
     }
 
     /**
@@ -351,7 +394,6 @@ public final class ProblemProjector implements ProjectIssuesListener
     {
         if (closed || store.state(project) != EdtProblemStore.State.READY)
         {
-            batch.keySet().forEach(repeats::remove);
             return WAIT;
         }
         journal.add(project);
@@ -359,6 +401,11 @@ public final class ProblemProjector implements ProjectIssuesListener
         if (!batch.isEmpty())
         {
             store.write(project, Map.copyOf(batch));
+            batch.keySet().forEach(this::countWrite);
+            if (batch.values().stream().anyMatch(problems -> !problems.isEmpty()))
+            {
+                lostWrites++;
+            }
         }
         return outdated ? PAUSE : NEVER;
     }

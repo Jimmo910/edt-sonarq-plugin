@@ -169,13 +169,45 @@ public class EdtProblemsTest
         create("a.bsl");
         store.forgetful = true;
         ProblemProjector projector = show(issues("a.bsl", "x"));
-        assertEquals(ProblemProjector.MAX_REPEATS, store.writes.size());
-        assertEquals(0, scheduler.timers());
+        assertEquals(ProblemProjector.MAX_LOST_WRITES, store.writes.size());
+        assertEquals("nothing goes on", 0, scheduler.timers());
 
-        store.forgetful = false;
         publish(projector, issues("a.bsl", "x", "y"));
         scheduler.advance(LONG);
-        assertEquals("new issues are written again", 2, own());
+        assertEquals("given up", ProblemProjector.MAX_LOST_WRITES, store.writes.size());
+
+        problems.close(project);
+        store.forgetful = false;
+        show(issues("a.bsl", "x"));
+        assertEquals("opened again", 1, own());
+    }
+
+    @Test
+    public void aModuleEdtChecksAgainAndAgainWaitsButIsNotGivenUp() throws Exception
+    {
+        create("a.bsl");
+        show(issues("a.bsl", "x"));
+        for (int check = 1; check <= 2 * ProblemProjector.MAX_REPEATS; check++)
+        {
+            store.checkedByEdt("a.bsl", "edt");
+            scheduler.advance(ProblemProjector.EDT_PAUSE);
+        }
+        assertEquals("the first one and as many as the window allows", 1 + ProblemProjector.MAX_REPEATS,
+            store.writes.size());
+        assertEquals(0, own());
+        scheduler.advance(ProblemProjector.REPEAT_WINDOW);
+        assertEquals("nothing had to happen for that", 1, own());
+        assertEquals(List.of("edt"), store.messages("SU1"));
+        assertEquals(0, scheduler.timers());
+    }
+
+    @Test
+    public void aFailedWriteDoesNotCount() throws Exception
+    {
+        create("a.bsl");
+        store.failedWrites = 2 * ProblemProjector.MAX_LOST_WRITES;
+        show(issues("a.bsl", "x"));
+        assertEquals(1, own());
     }
 
     @Test

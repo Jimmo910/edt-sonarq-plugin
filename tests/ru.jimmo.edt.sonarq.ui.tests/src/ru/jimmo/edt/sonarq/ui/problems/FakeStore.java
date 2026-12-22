@@ -38,6 +38,9 @@ class FakeStore implements EdtProblemStore
     /** The number of modules in every write. */
     final List<Integer> writes = new ArrayList<>();
 
+    /** How many of the next writes fail without a change. */
+    int failedWrites;
+
     /** Runs once when the store is asked for its state after a read, which is directly before a write. */
     Runnable beforeWrite;
 
@@ -121,6 +124,11 @@ class FakeStore implements EdtProblemStore
     public void write(IProject where, Map<String, List<EdtProblem>> problems)
     {
         enter();
+        if (failedWrites > 0)
+        {
+            failedWrites--;
+            throw new IllegalStateException("The write failed");
+        }
         writes.add(problems.size());
         problems.forEach((path, list) ->
         {
