@@ -163,10 +163,12 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             if (form.token().isToBeStored(values.address()))
             {
                 secrets.saveToken(values.address(), form.token().value());
+                form.token().stored(values.address());
             }
             if (form.ciSecret().isToBeStored(values.ciUrl()))
             {
                 secrets.saveCiSecret(values.ciUrl(), form.ciSecret().value());
+                form.ciSecret().stored(values.ciUrl());
             }
         }
         catch (BackingStoreException | StorageException | IOException e)

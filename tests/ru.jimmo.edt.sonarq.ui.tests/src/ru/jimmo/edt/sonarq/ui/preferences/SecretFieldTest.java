@@ -79,6 +79,16 @@ public class SecretFieldTest
     }
 
     @Test
+    public void theFirstSecretTypedAgainAfterAnotherWasStoredIsStoredToo()
+    {
+        field.control().setText("typed");
+        field.stored(OLD);
+        assertFalse(field.isToBeStored(OLD));
+        field.control().setText("secret");
+        assertTrue(field.isToBeStored(OLD));
+    }
+
+    @Test
     public void anUndoneEditIsNone()
     {
         field.control().setText("secret2");

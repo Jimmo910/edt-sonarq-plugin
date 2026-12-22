@@ -65,6 +65,17 @@ final class SecretField
     }
 
     /**
+     * Records that the text was stored. The page may stay open, because something else could not be saved.
+     *
+     * @param address the address it was stored for, not {@code null}
+     */
+    void stored(String address)
+    {
+        loaded = value();
+        loadedFor = address;
+    }
+
+    /**
      * @param address the address typed now, not {@code null}
      * @return whether the field says nothing about this address: it shows the secret of another one, or that one was
      *     deleted from the field
