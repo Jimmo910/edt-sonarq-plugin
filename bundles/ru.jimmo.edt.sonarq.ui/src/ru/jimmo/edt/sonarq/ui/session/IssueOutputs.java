@@ -14,14 +14,27 @@ import org.eclipse.swt.widgets.Display;
 import ru.jimmo.edt.sonarq.ui.editors.AnnotationProjector;
 import ru.jimmo.edt.sonarq.ui.editors.OpenEditors;
 import ru.jimmo.edt.sonarq.ui.markers.MarkerProjector;
+import ru.jimmo.edt.sonarq.ui.problems.EdtProblems;
+import ru.jimmo.edt.sonarq.ui.problems.ProblemProjector;
 
 /**
- * Shows the issues of a session as markers and, in open editors, as annotations. May be created and disposed in any
- * thread.
+ * Shows the issues of a session as markers, in open editors as annotations and, if wanted, in EDT's own view. May be
+ * created and disposed in any thread.
  */
 final class IssueOutputs
 {
+    private final IProject project;
+
+    private final ProjectSession session;
+
     private final MarkerProjector markers;
+
+    private final EdtProblems edtProblems;
+
+    /** {@code null} while the issues are not shown in EDT's own view. Guarded by {@code this}, as the flag. */
+    private ProblemProjector problems;
+
+    private boolean ended;
 
     /** {@code null} without a workbench. */
     private final Display display;
@@ -37,14 +50,20 @@ final class IssueOutputs
      *
      * @param project the project, not {@code null}
      * @param session its session, not {@code null}
+     * @param edtProblems shows issues in EDT's own view, not {@code null}
      * @param background runs the computations for the editors, not {@code null}
      * @param display the display of the workbench, or {@code null} without one
      */
-    IssueOutputs(IProject project, ProjectSession session, Executor background, Display display)
+    IssueOutputs(IProject project, ProjectSession session, EdtProblems edtProblems, Executor background,
+        Display display)
     {
+        this.project = project;
+        this.session = session;
+        this.edtProblems = edtProblems;
         this.display = display;
         markers = new MarkerProjector(project);
         session.addProjector(markers);
+        settingsChanged();
         inUi(() ->
         {
             if (!disposed)
@@ -56,9 +75,31 @@ final class IssueOutputs
         });
     }
 
-    /** Stops writing. The present markers stay. */
+    /** Begins or ends to show the issues in EDT's own view when the user switched that on or off. */
+    synchronized void settingsChanged()
+    {
+        boolean wanted = !ended && edtProblems.isWanted();
+        if (wanted && problems == null)
+        {
+            problems = edtProblems.open(project);
+            session.addProjector(problems);
+        }
+        else if (!wanted && problems != null)
+        {
+            session.removeProjector(problems);
+            problems = null;
+            edtProblems.close(project);
+        }
+    }
+
+    /** Stops writing. The present markers stay, but nothing stays in EDT's own view. */
     void dispose()
     {
+        synchronized (this)
+        {
+            ended = true;
+            settingsChanged();
+        }
         markers.dispose();
         inUi(() ->
         {

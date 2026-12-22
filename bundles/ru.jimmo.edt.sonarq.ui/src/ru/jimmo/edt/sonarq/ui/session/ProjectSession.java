@@ -468,6 +468,14 @@ public final class ProjectSession
     }
 
     /**
+     * @param projector gets no more snapshots, not {@code null}
+     */
+    void removeProjector(ProjectIssuesListener projector)
+    {
+        issuesLane.execute(() -> projectors.remove(projector));
+    }
+
+    /**
      * Ends the session: cancels everything and stops the engine.
      *
      * @return completed when the process of the engine has ended and nothing runs on the lanes any more, never

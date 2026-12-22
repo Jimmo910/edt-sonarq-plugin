@@ -76,7 +76,7 @@ public final class UnsavedFiles
      * @param project the project, not {@code null}
      * @return a copy of its files with unsaved changes, never {@code null}
      */
-    Set<IFile> of(IProject project)
+    public Set<IFile> of(IProject project)
     {
         return files.stream().filter(file -> project.equals(file.getProject())).collect(Collectors.toSet());
     }
@@ -84,7 +84,7 @@ public final class UnsavedFiles
     /**
      * @param listener gets a file that has no unsaved changes any more, not {@code null}
      */
-    void addListener(Consumer<IFile> listener)
+    public void addListener(Consumer<IFile> listener)
     {
         listeners.add(listener);
     }
@@ -92,7 +92,7 @@ public final class UnsavedFiles
     /**
      * @param listener the listener to remove, not {@code null}
      */
-    void removeListener(Consumer<IFile> listener)
+    public void removeListener(Consumer<IFile> listener)
     {
         listeners.remove(listener);
     }

@@ -44,6 +44,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.editors.OpenEditors;
+import ru.jimmo.edt.sonarq.ui.problems.EdtProblems;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 
@@ -105,6 +106,8 @@ public final class SessionManager implements EditorFeed.Target
 
     private final EngineSlot slot;
 
+    private final EdtProblems edtProblems;
+
     /** Guarded by {@code this}, as everything below. */
     private final Map<IProject, Entry> sessions = new HashMap<>();
 
@@ -144,6 +147,7 @@ public final class SessionManager implements EditorFeed.Target
         this.scheduler = scheduler;
         this.display = display;
         this.slot = new EngineSlot(scheduler);
+        this.edtProblems = new EdtProblems(scheduler);
     }
 
     /**
@@ -286,6 +290,7 @@ public final class SessionManager implements EditorFeed.Target
         settingsTimer = scheduler.schedule(() ->
         {
             all().forEach(ProjectSession::settingsChanged);
+            outputs().forEach(IssueOutputs::settingsChanged);
             // Markers may be wanted only now, and another server may have other bindings.
             openBound(List.of(ResourcesPlugin.getWorkspace().getRoot().getProjects()));
         }, SETTINGS_PAUSE);
@@ -328,11 +333,16 @@ public final class SessionManager implements EditorFeed.Target
                 return;
             }
         }
-        if (!Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
-            PreferenceConstants.PREF_SHOW_MARKERS, true, null))
+        if (Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
+            PreferenceConstants.PREF_SHOW_MARKERS, true, null) || edtProblems.isWanted())
         {
-            return;
+            openWithBinding(projects);
         }
+        edtProblems.cleanUp();
+    }
+
+    private void openWithBinding(List<IProject> projects)
+    {
         ProjectBindingStore bindings = new ProjectBindingStore();
         for (IProject project : projects)
         {
@@ -400,6 +410,11 @@ public final class SessionManager implements EditorFeed.Target
         return sessions.values().stream().map(Entry::session).toList();
     }
 
+    private synchronized List<IssueOutputs> outputs()
+    {
+        return sessions.values().stream().map(Entry::outputs).toList();
+    }
+
     private synchronized Optional<ProjectSession> open(IProject project)
     {
         Entry known = sessions.get(project);
@@ -412,7 +427,8 @@ public final class SessionManager implements EditorFeed.Target
             return Optional.empty();
         }
         ProjectSession session = new ProjectSession(hosts.apply(project), engines, slot, scheduler);
-        sessions.put(project, new Entry(session, new IssueOutputs(project, session, scheduler, display)));
+        sessions.put(project,
+            new Entry(session, new IssueOutputs(project, session, edtProblems, scheduler, display)));
         session.start();
         return Optional.of(session);
     }

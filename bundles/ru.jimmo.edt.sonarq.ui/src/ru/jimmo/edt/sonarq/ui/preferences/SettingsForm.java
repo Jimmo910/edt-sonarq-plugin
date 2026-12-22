@@ -82,6 +82,10 @@ final class SettingsForm
 
     private Button inProblems;
 
+    private Button inEdtProblems;
+
+    private Label edtProblemsHint;
+
     private Button refresh;
 
     private Spinner refreshMinutes;
@@ -181,6 +185,8 @@ final class SettingsForm
         Group group = page.group(Messages.Settings_ShowGroup, 1);
         inEditor = check(group, Messages.Settings_InEditor, this::enable);
         inProblems = check(group, Messages.PreferencePage_ShowMarkers, this::enable);
+        inEdtProblems = check(group, Messages.Settings_InEdtProblems, this::enable);
+        edtProblemsHint = ScrolledPage.hint(group, Messages.Settings_InEdtProblemsHint);
         Composite row = new Composite(group, SWT.NONE);
         GridLayout layout = new GridLayout(3, false);
         layout.marginWidth = 0;
@@ -303,6 +309,7 @@ final class SettingsForm
         heap.setSelection(values.heapGb());
         inEditor.setSelection(values.inEditor());
         inProblems.setSelection(values.inProblems());
+        inEdtProblems.setSelection(values.inEdtProblems());
         refresh.setSelection(values.refresh());
         refreshMinutes.setSelection(values.refreshMinutes());
         launchMode.select(values.launchMode().ordinal());
@@ -320,8 +327,8 @@ final class SettingsForm
         return new SettingsValues(address(), withoutServer.getSelection(), timeout.getSelection(),
             live.getSelection(), CHANNELS.get(channel.getSelectionIndex()),
             ownEngine.getSelection() ? enginePath.getText().trim() : "", heap.getSelection(), //$NON-NLS-1$
-            inEditor.getSelection(), inProblems.getSelection(), refresh.getSelection(),
-            refreshMinutes.getSelection(), mode(), scannerPath.getText().trim(), ciAddress(),
+            inEditor.getSelection(), inProblems.getSelection(), inEdtProblems.getSelection(),
+            refresh.getSelection(), refreshMinutes.getSelection(), mode(), scannerPath.getText().trim(), ciAddress(),
             extraArgs.getText().trim());
     }
 
@@ -427,6 +434,13 @@ final class SettingsForm
         boolean empty = label.getText().isEmpty();
         label.setVisible(!empty);
         ((GridData)label.getLayoutData()).exclude = empty;
+    }
+
+    /** Tells that this version of EDT cannot show issues in its own view. The choice is kept for another version. */
+    void refuseEdtProblems()
+    {
+        inEdtProblems.setEnabled(false);
+        show(edtProblemsHint, Messages.Settings_InEdtProblemsUnsupported, null);
     }
 
     /** Shows the engine settings that are hidden at first. */

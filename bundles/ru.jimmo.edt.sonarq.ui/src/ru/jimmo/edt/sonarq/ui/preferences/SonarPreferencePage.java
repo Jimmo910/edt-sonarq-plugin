@@ -44,6 +44,7 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
+import ru.jimmo.edt.sonarq.ui.problems.EdtProblems;
 import ru.jimmo.edt.sonarq.ui.session.SessionManager;
 import ru.jimmo.edt.sonarq.ui.settings.AnalysisLaunchConfigFactory;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
@@ -81,6 +82,10 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             form.showEngineDetails();
         }
         showEngine();
+        if (!EdtProblems.isSupported())
+        {
+            form.refuseEdtProblems();
+        }
         return form.control();
     }
 
@@ -108,6 +113,8 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
             string(PreferenceConstants.PREF_BSL_LS_PATH).trim(),
             number(PreferenceConstants.PREF_BSL_LS_MAX_HEAP_GB, PreferenceConstants.DEFAULT_BSL_LS_MAX_HEAP_GB),
             flag(PreferenceConstants.PREF_SHOW_IN_EDITOR), flag(PreferenceConstants.PREF_SHOW_MARKERS),
+            Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID,
+                PreferenceConstants.PREF_SHOW_IN_EDT_PROBLEMS, false, null),
             flag(PreferenceConstants.PREF_AUTO_SYNC),
             number(PreferenceConstants.PREF_AUTO_SYNC_MINUTES, PreferenceConstants.DEFAULT_AUTO_SYNC_MINUTES),
             launch.mode(), launch.scannerPath(), launch.ciUrl().trim(), launch.extraArgs());
@@ -123,7 +130,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         return Platform.getPreferencesService().getInt(SonarqPlugin.PLUGIN_ID, key, otherwise, null);
     }
 
-    /** All switches of the page are on by default. */
+    /** For the switches that are on by default. */
     private static boolean flag(String key)
     {
         return Platform.getPreferencesService().getBoolean(SonarqPlugin.PLUGIN_ID, key, true, null);
@@ -168,6 +175,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         node.putInt(PreferenceConstants.PREF_BSL_LS_MAX_HEAP_GB, values.heapGb());
         node.putBoolean(PreferenceConstants.PREF_SHOW_IN_EDITOR, values.inEditor());
         node.putBoolean(PreferenceConstants.PREF_SHOW_MARKERS, values.inProblems());
+        node.putBoolean(PreferenceConstants.PREF_SHOW_IN_EDT_PROBLEMS, values.inEdtProblems());
         node.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, values.refresh());
         node.putInt(PreferenceConstants.PREF_AUTO_SYNC_MINUTES, values.refreshMinutes());
         node.put(PreferenceConstants.PREF_LAUNCH_MODE, values.launchMode().name());

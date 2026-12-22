@@ -44,6 +44,9 @@ public final class PreferenceConstants
     /** The preference key controlling whether the issues get markers, that is are shown in the Problems view. */
     public static final String PREF_SHOW_MARKERS = "showMarkers"; //$NON-NLS-1$
 
+    /** The preference key controlling whether issues are shown in EDT's Configuration Problems view. Off by default. */
+    public static final String PREF_SHOW_IN_EDT_PROBLEMS = "showInEdtProblems"; //$NON-NLS-1$
+
     /** The preference key controlling whether issues are refreshed automatically in the background. On by default. */
     public static final String PREF_AUTO_SYNC = "autoSync"; //$NON-NLS-1$
 

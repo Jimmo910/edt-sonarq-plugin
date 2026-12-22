@@ -214,6 +214,9 @@ public final class Messages extends NLS
     public static String ServerFailure_UrlWithCredentials;
     public static String Settings_ConnectionGroup;
     public static String Settings_InEditor;
+    public static String Settings_InEdtProblems;
+    public static String Settings_InEdtProblemsHint;
+    public static String Settings_InEdtProblemsUnsupported;
     public static String Settings_LaunchHint;
     public static String Settings_LaunchLess;
     public static String Settings_LaunchMore;

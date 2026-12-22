@@ -23,6 +23,7 @@ import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
  * @param heapGb the memory for the check of a whole project, in gigabytes
  * @param inEditor whether issues are underlined in the editors
  * @param inProblems whether issues are shown in the Problems view
+ * @param inEdtProblems whether issues are shown in EDT's Configuration Problems view
  * @param refresh whether the list is refreshed in the background
  * @param refreshMinutes how often
  * @param launchMode how the analysis of a branch is started, not {@code null}
@@ -31,8 +32,9 @@ import ru.jimmo.edt.sonarq.core.localanalysis.BslUpdateChannel;
  * @param extraArgs additional arguments of the scanner, not {@code null}
  */
 record SettingsValues(String address, boolean withoutServer, int timeoutSeconds, boolean live,
-    BslUpdateChannel channel, String engine, int heapGb, boolean inEditor, boolean inProblems, boolean refresh,
-    int refreshMinutes, AnalysisLaunchMode launchMode, String scannerPath, String ciUrl, String extraArgs)
+    BslUpdateChannel channel, String engine, int heapGb, boolean inEditor, boolean inProblems,
+    boolean inEdtProblems, boolean refresh, int refreshMinutes, AnalysisLaunchMode launchMode, String scannerPath,
+    String ciUrl, String extraArgs)
 {
     /** Rejects {@code null}. */
     SettingsValues
