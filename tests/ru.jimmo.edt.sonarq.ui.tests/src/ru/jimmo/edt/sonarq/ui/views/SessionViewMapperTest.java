@@ -173,6 +173,22 @@ public class SessionViewMapperTest
         assertTrue(details, details.contains("at Main") && !details.contains(SessionSamples.SERVER));
     }
 
+    @Test
+    public void theDetailsHaveNoCredentials()
+    {
+        SessionState bound = SessionSamples.state(SessionSamples.BOUND, SessionSamples.scopes(null, null),
+            SessionSamples.list(FailureKind.URL_WITH_CREDENTIALS, "GET https://me:hidden-1@host/api, token=hidden-2"),
+            SessionSamples.failed(EngineStatus.Problem.ENGINE, new LiveFailure(LiveFailure.Reason.CRASHED, 1, "")));
+        SessionState state = new SessionState(bound.project(), "https://user:p@hidden-3/hidden-4@sonar.example.com",
+            bound.binding(), bound.scope(), bound.list(), bound.changes(), new EngineStatus(EngineStatus.Kind.FAILED,
+                null, EngineStatus.Problem.ENGINE, null, "Authorization: Bearer hidden-5", 0, 0), null);
+        String server = FailureDetails.server(state);
+        assertFalse(server, server.contains("hidden"));
+        assertTrue(server, server.contains("sonar.example.com") && server.contains("host/api"));
+        String live = FailureDetails.live(state);
+        assertFalse(live, live.contains("hidden"));
+    }
+
     // The branch
 
     @Test

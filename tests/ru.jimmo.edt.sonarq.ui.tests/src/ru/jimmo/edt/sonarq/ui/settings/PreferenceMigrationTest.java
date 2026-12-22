@@ -63,10 +63,29 @@ public class PreferenceMigrationTest
     {
         node.put("mode", "server");
         node.putBoolean(PreferenceConstants.PREF_SHOW_MARKERS, false);
-        node.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, false);
         PreferenceMigration.migrate(node);
         assertFalse("markers used to underline the code too",
             node.getBoolean(PreferenceConstants.PREF_SHOW_IN_EDITOR, true));
+    }
+
+    @Test
+    public void theRefreshNobodySwitchedOffIsSwitchedOnOnce()
+    {
+        node.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, false);
+        PreferenceMigration.migrate(node);
+        assertTrue("the old page stored it with every OK", node.getBoolean(PreferenceConstants.PREF_AUTO_SYNC, true));
+
+        node.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, false);
+        PreferenceMigration.migrate(node);
+        assertFalse("now it is a decision", node.getBoolean(PreferenceConstants.PREF_AUTO_SYNC, true));
+    }
+
+    @Test
+    public void inANewWorkspaceTheFirstDecisionCounts()
+    {
+        PreferenceMigration.migrate(node);
+        node.putBoolean(PreferenceConstants.PREF_AUTO_SYNC, false);
+        PreferenceMigration.migrate(node);
         assertFalse(node.getBoolean(PreferenceConstants.PREF_AUTO_SYNC, true));
     }
 

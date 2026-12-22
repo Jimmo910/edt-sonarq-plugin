@@ -16,6 +16,7 @@ import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.swt.widgets.Text;
 
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.issues.swt.IssuesPanel;
 
@@ -35,13 +36,13 @@ final class DetailsDialog extends Dialog
     /**
      * @param parent the parent, not {@code null}
      * @param title the title, not {@code null}
-     * @param text the text, not {@code null}
+     * @param text the text, shown and copied without credentials, not {@code null}
      */
     DetailsDialog(Shell parent, String title, String text)
     {
         super(parent);
         this.title = title;
-        this.text = text;
+        this.text = SecretScrubber.scrub(text);
     }
 
     @Override

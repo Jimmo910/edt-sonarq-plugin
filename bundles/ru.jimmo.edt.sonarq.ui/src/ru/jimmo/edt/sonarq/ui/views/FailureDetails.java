@@ -11,6 +11,7 @@ import java.util.List;
 
 import org.eclipse.osgi.util.NLS;
 
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
@@ -18,9 +19,12 @@ import ru.jimmo.edt.sonarq.ui.session.BindingState;
 import ru.jimmo.edt.sonarq.ui.session.EngineStatus;
 import ru.jimmo.edt.sonarq.ui.session.SessionState;
 
-/** Collects everything known about a failure, for the user and for whoever helps him. */
+/** Collects everything known about a failure, for the user and for whoever helps him, but no credentials. */
 final class FailureDetails
 {
+    /** Everything before the last at sign: a password may contain any character. */
+    private static final String USER_INFO = "(?<=://).*@"; //$NON-NLS-1$
+
     private FailureDetails()
     {
     }
@@ -44,7 +48,7 @@ final class FailureDetails
         add(lines, Messages.Details_Project, state.project());
         if (!withoutServer)
         {
-            add(lines, Messages.Details_Server, state.serverUrl());
+            add(lines, Messages.Details_Server, withoutUser(state.serverUrl()));
             add(lines, Messages.Details_ServerProject,
                 state.binding().binding() != null ? state.binding().binding().projectKey() : null);
             add(lines, Messages.Details_Branch, state.scope().scope() != null ? state.scope().scope().branch() : null);
@@ -52,7 +56,7 @@ final class FailureDetails
             add(lines, Messages.Details_Kind, state.scope().problem() != null ? state.scope().problem().name() : null);
         }
         addText(lines, state.list().detail());
-        return String.join(System.lineSeparator(), lines);
+        return text(lines);
     }
 
     /**
@@ -77,7 +81,17 @@ final class FailureDetails
                 engine.failure().exitCode() != null ? engine.failure().exitCode().toString() : null);
         }
         addText(lines, engine.detail());
-        return String.join(System.lineSeparator(), lines);
+        return text(lines);
+    }
+
+    private static String text(List<String> lines)
+    {
+        return SecretScrubber.scrub(String.join(System.lineSeparator(), lines));
+    }
+
+    private static String withoutUser(String address)
+    {
+        return address == null ? null : address.replaceFirst(USER_INFO, SecretScrubber.REDACTED + '@');
     }
 
     private static void add(List<String> lines, String pattern, String value)

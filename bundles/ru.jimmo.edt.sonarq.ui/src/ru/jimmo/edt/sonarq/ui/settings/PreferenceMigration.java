@@ -21,6 +21,9 @@ public final class PreferenceMigration
     /** Turned on the project sessions, which are always on now. */
     private static final String OLD_SESSIONS = "projectSessions"; //$NON-NLS-1$
 
+    /** Says that the stored automatic refresh is a decision of the user. */
+    private static final String REFRESH_DECIDED = "autoSyncDecided"; //$NON-NLS-1$
+
     private PreferenceMigration()
     {
     }
@@ -31,17 +34,28 @@ public final class PreferenceMigration
      * <ul>
      * <li>The local mode becomes the work without a server for the workspace.</li>
      * <li>Markers that were switched off used to mean that nothing is shown in the editor either.</li>
+     * <li>The automatic refresh used to be off by default, and the old page stored that with every OK. So the first
+     * time it is switched on; from then on the choice of the user counts.</li>
      * </ul>
-     * Everything else that is stored, the automatic refresh among it, stays as the user left it.
+     * Everything else that is stored stays as the user left it.
      *
      * @param node the settings of the plug-in in the workspace, not {@code null}
      */
     public static void migrate(Preferences node)
     {
+        boolean refreshDecided = node.getBoolean(REFRESH_DECIDED, false);
         String mode = node.get(OLD_MODE, null);
-        if (mode == null && node.get(OLD_SESSIONS, null) == null)
+        if (refreshDecided && mode == null && node.get(OLD_SESSIONS, null) == null)
         {
             return;
+        }
+        if (!refreshDecided)
+        {
+            if (!node.getBoolean(PreferenceConstants.PREF_AUTO_SYNC, true))
+            {
+                node.remove(PreferenceConstants.PREF_AUTO_SYNC);
+            }
+            node.putBoolean(REFRESH_DECIDED, true);
         }
         if (OLD_MODE_LOCAL.equals(mode))
         {
