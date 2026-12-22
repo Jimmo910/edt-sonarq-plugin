@@ -139,11 +139,8 @@ public final class FakeLanguageServer
             System.exit(CRASH_EXIT);
             break;
         case "memory":
-            List<long[]> eaten = new ArrayList<>();
-            while (true)
-            {
-                eaten.add(new long[1 << 17]);
-            }
+            exhaustHeap();
+            break;
         case "silent":
             return;
         case "refuse":
@@ -154,6 +151,15 @@ public final class FakeLanguageServer
         }
         send("{\"jsonrpc\":\"2.0\",\"id\":" + id
             + ",\"result\":{\"capabilities\":{},\"serverInfo\":{\"name\":\"fake\",\"version\":\"9.9\"}}}");
+    }
+
+    private static void exhaustHeap()
+    {
+        List<long[]> eaten = new ArrayList<>();
+        while (true)
+        {
+            eaten.add(new long[1 << 17]);
+        }
     }
 
     private static void progress(String mode) throws Exception
