@@ -180,6 +180,27 @@ public class OpenEditorsTest
         assertEquals(List.of(), eventsOfANewListener());
     }
 
+    @Test
+    public void anotherInputOfTheActiveEditorIsAnActivation()
+    {
+        ITextEditor other = textEditor();
+        shown.put(editor, new FakeEditor(first, ""));
+        editors.shown(part, editor);
+        editors.shown(new Object(), other);
+        editors.activated(part, editor);
+        shown.put(editor, new FakeEditor(second, ""));
+        fire(IEditorPart.PROP_INPUT);
+        assertEquals(List.of("+a.bsl", "!a.bsl", "-a.bsl", "+b.bsl", "!b.bsl"), log);
+
+        // From a file that is not a module back to one.
+        shown.remove(editor);
+        fire(IEditorPart.PROP_INPUT);
+        log.clear();
+        shown.put(editor, new FakeEditor(first, ""));
+        fire(IEditorPart.PROP_INPUT);
+        assertEquals(List.of("+a.bsl", "!a.bsl"), log);
+    }
+
     private List<String> eventsOfANewListener()
     {
         List<String> events = new ArrayList<>();

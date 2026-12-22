@@ -38,6 +38,9 @@ public final class OpenEditors
     /** The module the user worked in last, {@code null} when it is not open any more. */
     private EditorDocument active;
 
+    /** The text editor the user worked in last, whatever it shows, or {@code null}. */
+    private Entry activeEntry;
+
     /**
      * @param documents gives the module an editor shows now, or {@code null}, not {@code null}
      */
@@ -118,9 +121,17 @@ public final class OpenEditors
     void activated(Object part, ITextEditor editor)
     {
         Entry entry = parts.getOrDefault(part, Map.of()).get(editor);
-        if (entry != null && entry.document != null)
+        if (entry != null)
         {
-            EditorDocument module = entry.document;
+            activeEntry = entry;
+            activate(entry.document);
+        }
+    }
+
+    private void activate(EditorDocument module)
+    {
+        if (module != null)
+        {
             active = module;
             List.copyOf(listeners).forEach(listener -> listener.activated(module));
         }
@@ -206,12 +217,17 @@ public final class OpenEditors
             if (current != null)
             {
                 List.copyOf(listeners).forEach(listener -> listener.opened(current));
+                if (this == activeEntry)
+                {
+                    activate(current);
+                }
             }
         }
 
         void close()
         {
             editor.removePropertyListener(this);
+            activeEntry = this == activeEntry ? null : activeEntry;
             closeDocument();
         }
 
