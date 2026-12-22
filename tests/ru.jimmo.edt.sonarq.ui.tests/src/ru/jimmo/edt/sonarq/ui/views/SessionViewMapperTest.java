@@ -255,6 +255,21 @@ public class SessionViewMapperTest
     }
 
     @Test
+    public void aProblemWithTheProjectComesBeforeTheChoiceOfAMergeRequest()
+    {
+        ScopeState scope = SessionSamples.scopes(
+            SessionSamples.scope(null, ServerScope.Reason.BRANCH_ANALYSED, false), null,
+            SessionSamples.OTHER_REQUEST, SessionSamples.REQUEST);
+        for (FailureKind failure : List.of(FailureKind.NOT_FOUND, FailureKind.UNAUTHORIZED, FailureKind.NOT_ANALYSED))
+        {
+            assertNull(failure.name(), map(SessionSamples.state(SessionSamples.BOUND, scope,
+                SessionSamples.list(failure, ""), SessionSamples.READY)).notice());
+        }
+        assertEquals("Выберите merge request.", map(SessionSamples.state(SessionSamples.BOUND, scope,
+            SessionSamples.list(FailureKind.TIMEOUT, ""), SessionSamples.READY)).notice().title());
+    }
+
+    @Test
     public void anUnusualBranchIsExplained()
     {
         assertEquals("Сервер ещё не анализировал вашу ветку, поэтому показаны замечания ветки main",
