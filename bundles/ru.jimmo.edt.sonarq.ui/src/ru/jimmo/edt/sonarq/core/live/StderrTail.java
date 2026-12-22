@@ -26,6 +26,9 @@ final class StderrTail
     private final Thread thread;
     private boolean outOfMemory;
 
+    /** Set while the rest of a line is skipped whose beginning is not kept. */
+    private boolean skipping;
+
     /**
      * Starts draining a stream.
      *
@@ -62,7 +65,14 @@ final class StderrTail
         int from = Math.max(0, tail.length() - OUT_OF_MEMORY.length());
         tail.append(text);
         outOfMemory |= tail.indexOf(OUT_OF_MEMORY, from) >= 0;
-        tail.delete(0, Math.max(0, tail.length() - KEPT_CHARS));
+        // Whole lines only: the rest of a cut one could not be recognised as a secret.
+        int cut = skipping ? 1 : tail.length() - KEPT_CHARS;
+        if (cut > 0)
+        {
+            int end = tail.indexOf("\n", cut - 1); //$NON-NLS-1$
+            skipping = end < 0;
+            tail.delete(0, skipping ? tail.length() : end + 1);
+        }
     }
 
     /**
