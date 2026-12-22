@@ -13,8 +13,11 @@ import java.nio.charset.StandardCharsets;
 /** Drains the standard error of the server on a daemon thread, so that a full pipe never blocks it. */
 final class StderrTail
 {
-    /** What a Java process prints when its heap is exhausted. */
-    static final String OUT_OF_MEMORY = "OutOfMemoryError"; //$NON-NLS-1$
+    /**
+     * What a Java process prints when its heap is exhausted. The package belongs to it: the short name also
+     * occurs in the echo of the options every start prints.
+     */
+    static final String OUT_OF_MEMORY = "java.lang.OutOfMemoryError"; //$NON-NLS-1$
 
     private static final int CHUNK_BYTES = 8192;
     private static final int KEPT_CHARS = 8000;
