@@ -17,13 +17,13 @@ import ru.jimmo.edt.sonarq.core.client.IServerDataClient;
 import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
-import ru.jimmo.edt.sonarq.core.state.Completeness;
 
 /**
  * Loads the issues of a branch and of its merge request.
  *
  * <p>Both results go to {@code ProjectIssues.acceptRefresh}; a layer that is not loaded goes to
- * {@code failRefresh}. Complete lists are kept in the cache.
+ * {@code failRefresh}. Nothing is written to the cache here: an accepted layer goes to
+ * {@link ServerDataCache#storeIssues}.
  */
 public final class ServerIssuesLoader
 {
@@ -35,7 +35,7 @@ public final class ServerIssuesLoader
 
     /**
      * @param client the client, not {@code null}
-     * @param cache where complete lists are kept, not {@code null}
+     * @param cache where {@link #cached} finds the lists, not {@code null}
      */
     public ServerIssuesLoader(IServerDataClient client, ServerDataCache cache)
     {
@@ -109,12 +109,7 @@ public final class ServerIssuesLoader
         };
         try
         {
-            LoadedLayer layer = new LayerLoader(client, cancellation, reporting).load(scope, source);
-            if (layer.issues().completeness() == Completeness.COMPLETE)
-            {
-                cache.storeIssues(layer);
-            }
-            return layer;
+            return new LayerLoader(client, cancellation, reporting).load(scope, source);
         }
         catch (SonarServerException e)
         {

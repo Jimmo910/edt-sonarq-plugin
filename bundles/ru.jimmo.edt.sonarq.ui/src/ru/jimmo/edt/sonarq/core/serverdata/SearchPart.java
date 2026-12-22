@@ -104,6 +104,35 @@ final class SearchPart
         pages.add(page);
     }
 
+    /**
+     * Starts the pages of this part anew, without splitting it again.
+     *
+     * @param first the first page, not {@code null}
+     */
+    void restart(IssueSearchPage first)
+    {
+        total = first.total();
+        pages.clear();
+        pages.add(first);
+    }
+
+    /**
+     * @return whether the pages of this part itself, if it reads any, are pages of one unchanged list; meaningful
+     *     only when all of them were received
+     */
+    boolean ownPagesAgree()
+    {
+        return !readsPages || PageCollector.agree(pages.stream().filter(Objects::nonNull).toList());
+    }
+
+    /**
+     * @return whether the pages agree in this part and in all its parts
+     */
+    boolean agrees()
+    {
+        return ownPagesAgree() && parts.stream().allMatch(SearchPart::agrees);
+    }
+
     int total()
     {
         return total;

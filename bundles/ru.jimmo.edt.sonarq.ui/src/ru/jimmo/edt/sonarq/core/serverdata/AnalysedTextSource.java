@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.core.serverdata;
 
 import java.util.Collection;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -27,7 +28,8 @@ import ru.jimmo.edt.sonarq.core.state.IssueMapping;
  * Finds the texts of files as one analysis saw them: in the disk cache, then in git, then on the server.
  *
  * <p>Git is asked only for a branch, because the server does not tell the revision of a merge request. The server
- * gives only the text of the last analysis, so its text is used only while that is the analysis asked for.
+ * gives only the text of the last analysis, so its answer counts only while that is the analysis asked for. Without a
+ * known analysis there is no text.
  */
 public final class AnalysedTextSource
 {
@@ -78,15 +80,15 @@ public final class AnalysedTextSource
     public AnalysedText read(String path, Collection<SonarIssue> issues, IProgressMonitor monitor)
         throws SonarServerException
     {
-        String serverPath = join(mapping.pathPrefix(), path);
-        if (analysis.isKnown())
+        if (!analysis.isKnown())
         {
-            AnalysedText cached = cache.text(scope, analysis, serverPath)
-                .map(text -> AnalysedText.present(text, AnalysedText.Origin.CACHE)).orElse(null);
-            if (cached != null)
-            {
-                return cached;
-            }
+            return AnalysedText.unavailable(null);
+        }
+        String serverPath = join(mapping.pathPrefix(), path);
+        Optional<String> cached = cache.text(scope, analysis, serverPath);
+        if (cached.isPresent())
+        {
+            return AnalysedText.present(cached.get(), AnalysedText.Origin.CACHE);
         }
         if (repository != null && !scope.isMergeRequest() && analysis.revision() != null)
         {
@@ -111,22 +113,40 @@ public final class AnalysedTextSource
     {
         try
         {
-            String text = client.source(scope, serverPath);
-            if (analysis.isKnown())
+            String text = readSource(serverPath, mayBeAbsent);
+            // Asked after the text: an analysis that finished in between makes it doubtful.
+            if (!analysis.isSameAnalysis(AnalysisStamps.read(client, scope)))
             {
-                if (!analysis.equals(AnalysisStamps.read(client, scope)))
-                {
-                    return AnalysedText.unavailable(null);
-                }
-                cache.storeText(scope, analysis, serverPath, text);
+                return AnalysedText.unavailable(null);
             }
+            if (text == null)
+            {
+                return AnalysedText.absent(AnalysedText.Origin.SERVER);
+            }
+            cache.storeText(scope, analysis, serverPath, text);
             return AnalysedText.present(text, AnalysedText.Origin.SERVER);
         }
         catch (SonarServerException e)
         {
             Interruption.rethrow(e);
-            boolean absent = e.getKind() == FailureKind.NOT_FOUND && mayBeAbsent && isScopeThere();
-            return absent ? AnalysedText.absent(AnalysedText.Origin.SERVER) : AnalysedText.unavailable(e.getKind());
+            return AnalysedText.unavailable(e.getKind());
+        }
+    }
+
+    /** Returns {@code null} when the last analysis has no such file. */
+    private String readSource(String serverPath, boolean mayBeAbsent) throws SonarServerException
+    {
+        try
+        {
+            return client.source(scope, serverPath);
+        }
+        catch (SonarServerException e)
+        {
+            if (e.getKind() == FailureKind.NOT_FOUND && mayBeAbsent && isScopeThere())
+            {
+                return null;
+            }
+            throw e;
         }
     }
 

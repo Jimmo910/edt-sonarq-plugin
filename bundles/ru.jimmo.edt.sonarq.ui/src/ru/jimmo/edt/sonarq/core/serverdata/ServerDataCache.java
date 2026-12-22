@@ -8,16 +8,20 @@ package ru.jimmo.edt.sonarq.core.serverdata;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
 import ru.jimmo.edt.sonarq.core.model.AnalysisStamp;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
 
 /**
  * What was loaded from one server, on disk: for a start without the network and to spare requests.
  *
  * <p>Analysed texts are kept apart from the lists, so that many texts never push out the lists. The address of the
- * server is only a part of hashed keys, and neither it nor the token is written.
+ * server is only a part of hashed keys, and neither it nor the token is written. All users of one server must share one
+ * instance: it keeps an older list from replacing a newer one.
  */
 public final class ServerDataCache
 {
@@ -26,13 +30,16 @@ public final class ServerDataCache
     private static final long LISTS_LIMIT = 100L << 20;
 
     /** Changes with the format of the entries, which makes old ones unreachable. */
-    private static final String FORMAT = "1"; //$NON-NLS-1$
+    private static final String FORMAT = "2"; //$NON-NLS-1$
 
     private final String server;
 
     private final DiskCache texts;
 
     private final DiskCache lists;
+
+    /** The {@link LoadedLayer#order()} of the lists stored so far; also guards their writing. */
+    private final Map<AnalysedScope, Long> storedOrders = new HashMap<>();
 
     /**
      * @param folder the folder for the files, may be shared by several servers, not {@code null}
@@ -61,9 +68,31 @@ public final class ServerDataCache
         return list("issues", parts(scope)).flatMap(json -> LayerCodec.read(json, scope)); //$NON-NLS-1$
     }
 
-    void storeIssues(LoadedLayer layer)
+    /**
+     * Keeps a layer for a start without the network. To be called once {@code ProjectIssues.acceptRefresh} accepted
+     * its issues. A layer without a complete list of issues is ignored, and so is one whose loading started before
+     * that of the stored one. Hotspots the layer lacks are taken over from the stored one. Writes to the disk, so it
+     * must not run on the UI thread.
+     *
+     * @param layer the accepted layer, not {@code null}
+     */
+    public void storeIssues(LoadedLayer layer)
     {
-        storeList("issues", LayerCodec.write(layer), parts(layer.scope())); //$NON-NLS-1$
+        if (!layer.isLoaded() || layer.issues().completeness() != Completeness.COMPLETE)
+        {
+            return;
+        }
+        synchronized (storedOrders)
+        {
+            if (layer.order() < storedOrders.getOrDefault(layer.scope(), 0L))
+            {
+                return;
+            }
+            LoadedLayer whole = layer.issues().hotspots() == Completeness.COMPLETE ? layer
+                : issues(layer.scope()).map(layer::withHotspotsOf).orElse(layer);
+            storeList("issues", LayerCodec.write(whole), parts(layer.scope())); //$NON-NLS-1$
+            storedOrders.put(layer.scope(), layer.order());
+        }
     }
 
     /**
@@ -112,7 +141,7 @@ public final class ServerDataCache
     private String textKey(AnalysedScope scope, AnalysisStamp analysis, String path)
     {
         String[] parts = parts(scope);
-        return key("text", parts[0], parts[1], parts[2], analysis.key(), analysis.date(), path); //$NON-NLS-1$
+        return key("text", parts[0], parts[1], parts[2], analysis.identity(scope), path); //$NON-NLS-1$
     }
 
     private Optional<String> list(String kind, String... parts)

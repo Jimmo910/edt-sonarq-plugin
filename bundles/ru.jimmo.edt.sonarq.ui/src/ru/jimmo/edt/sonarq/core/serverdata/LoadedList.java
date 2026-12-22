@@ -17,9 +17,11 @@ import ru.jimmo.edt.sonarq.core.state.Completeness;
  *
  * @param issues the issues without duplicates, not {@code null}
  * @param total the number of issues the server reported
- * @param completeness how much was read, not {@code null}
- * @param failure why some pages are missing, or {@code null} when no request failed
+ * @param completeness how much was read, or {@code null} when the server refused to give the list
+ * @param failure why the list or some pages are missing, or {@code null} when no request failed
+ * @param singleRequest whether one request gave the whole list, so that it cannot be of two analyses
  */
-record LoadedList(List<SonarIssue> issues, int total, Completeness completeness, FailureKind failure)
+record LoadedList(List<SonarIssue> issues, int total, Completeness completeness, FailureKind failure,
+    boolean singleRequest)
 {
 }

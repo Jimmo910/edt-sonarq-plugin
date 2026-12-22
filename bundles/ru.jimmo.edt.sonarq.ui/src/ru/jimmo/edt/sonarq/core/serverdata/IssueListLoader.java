@@ -21,10 +21,19 @@ import ru.jimmo.edt.sonarq.core.model.IssueFacet;
 import ru.jimmo.edt.sonarq.core.model.IssueSearch;
 import ru.jimmo.edt.sonarq.core.model.IssueSearchPage;
 import ru.jimmo.edt.sonarq.core.serverdata.ParallelRequests.Answers;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
 
-/** Reads the unresolved issues of a branch or a merge request once, however many there are. */
+/**
+ * Reads the unresolved issues of a branch or a merge request, however many there are.
+ *
+ * <p>Issues are also closed and reopened without an analysis. So the pages of every query are compared, and a query
+ * whose pages disagree is read once more; after that the list is partial. When only the sum of the queries differs
+ * from the total, the whole list is read once more.
+ */
 final class IssueListLoader
 {
+    private static final int ATTEMPTS = 2;
+
     private final IServerDataClient client;
 
     private final IProgressMonitor monitor;
@@ -44,14 +53,29 @@ final class IssueListLoader
      * Reads the list.
      *
      * @param scope what to read, not {@code null}
-     * @return the list, partial when a request after the first one failed, never {@code null}
+     * @return the list, partial when a request after the first one failed or the list kept changing, never
+     *     {@code null}
      * @throws SonarServerException if the first request failed or the thread was interrupted
      * @throws OperationCanceledException if the monitor was cancelled
      */
     LoadedList load(AnalysedScope scope) throws SonarServerException
     {
+        for (int attempt = 1;; attempt++)
+        {
+            SearchPart root = new SearchPart(new IssueSearch(scope, Map.of(), IssueFacet.SEVERITY));
+            LoadedList list = read(root);
+            boolean onlyTheSumDiffers =
+                list.completeness() == Completeness.PARTIAL && list.failure() == null && root.agrees();
+            if (!onlyTheSumDiffers || attempt == ATTEMPTS)
+            {
+                return list;
+            }
+        }
+    }
+
+    private LoadedList read(SearchPart root) throws SonarServerException
+    {
         loaded = 0;
-        SearchPart root = new SearchPart(new IssueSearch(scope, Map.of(), IssueFacet.SEVERITY));
         List<SearchPart> planned = new ArrayList<>();
         SonarServerException failure = plan(root, planned);
         if (planned.isEmpty())
@@ -62,9 +86,15 @@ final class IssueListLoader
         {
             failure = readPages(planned, root.total());
         }
+        if (failure == null)
+        {
+            failure = readChangedAgain(planned, root);
+        }
+        boolean singleRequest = planned.size() == 1 && root.lastPage() == 1;
         PageCollector collector = new PageCollector();
         root.collect(collector);
-        return collector.finish(root.total(), root.isCapped(), failure != null ? failure.getKind() : null);
+        return collector.finish(root.total(), root.isCapped(), root.agrees(),
+            failure != null ? failure.getKind() : null, singleRequest);
     }
 
     /** Reads first pages, level by level, until every part fits or cannot be split. */
@@ -97,6 +127,26 @@ final class IssueListLoader
             level = next;
         }
         return null;
+    }
+
+    private SonarServerException readChangedAgain(List<SearchPart> parts, SearchPart root)
+        throws SonarServerException
+    {
+        List<SearchPart> changed = parts.stream().filter(part -> !part.ownPagesAgree()).toList();
+        List<ServerWork<IssueSearchPage>> requests = new ArrayList<>();
+        changed.forEach(part -> requests.add(page(part, 1)));
+        Answers<IssueSearchPage> answers = ParallelRequests.run(requests, monitor, page ->
+        {
+        });
+        if (answers.failure() != null)
+        {
+            return answers.failure();
+        }
+        for (int i = 0; i < changed.size(); i++)
+        {
+            changed.get(i).restart(answers.results().get(i));
+        }
+        return readPages(changed, root.total());
     }
 
     private SonarServerException readPages(List<SearchPart> parts, int total) throws SonarServerException

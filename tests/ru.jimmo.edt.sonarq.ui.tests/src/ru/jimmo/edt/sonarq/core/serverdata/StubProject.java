@@ -54,7 +54,22 @@ final class StubProject implements AutoCloseable
 
     int hotspotStatus = 200;
 
-    int hotspots;
+    volatile int hotspots;
+
+    int analysesStatus = 200;
+
+    /** Whether the branch has no issues. */
+    boolean onlyInMergeRequests;
+
+    /** Runs before page 2 of the issues is answered. */
+    volatile Runnable beforePage2 = () ->
+    {
+    };
+
+    /** Runs before page 2 of the hotspots is answered. */
+    volatile Runnable beforeHotspotPage2 = () ->
+    {
+    };
 
     final AtomicInteger parallel = new AtomicInteger();
 
@@ -71,7 +86,7 @@ final class StubProject implements AutoCloseable
     StubProject() throws IOException
     {
         server.respond("/api/server/version", 200, "2026.3");
-        server.on("/api/project_analyses/search", exchange -> StubSonarServer.answer(exchange, 200,
+        server.on("/api/project_analyses/search", exchange -> StubSonarServer.answer(exchange, analysesStatus,
             "{\"analyses\":[{\"key\":\"" + nextAnalysis() + "\",\"date\":\"2026-01-01\",\"revision\":\"" + REVISION
                 + "\"}]}"));
         server.on("/api/issues/search", this::search);
@@ -149,8 +164,14 @@ final class StubProject implements AutoCloseable
             StubSonarServer.answer(exchange, 400, "{}");
             return;
         }
+        if (page == 2)
+        {
+            beforePage2.run();
+        }
+        boolean none = onlyInMergeRequests && !query.containsKey("pullRequest");
         List<Item> found = items.stream()
-            .filter(item -> matches(query, "severities", item.severity()) && matches(query, "types", item.type())
+            .filter(item -> !none && matches(query, "severities", item.severity())
+                && matches(query, "types", item.type())
                 && matches(query, "rules", item.rule()) && matches(query, "directories", item.directory()))
             .toList();
         List<String> issues = found.stream().skip((long)(page - 1) * size).limit(size).map(this::json).toList();
@@ -194,6 +215,10 @@ final class StubProject implements AutoCloseable
     private void searchHotspots(HttpExchange exchange) throws IOException
     {
         int page = Integer.parseInt(query(exchange).get("p"));
+        if (page == 2)
+        {
+            beforeHotspotPage2.run();
+        }
         List<String> found = new ArrayList<>();
         for (int i = (page - 1) * 500; i < Math.min(hotspots, page * 500); i++)
         {

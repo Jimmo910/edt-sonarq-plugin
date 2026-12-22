@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.core.serverdata;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -15,7 +16,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.zip.GZIPInputStream;
 
@@ -54,6 +57,8 @@ public class ServerIssuesLoaderTest
 
     private Path folder;
 
+    private ServerDataCache cache;
+
     private ServerIssuesLoader loader;
 
     private static ServerScope scope(MergeRequestInfo request)
@@ -67,7 +72,8 @@ public class ServerIssuesLoaderTest
     {
         project = new StubProject();
         folder = Files.createTempDirectory("sonarq-loader-test");
-        loader = new ServerIssuesLoader(project.client, new ServerDataCache(folder, project.server.url()));
+        cache = new ServerDataCache(folder, project.server.url());
+        loader = new ServerIssuesLoader(project.client, cache);
     }
 
     @After
@@ -97,12 +103,13 @@ public class ServerIssuesLoaderTest
         LoadedLayer baseline = loaded.baseline();
         assertEquals("main", baseline.issues().source());
         assertEquals(StubProject.REVISION, baseline.issues().revision());
-        assertEquals("A1", baseline.analysis().key());
+        assertEquals("A1", baseline.issues().analysisId());
         assertEquals(Completeness.COMPLETE, baseline.issues().completeness());
         LoadedLayer request = loaded.mergeRequestLayer().orElseThrow();
         assertEquals("17", request.issues().source());
         assertNull("the server does not tell the revision of a merge request", request.issues().revision());
         assertEquals("2026-01-02", request.analysis().date());
+        assertNotNull("but it has an identity", request.issues().analysisId());
 
         ProjectIssues store = new ProjectIssues(Runnable::run);
         store.bind(new IssueMapping(StubProject.KEY, "conf"));
@@ -117,7 +124,7 @@ public class ServerIssuesLoaderTest
         project.add(2, "MAJOR", "BUG", "bsl:A", "src/A");
         project.hotspots = 1_203;
         LoadedLayer layer = load(BRANCH_ONLY).baseline();
-        assertEquals(HotspotState.LOADED, layer.hotspots());
+        assertEquals(Completeness.COMPLETE, layer.issues().hotspots());
         assertEquals(1_205, layer.issues().issues().size());
         assertEquals(1_205, layer.issues().serverTotal());
         assertEquals(SonarIssueType.SECURITY_HOTSPOT, layer.issues().issues().get(2).type());
@@ -126,14 +133,15 @@ public class ServerIssuesLoaderTest
     }
 
     @Test
-    public void hotspotsWithoutTheRightAreSkippedWithoutAFailure() throws Exception
+    public void refusedHotspotsAreNoFailureOfTheIssues() throws Exception
     {
         project.add(2, "MAJOR", "BUG", "bsl:A", "src/A");
         for (int status : new int[] {403, 404})
         {
             project.hotspotStatus = status;
             LoadedLayer layer = load(BRANCH_ONLY).baseline();
-            assertEquals(HotspotState.SKIPPED, layer.hotspots());
+            assertNull(layer.issues().hotspots());
+            assertEquals(status == 403 ? FailureKind.FORBIDDEN : FailureKind.NOT_FOUND, layer.hotspotFailure());
             assertNull(layer.failure());
             assertEquals(Completeness.COMPLETE, layer.issues().completeness());
             assertEquals(2, layer.issues().issues().size());
@@ -141,14 +149,112 @@ public class ServerIssuesLoaderTest
     }
 
     @Test
-    public void failedHotspotsMakeTheLayerPartial() throws Exception
+    public void failedHotspotsLeaveTheIssuesComplete() throws Exception
     {
         project.add(2, "MAJOR", "BUG", "bsl:A", "src/A");
         project.hotspotStatus = 500;
         LoadedLayer layer = load(BRANCH_ONLY).baseline();
-        assertEquals(FailureKind.SERVER_ERROR, layer.failure());
-        assertEquals(Completeness.PARTIAL, layer.issues().completeness());
+        assertNull(layer.failure());
+        assertEquals(FailureKind.SERVER_ERROR, layer.hotspotFailure());
+        assertEquals(Completeness.COMPLETE, layer.issues().completeness());
+        assertEquals(Completeness.PARTIAL, layer.issues().hotspots());
         assertEquals(2, layer.issues().issues().size());
+    }
+
+    @Test
+    public void hotspotsThatChangeWhileTheyAreReadAreReadAgain() throws Exception
+    {
+        project.hotspots = 1_000;
+        project.beforeHotspotPage2 = () ->
+        {
+            project.beforeHotspotPage2 = () ->
+            {
+            };
+            project.hotspots = 1_001;
+        };
+        LoadedLayer layer = load(BRANCH_ONLY).baseline();
+        assertEquals(Completeness.COMPLETE, layer.issues().hotspots());
+        assertEquals(1_001, layer.issues().issues().size());
+
+        project.hotspots = 1_000;
+        project.beforeHotspotPage2 = () -> project.hotspots++;
+        layer = load(BRANCH_ONLY).baseline();
+        assertEquals(Completeness.PARTIAL, layer.issues().hotspots());
+        assertEquals(Completeness.COMPLETE, layer.issues().completeness());
+    }
+
+    @Test
+    public void refusedHotspotsStayInTheCacheAsEarlierOnes() throws Exception
+    {
+        project.add(2, "MAJOR", "BUG", "bsl:A", "src/A");
+        project.hotspots = 1;
+        cache.storeIssues(load(BRANCH_ONLY).baseline());
+        project.hotspotStatus = 403;
+        project.analyses.set(0, "A2");
+        cache.storeIssues(load(BRANCH_ONLY).baseline());
+
+        LoadedLayer cached = loader.cached(BRANCH_ONLY).orElseThrow().baseline();
+        assertEquals("A2", cached.issues().analysisId());
+        assertEquals(3, cached.issues().issues().size());
+        assertEquals(Map.of("H0", "A1"), cached.issues().carriedOver());
+        assertEquals(Completeness.PARTIAL, cached.issues().hotspots());
+        assertEquals(Completeness.COMPLETE, cached.issues().completeness());
+    }
+
+    @Test
+    public void theDateOfTheBranchReplacesARefusedListOfAnalyses() throws Exception
+    {
+        project.add(700, "MAJOR", "BUG", "bsl:A", "src/A");
+        project.analysesStatus = 403;
+        List<String> dates = new ArrayList<>(List.of("D1", "D2"));
+        project.server.on("/api/project_branches/list", exchange -> StubSonarServer.answer(exchange, 200,
+            "{\"branches\":[{\"name\":\"other\",\"analysisDate\":\"D0\"},{\"name\":\"main\",\"isMain\":true,"
+                + "\"analysisDate\":\"" + (dates.size() > 1 ? dates.remove(0) : dates.get(0)) + "\"}]}"));
+        LoadedLayer layer = load(BRANCH_ONLY).baseline();
+        assertEquals(Completeness.COMPLETE, layer.issues().completeness());
+        assertEquals("a new analysis meanwhile", 4, project.requests("/api/issues/search"));
+        assertEquals("D2", layer.analysis().date());
+        assertEquals(layer.analysis().identity(layer.scope()), layer.issues().analysisId());
+        assertNotNull(layer.issues().analysisId());
+        assertNull(layer.issues().revision());
+    }
+
+    @Test
+    public void severalPagesOfAnUnknownAnalysisArePartial() throws Exception
+    {
+        project.add(3, "MAJOR", "BUG", "bsl:A", "src/A");
+        project.hotspots = 501;
+        project.analysesStatus = 403;
+        project.server.respond("/api/project_branches/list", 403, "{}");
+        LoadedLayer layer = load(BRANCH_ONLY).baseline();
+        assertEquals("one answer is of one analysis", Completeness.COMPLETE, layer.issues().completeness());
+        assertEquals(Completeness.PARTIAL, layer.issues().hotspots());
+        assertNull(layer.issues().analysisId());
+
+        project.add(700, "MAJOR", "BUG", "bsl:A", "src/A");
+        layer = load(BRANCH_ONLY).baseline();
+        assertEquals(Completeness.PARTIAL, layer.issues().completeness());
+        assertNull(layer.failure());
+    }
+
+    @Test
+    public void onlyTheConsumerWritesTheCacheAndNeverAnOlderLoad() throws Exception
+    {
+        project.add(1, "MAJOR", "BUG", "bsl:A", "src/A");
+        LoadedLayer older = load(BRANCH_ONLY).baseline();
+        assertEquals("loading does not store", Optional.empty(), loader.cached(BRANCH_ONLY));
+        project.add(1, "MAJOR", "BUG", "bsl:A", "src/A");
+        LoadedLayer newer = load(BRANCH_ONLY).baseline();
+
+        cache.storeIssues(newer);
+        cache.storeIssues(older);
+        assertEquals(newer.issues(), loader.cached(BRANCH_ONLY).orElseThrow().baseline().issues());
+
+        answerRequests("{\"pullRequests\":[{\"key\":\"17\",\"analysisDate\":\"D1\"}]}");
+        cache.storeIssues(load(WITH_REQUEST).mergeRequest());
+        cache.storeIssues(newer);
+        assertTrue("the order is that of one scope", loader.cached(WITH_REQUEST).orElseThrow().mergeRequestLayer()
+            .isPresent());
     }
 
     @Test
@@ -174,6 +280,7 @@ public class ServerIssuesLoaderTest
         assertNull("the issues are of two analyses", layer.issues().revision());
         assertFalse(layer.analysis().isKnown());
         assertEquals("read once more, not forever", 2, project.requests("/api/issues/search"));
+        cache.storeIssues(layer);
         assertEquals(Optional.empty(), loader.cached(BRANCH_ONLY));
     }
 
@@ -197,13 +304,17 @@ public class ServerIssuesLoaderTest
             + "{\"startLine\":1,\"endLine\":2,\"startOffset\":3,\"endOffset\":4}";
         LoadedLayer loaded = load(BRANCH_ONLY).baseline();
         assertEquals("0cc1", loaded.issues().issues().get(0).lineHash());
+        cache.storeIssues(loaded);
         project.failingPage = 2;
-        assertEquals(Completeness.PARTIAL, load(BRANCH_ONLY).baseline().issues().completeness());
+        LoadedLayer partial = load(BRANCH_ONLY).baseline();
+        assertEquals(Completeness.PARTIAL, partial.issues().completeness());
+        cache.storeIssues(partial);
 
         ServerIssuesLoader offline =
             new ServerIssuesLoader(project.client, new ServerDataCache(folder, project.server.url()));
-        assertEquals("the partial list did not replace it", loaded,
-            offline.cached(BRANCH_ONLY).orElseThrow().baseline());
+        LoadedLayer cached = offline.cached(BRANCH_ONLY).orElseThrow().baseline();
+        assertEquals("the partial list did not replace it", loaded.issues(), cached.issues());
+        assertEquals(loaded.analysis(), cached.analysis());
         assertEquals(Optional.empty(), offline.cached(scope(REQUEST)).flatMap(LoadedIssues::mergeRequestLayer));
         assertEquals("another server has its own lists", Optional.empty(),
             new ServerIssuesLoader(project.client, new ServerDataCache(folder, "https://other.example.org"))
@@ -213,7 +324,6 @@ public class ServerIssuesLoaderTest
     @Test
     public void theScopeCanBeReadBack()
     {
-        ServerDataCache cache = new ServerDataCache(folder, "https://sonar.example.org");
         cache.storeScope("feature/x", WITH_REQUEST);
         cache.storeScope(null, BRANCH_ONLY);
         assertEquals(Optional.of(WITH_REQUEST), cache.scope(StubProject.KEY, "feature/x"));
@@ -250,12 +360,14 @@ public class ServerIssuesLoaderTest
     public void theTokenIsNotWritten() throws Exception
     {
         project.add(1, "MAJOR", "BUG", "bsl:A", "src/A");
-        load(BRANCH_ONLY);
+        cache.storeIssues(load(BRANCH_ONLY).baseline());
         StubSonarServer server = project.server;
         assertTrue(server.authHeaders().get(0).contains("secret-token"));
         try (var files = Files.walk(folder))
         {
-            for (Path file : files.filter(Files::isRegularFile).toList())
+            List<Path> written = files.filter(Files::isRegularFile).toList();
+            assertEquals(1, written.size());
+            for (Path file : written)
             {
                 assertTrue(file.toString(), file.getFileName().toString().matches("[0-9a-f]{64}\\.gz"));
                 try (var input = new GZIPInputStream(Files.newInputStream(file)))

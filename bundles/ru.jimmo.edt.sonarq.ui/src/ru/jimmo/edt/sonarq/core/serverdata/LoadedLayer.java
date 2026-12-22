@@ -20,12 +20,13 @@ import ru.jimmo.edt.sonarq.core.state.ServerIssues;
  * @param issues the issues for {@code ProjectIssues.acceptRefresh}, or {@code null} when nothing was loaded
  * @param analysis the analysis they belong to, {@link AnalysisStamp#UNKNOWN} when it is not known, not
  *     {@code null}
- * @param hotspots whether the security hotspots are among the issues, or {@code null} when nothing was loaded
- * @param failure why the issues are missing or partial, or {@code null} when no request failed; a refusal to list
- *     the hotspots is not a failure
+ * @param hotspotFailure why the security hotspots are missing or partial, or {@code null} when no request for them
+ *     failed. The issues do not depend on it
+ * @param failure why the issues are missing or partial, or {@code null} when no request failed
+ * @param order grows with every load started, 0 for a layer that was not loaded now
  */
-public record LoadedLayer(AnalysedScope scope, ServerIssues issues, AnalysisStamp analysis, HotspotState hotspots,
-    FailureKind failure)
+public record LoadedLayer(AnalysedScope scope, ServerIssues issues, AnalysisStamp analysis,
+    FailureKind hotspotFailure, FailureKind failure, long order)
 {
     /** Requires the scope and the stamp. */
     public LoadedLayer
@@ -36,7 +37,13 @@ public record LoadedLayer(AnalysedScope scope, ServerIssues issues, AnalysisStam
 
     static LoadedLayer failed(AnalysedScope scope, FailureKind failure)
     {
-        return new LoadedLayer(scope, null, AnalysisStamp.UNKNOWN, null, failure);
+        return new LoadedLayer(scope, null, AnalysisStamp.UNKNOWN, null, failure, 0);
+    }
+
+    /** Takes over the hotspots this layer lacks. */
+    LoadedLayer withHotspotsOf(LoadedLayer earlier)
+    {
+        return new LoadedLayer(scope, issues.withHotspotsOf(earlier.issues), analysis, hotspotFailure, failure, order);
     }
 
     /**

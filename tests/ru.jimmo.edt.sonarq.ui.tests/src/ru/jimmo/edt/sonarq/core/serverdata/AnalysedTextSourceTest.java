@@ -130,7 +130,7 @@ public class AnalysedTextSourceTest
     public void theTextOfABranchComesFromGit() throws Exception
     {
         AnalysedText text = read(source(facts, BRANCH, stamp(revision)), "src/m.bsl",
-            issue(2, LineHashes.hash("Б=1;")), issue(0, ""));
+            issue(2, SourceText.of("Б=1;").hash(1)), issue(0, ""));
         assertText(text, Origin.GIT, IN_GIT);
         assertEquals(0, project.requests(RAW));
     }
@@ -139,11 +139,8 @@ public class AnalysedTextSourceTest
     public void aGitTextWithAnotherHashIsNotUsed() throws Exception
     {
         AnalysedText text = read(source(facts, BRANCH, stamp(revision)), "src/m.bsl", issue(2, "0cc1"));
-        assertEquals("the stub names another revision, so its text does not count either", State.UNAVAILABLE,
-            text.state());
+        assertText(text, Origin.SERVER, ON_SERVER);
         assertEquals(1, project.requests(RAW));
-        AnalysisStamp unknown = AnalysisStamp.UNKNOWN;
-        assertText(read(source(facts, BRANCH, unknown), "src/m.bsl", issue(2, "0cc1")), Origin.SERVER, ON_SERVER);
     }
 
     @Test
@@ -208,6 +205,36 @@ public class AnalysedTextSourceTest
     }
 
     @Test
+    public void withoutAKnownAnalysisThereIsNoText() throws Exception
+    {
+        AnalysedText text = read(source(facts, BRANCH, AnalysisStamp.UNKNOWN), "src/m.bsl");
+        assertEquals(State.UNAVAILABLE, text.state());
+        assertEquals(null, text.failure());
+        sourceStatus = 404;
+        assertEquals(State.UNAVAILABLE, read(source(null, REQUEST, AnalysisStamp.UNKNOWN), "src/m.bsl").state());
+    }
+
+    @Test
+    public void aFileALaterAnalysisLacksIsNotAbsent() throws Exception
+    {
+        sourceStatus = 404;
+        AnalysedText text = read(source(null, REQUEST, new AnalysisStamp("", "D0", null)), "src/m.bsl");
+        assertEquals(State.UNAVAILABLE, text.state());
+        assertEquals("the request itself was answered", null, text.failure());
+    }
+
+    @Test
+    public void aTextOfAnUnconfirmedAnalysisIsNotUsed() throws Exception
+    {
+        project.analysesStatus = 403;
+        AnalysedTextSource source = source(null, BRANCH, current());
+        assertEquals(State.UNAVAILABLE, read(source, "src/m.bsl").state());
+        project.server.respond("/api/project_branches/list", 200,
+            "{\"branches\":[{\"name\":\"main\",\"isMain\":true,\"analysisDate\":\"2026-01-01\"}]}");
+        assertText(read(source, "src/m.bsl"), Origin.SERVER, ON_SERVER);
+    }
+
+    @Test
     public void aFileWithIssuesWasThere() throws Exception
     {
         sourceStatus = 404;
@@ -237,8 +264,6 @@ public class AnalysedTextSourceTest
     @Test
     public void anLfsPointerIsNotTheText() throws Exception
     {
-        assertText(read(source(facts, BRANCH, AnalysisStamp.UNKNOWN), "src/lfs.bsl"), Origin.SERVER, ON_SERVER);
-        assertEquals("the pointer was read, not taken", State.UNAVAILABLE,
-            read(source(facts, BRANCH, stamp(revision)), "src/lfs.bsl").state());
+        assertText(read(source(facts, BRANCH, stamp(revision)), "src/lfs.bsl"), Origin.SERVER, ON_SERVER);
     }
 }

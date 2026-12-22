@@ -8,7 +8,9 @@ package ru.jimmo.edt.sonarq.core.serverdata;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.google.gson.JsonArray;
@@ -25,7 +27,7 @@ import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.ServerIssues;
 
-/** Writes a complete layer as JSON and reads it back. An issue is an array, as there may be tens of thousands. */
+/** Writes a layer with all its issues as JSON and reads it back. An issue is an array, as there may be thousands. */
 final class LayerCodec
 {
     private static final String SOURCE = "source"; //$NON-NLS-1$
@@ -41,6 +43,8 @@ final class LayerCodec
     private static final String REVISION = "revision"; //$NON-NLS-1$
 
     private static final String HOTSPOTS = "hotspots"; //$NON-NLS-1$
+
+    private static final String CARRIED_OVER = "carriedOver"; //$NON-NLS-1$
 
     private static final String ISSUES = "issues"; //$NON-NLS-1$
 
@@ -63,7 +67,13 @@ final class LayerCodec
         {
             root.addProperty(REVISION, layer.analysis().revision());
         }
-        root.addProperty(HOTSPOTS, layer.hotspots().name());
+        if (issues.hotspots() != null)
+        {
+            root.addProperty(HOTSPOTS, issues.hotspots().name());
+        }
+        JsonObject carriedOver = new JsonObject();
+        issues.carriedOver().forEach(carriedOver::addProperty);
+        root.add(CARRIED_OVER, carriedOver);
         JsonArray list = new JsonArray();
         issues.issues().forEach(issue -> list.add(write(issue)));
         root.add(ISSUES, list);
@@ -81,16 +91,22 @@ final class LayerCodec
         {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
             String revision = root.has(REVISION) ? root.get(REVISION).getAsString() : null;
+            AnalysisStamp analysis =
+                new AnalysisStamp(root.get(ANALYSIS).getAsString(), root.get(DATE).getAsString(), revision);
+            Completeness hotspots =
+                root.has(HOTSPOTS) ? Completeness.valueOf(root.get(HOTSPOTS).getAsString()) : null;
+            Map<String, String> carriedOver = new HashMap<>();
+            root.getAsJsonObject(CARRIED_OVER).entrySet()
+                .forEach(entry -> carriedOver.put(entry.getKey(), entry.getValue().getAsString()));
             List<SonarIssue> list = new ArrayList<>();
             for (JsonElement issue : root.getAsJsonArray(ISSUES))
             {
                 list.add(readIssue(issue.getAsJsonArray()));
             }
-            ServerIssues issues = new ServerIssues(root.get(SOURCE).getAsString(), revision, list,
-                Completeness.COMPLETE, root.get(TOTAL).getAsInt(), Instant.parse(root.get(LOADED_AT).getAsString()));
-            return Optional.of(new LoadedLayer(scope, issues,
-                new AnalysisStamp(root.get(ANALYSIS).getAsString(), root.get(DATE).getAsString(), revision),
-                HotspotState.valueOf(root.get(HOTSPOTS).getAsString()), null));
+            ServerIssues issues = new ServerIssues(root.get(SOURCE).getAsString(), analysis.identity(scope),
+                revision, list, Completeness.COMPLETE, hotspots, carriedOver, root.get(TOTAL).getAsInt(),
+                Instant.parse(root.get(LOADED_AT).getAsString()));
+            return Optional.of(new LoadedLayer(scope, issues, analysis, null, null, 0));
         }
         catch (RuntimeException e)
         {

@@ -77,7 +77,8 @@ public final class SonarJsonParser
             {
                 JsonObject branch = element.getAsJsonObject();
                 boolean main = branch.has("isMain") && branch.get("isMain").getAsBoolean(); //$NON-NLS-1$ //$NON-NLS-2$
-                result.add(new BranchInfo(asString(branch, "name"), main)); //$NON-NLS-1$
+                result.add(new BranchInfo(asString(branch, "name"), main, //$NON-NLS-1$
+                    asString(branch, "analysisDate"))); //$NON-NLS-1$
             }
         }
         return result;

@@ -41,13 +41,13 @@ public record ServerLayer(ListedIssues listed, boolean complete, AnalysedFile an
      * Tells whether an issue was reported on the analysed text.
      *
      * @param issue an issue of this layer, not {@code null}
-     * @return {@code false} when the text is not known, or the issue is of another revision, or its line does not
+     * @return {@code false} when the text is not known, or the issue is of another analysis, or its line does not
      *     exist or has another hash
      */
     boolean isOnAnalysedText(SonarIssue issue)
     {
         SourceText text = analysed.text();
-        if (text == null || !listed.isReportedAt(issue, analysed.revision()))
+        if (text == null || !listed.isReportedAt(issue, analysed.analysisId()))
         {
             return false;
         }

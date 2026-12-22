@@ -9,6 +9,8 @@ package ru.jimmo.edt.sonarq.core.serverdata;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -19,19 +21,21 @@ import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
 import ru.jimmo.edt.sonarq.core.model.AnalysisStamp;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
-import ru.jimmo.edt.sonarq.core.serverdata.HotspotLoader.Hotspots;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.ServerIssues;
 
 /**
  * Loads the issues and hotspots of one branch or merge request.
  *
- * <p>A new analysis may finish between two pages. The last analysis is compared before and after, and the list is
- * read once more when it changed or the pages do not add up; after that it is given out as partial.
+ * <p>A new analysis may finish between two requests. The last analysis is compared before and after, and everything
+ * is read once more when it changed; after that it is given out as partial. When the server does not tell the
+ * analysis at all, only a list that came in one request is taken for complete.
  */
 final class LayerLoader
 {
     private static final int ATTEMPTS = 2;
+
+    private static final AtomicLong LOADS = new AtomicLong();
 
     private final IServerDataClient client;
 
@@ -52,55 +56,50 @@ final class LayerLoader
      * @param scope what to load, not {@code null}
      * @param source the name of the branch or the merge request for {@link ServerIssues#source()}, not {@code null}
      * @return the layer, never {@code null}
-     * @throws SonarServerException if nothing could be loaded
+     * @throws SonarServerException if the issues could not be loaded at all
      * @throws OperationCanceledException if the monitor was cancelled
      */
     LoadedLayer load(AnalysedScope scope, String source) throws SonarServerException
     {
+        long order = LOADS.incrementAndGet();
         AnalysisStamp before = AnalysisStamps.read(client, scope);
         for (int attempt = 1;; attempt++)
         {
             LoadedList issues = new IssueListLoader(client, monitor, progress).load(scope);
-            Hotspots hotspots = HotspotLoader.load(client, scope, monitor);
-            FailureKind failure = failureOf(issues, hotspots);
+            LoadedList hotspots = HotspotLoader.load(client, scope, monitor);
+            FailureKind failure = issues.failure();
             AnalysisStamp after = AnalysisStamp.UNKNOWN;
+            boolean sameAnalysis;
             try
             {
                 after = AnalysisStamps.read(client, scope);
+                sameAnalysis = !before.isKnown() && !after.isKnown() || before.isSameAnalysis(after);
             }
             catch (SonarServerException e)
             {
                 Interruption.rethrow(e);
                 failure = failure != null ? failure : e.getKind();
+                sameAnalysis = false;
             }
-            boolean sameAnalysis = before.equals(after);
-            Completeness completeness = sameAnalysis && failure == null
-                ? worse(issues.completeness(), hotspots.list().completeness()) : Completeness.PARTIAL;
-            if (completeness != Completeness.PARTIAL || failure != null || attempt == ATTEMPTS)
+            if (sameAnalysis || failure != null || attempt == ATTEMPTS)
             {
                 AnalysisStamp analysis = sameAnalysis ? before : AnalysisStamp.UNKNOWN;
                 List<SonarIssue> all = new ArrayList<>(issues.issues());
-                all.addAll(hotspots.list().issues());
-                ServerIssues result = new ServerIssues(source, analysis.revision(),
-                    ComponentKeys.withoutScope(all, scope.projectKey()), completeness,
-                    issues.total() + hotspots.list().total(), Instant.now());
-                return new LoadedLayer(scope, result, analysis, hotspots.state(), failure);
+                all.addAll(hotspots.issues());
+                ServerIssues result = new ServerIssues(source, analysis.identity(scope), analysis.revision(),
+                    ComponentKeys.withoutScope(all, scope.projectKey()), verified(issues, sameAnalysis, analysis),
+                    verified(hotspots, sameAnalysis, analysis), Map.of(), issues.total() + hotspots.total(),
+                    Instant.now());
+                return new LoadedLayer(scope, result, analysis, hotspots.failure(), failure, order);
             }
             before = after;
         }
     }
 
-    private static FailureKind failureOf(LoadedList issues, Hotspots hotspots)
+    /** Returns {@code null} for a list the server refused to give. */
+    private static Completeness verified(LoadedList list, boolean sameAnalysis, AnalysisStamp analysis)
     {
-        if (issues.failure() != null)
-        {
-            return issues.failure();
-        }
-        return hotspots.state() == HotspotState.LOADED ? hotspots.list().failure() : null;
-    }
-
-    private static Completeness worse(Completeness one, Completeness other)
-    {
-        return one.compareTo(other) >= 0 ? one : other;
+        boolean ofOneAnalysis = sameAnalysis && (analysis.isKnown() || list.singleRequest());
+        return ofOneAnalysis || list.completeness() == null ? list.completeness() : Completeness.PARTIAL;
     }
 }

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Queue;
 import java.util.Set;
@@ -75,10 +76,23 @@ public class ProjectIssuesTest
             path.isEmpty() ? "demo" : "demo:" + path, "Fix " + MAGIC, line);
     }
 
-    private static ServerIssues result(String source, String revision, Completeness completeness,
+    private static ServerIssues result(String source, String analysisId, Completeness completeness,
         SonarIssue... found)
     {
-        return new ServerIssues(source, revision, List.of(found), completeness, found.length, Instant.EPOCH);
+        return withHotspots(source, analysisId, completeness, Completeness.COMPLETE, found);
+    }
+
+    private static ServerIssues withHotspots(String source, String analysisId, Completeness completeness,
+        Completeness hotspots, SonarIssue... found)
+    {
+        return new ServerIssues(source, analysisId, null, List.of(found), completeness, hotspots, Map.of(),
+            found.length, Instant.EPOCH);
+    }
+
+    private static SonarIssue hotspot(String key, String path)
+    {
+        return new SonarIssue(key, "bsl:Hotspot", SonarSeverity.MAJOR, SonarIssueType.SECURITY_HOTSPOT,
+            "demo:" + path, "Review", 3);
     }
 
     private static ServerIssues complete(SonarIssue... found)
@@ -187,7 +201,7 @@ public class ProjectIssuesTest
             load(Layer.BASELINE, result("main", "r2", Completeness.TRUNCATED, issue("k1", A, 2))));
         assertEquals("k2@2*", shown(B));
         assertTrue(issues.merged().baseline().stale());
-        assertEquals("r1", issues.merged().baseline().revision());
+        assertEquals("r1", issues.merged().baseline().analysisId());
 
         load(Layer.BASELINE, complete(issue("k2", B, 2)));
         assertFalse(issues.merged().baseline().stale());
@@ -241,7 +255,7 @@ public class ProjectIssuesTest
         assertEquals("k2@2*~", shown(B));
         LayerStatus status = issues.merged().baseline();
         assertEquals(Completeness.TRUNCATED, status.completeness());
-        assertEquals("r2", status.revision());
+        assertEquals("r2", status.analysisId());
         assertFalse(status.stale());
     }
 
@@ -254,6 +268,52 @@ public class ProjectIssuesTest
 
         assertEquals(Acceptance.KEPT_CURRENT, load(Layer.BASELINE, result("main", "r2", Completeness.TRUNCATED)));
         assertEquals("k1@2*", shown(A));
+    }
+
+    @Test
+    public void hotspotsThatCannotBeReadStayAsStaleOnes()
+    {
+        load(Layer.BASELINE, complete(issue("k1", A, 2), hotspot("h1", A), hotspot("h2", B)));
+
+        assertEquals("refused", Acceptance.ACCEPTED,
+            load(Layer.BASELINE, withHotspots("main", "r2", Completeness.COMPLETE, null, issue("k2", A, 2))));
+        assertEquals("k2@2* h1@3*~", shown(A));
+        LayerStatus status = issues.merged().baseline();
+        assertEquals(Completeness.COMPLETE, status.completeness());
+        assertEquals(Completeness.PARTIAL, status.hotspots());
+        assertFalse(status.stale());
+        assertEquals(1, status.loaded());
+
+        assertEquals("failed after the first page", Acceptance.ACCEPTED, load(Layer.BASELINE,
+            withHotspots("main", "r3", Completeness.COMPLETE, Completeness.PARTIAL, hotspot("h2", B))));
+        assertEquals("h1@3*~", shown(A));
+        assertEquals("h2@3*", shown(B));
+
+        load(Layer.BASELINE, complete(hotspot("h2", B)));
+        assertNull(shown(A));
+        assertEquals("h2@3*", shown(B));
+    }
+
+    @Test
+    public void readHotspotsReplaceTheEarlierOnesOfAnIncompleteList()
+    {
+        load(Layer.BASELINE,
+            result("main", "r1", Completeness.PARTIAL, issue("k1", A, 2), hotspot("h1", A), hotspot("h2", A)));
+        load(Layer.BASELINE, result("main", "r2", Completeness.PARTIAL, hotspot("h2", A)));
+        assertEquals("k1@2*~ h2@3*", shown(A));
+    }
+
+    @Test
+    public void aServerThatNeverGivesHotspotsHasNone()
+    {
+        load(Layer.BASELINE, withHotspots("main", "r1", Completeness.COMPLETE, null, issue("k1", A, 2)));
+        load(Layer.BASELINE, withHotspots("main", "r2", Completeness.COMPLETE, null, issue("k1", A, 2)));
+        assertEquals("k1@2*", shown(A));
+        assertNull(issues.merged().baseline().hotspots());
+
+        load(Layer.BASELINE, complete(hotspot("h1", A)));
+        load(Layer.BASELINE, withHotspots("feature", "r3", Completeness.COMPLETE, null));
+        assertNull("the hotspots of another branch are not taken over", shown(A));
     }
 
     @Test
@@ -475,7 +535,7 @@ public class ProjectIssuesTest
         queue.remove().run();
         List<String> published = new ArrayList<>();
         queued.addListener((snapshot, changed) -> published.add(
-            snapshot.baseline().revision() + ' ' + MergeCase.describe(snapshot.files().get(A))));
+            snapshot.baseline().analysisId() + ' ' + MergeCase.describe(snapshot.files().get(A))));
 
         queued.acceptRefresh(queued.startRefresh(Layer.BASELINE), result("main", "r2", Completeness.COMPLETE,
             issue("k2", A, 2).withLocation(null, "hash of another line")));

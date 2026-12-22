@@ -17,8 +17,8 @@ import ru.jimmo.edt.sonarq.core.merge.SourceText;
  * @param state whether there is a text, not {@code null}
  * @param text the text, not {@code null} only for {@link State#PRESENT}
  * @param origin where the answer comes from, or {@code null} for {@link State#UNAVAILABLE}
- * @param failure the failed request of an unavailable text, or {@code null} when no request failed: the project was
- *     analysed again since
+ * @param failure the failed request of an unavailable text, or {@code null} when no request failed: the analysis
+ *     is not known, or the project was analysed again since
  */
 public record AnalysedText(State state, SourceText text, Origin origin, FailureKind failure)
 {

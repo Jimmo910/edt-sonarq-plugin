@@ -16,7 +16,7 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssue;
  *
  * @param all the issues, not {@code null}
  * @param unconfirmed the keys of the issues missing from the last list, which was incomplete and so does not prove
- *     that they are resolved, with the revision they were last reported at, empty when it is not known. Not
+ *     that they are resolved, with the analysis that reported them last, empty when it is not known. Not
  *     {@code null}
  */
 public record ListedIssues(List<SonarIssue> all, Map<String, String> unconfirmed)
@@ -47,12 +47,12 @@ public record ListedIssues(List<SonarIssue> all, Map<String, String> unconfirmed
 
     /**
      * @param issue one of the issues, not {@code null}
-     * @param revision the revision of the last list, may be {@code null}
-     * @return whether the line of the issue is a line of that revision
+     * @param analysisId identifies the analysis of the last list, may be {@code null}
+     * @return whether the line of the issue is a line of the text of that analysis
      */
-    boolean isReportedAt(SonarIssue issue, String revision)
+    boolean isReportedAt(SonarIssue issue, String analysisId)
     {
         String reported = unconfirmed.get(issue.key());
-        return reported == null || reported.equals(revision);
+        return reported == null || reported.equals(analysisId);
     }
 }

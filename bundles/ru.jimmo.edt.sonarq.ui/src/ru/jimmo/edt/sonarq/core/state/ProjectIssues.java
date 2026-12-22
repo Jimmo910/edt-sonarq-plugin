@@ -186,8 +186,8 @@ public final class ProjectIssues
 
     /**
      * Takes the result of a refresh. A result that is less complete than the current one of the same source does
-     * not replace it; only when truncated results keep coming, one of a new revision does. Issues that an accepted
-     * incomplete result lacks stay as stale ones.
+     * not replace it; only when truncated results keep coming, one of a new analysis does. Issues that an accepted
+     * incomplete result lacks stay as stale ones, and so do hotspots when the accepted result lacks them.
      *
      * @param ticket the ticket of the refresh, not {@code null}
      * @param issues the result, not {@code null}
@@ -208,9 +208,10 @@ public final class ProjectIssues
         }
         // Grouping thousands of issues does not need the lock; whatever changes the layer or the mapping meanwhile
         // voids the ticket.
-        LayerData next = current != null ? current.followedBy(issues, currentMapping)
-            : LayerData.of(issues, currentMapping);
-        boolean accepted = next.issues() == issues;
+        ServerIssues result = current != null ? issues.withHotspotsOf(current.issues()) : issues;
+        LayerData next = current != null ? current.followedBy(result, currentMapping)
+            : LayerData.of(result, currentMapping);
+        boolean accepted = next.issues() == result;
         synchronized (lock)
         {
             if (!isCurrent(ticket))
@@ -358,13 +359,13 @@ public final class ProjectIssues
     }
 
     /**
-     * Takes the file at the revision a layer was analysed at. Must be called for every added file and every
+     * Takes the file as the analysis of a layer saw it. Must be called for every added file and every
      * loaded layer, also when the text cannot be read; until then the file is pending. Edits of the current text
-     * do not outdate it, a layer with another revision does.
+     * do not outdate it, a layer of another analysis does.
      *
      * @param ticket a ticket of the file, not {@code null}
      * @param layer the layer, not {@code null}
-     * @param analysed the file at the analysed revision, not {@code null}
+     * @param analysed the file with the identity of that analysis, not {@code null}
      * @return what was done with it, never {@code null}
      */
     public Acceptance acceptAnalysed(FileTicket ticket, Layer layer, AnalysedFile analysed)
@@ -374,7 +375,7 @@ public final class ProjectIssues
             WorkingFile file = files.get(ticket.path());
             LayerData data = layers.get(layer);
             if (!isCurrent(ticket, file)
-                || data != null && !Objects.equals(data.issues().revision(), analysed.revision()))
+                || data != null && !Objects.equals(data.issues().analysisId(), analysed.analysisId()))
             {
                 return Acceptance.OUTDATED;
             }
@@ -456,7 +457,7 @@ public final class ProjectIssues
         }
         LayerData old = data != null ? layers.put(layer, data) : layers.remove(layer);
         dirty.addAll(LayerData.differingPaths(old, data));
-        // The revision and the completeness matter to every file with a local state.
+        // The analysis and the completeness matter to every file with a local state.
         markAllFilesDirty();
         layersDirty = true;
     }
@@ -660,7 +661,7 @@ public final class ProjectIssues
     {
         AnalysedFile analysed = file.analysed(layer);
         LayerData data = layers.get(layer);
-        boolean renamed = data != null && !Objects.equals(analysed.revision(), data.issues().revision())
+        boolean renamed = data != null && !Objects.equals(analysed.analysisId(), data.issues().analysisId())
             && !data.at(file.path()).all().isEmpty();
         return renamed ? file.path() : analysed.path();
     }
@@ -689,18 +690,18 @@ public final class ProjectIssues
         {
             return null;
         }
-        String revision = data.issues().revision();
+        String analysisId = data.issues().analysisId();
         String analysedPath = file != null ? analysedPath(file, layer) : path;
         boolean owned = path.equals(owners.getOrDefault(analysedPath, path));
         if (!owned)
         {
             // The issues of the analysed path are shown at another file; for this one the code is new.
-            return new ServerLayer(ListedIssues.EMPTY, data.isComplete(), AnalysedFile.absent(path, revision));
+            return new ServerLayer(ListedIssues.EMPTY, data.isComplete(), AnalysedFile.absent(path, analysisId));
         }
-        AnalysedFile analysed = file != null ? file.analysed(layer) : AnalysedFile.unavailable(path, revision);
-        if (!Objects.equals(analysed.revision(), revision))
+        AnalysedFile analysed = file != null ? file.analysed(layer) : AnalysedFile.unavailable(path, analysisId);
+        if (!Objects.equals(analysed.analysisId(), analysisId))
         {
-            analysed = AnalysedFile.pending(analysedPath, revision);
+            analysed = AnalysedFile.pending(analysedPath, analysisId);
         }
         return new ServerLayer(data.at(analysedPath), data.isComplete(), analysed);
     }

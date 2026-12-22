@@ -152,6 +152,32 @@ public class IssueListLoaderTest
     }
 
     @Test
+    public void aListThatGrowsWhileItIsReadIsReadAgain() throws Exception
+    {
+        project.add(1_000, "MAJOR", "BUG", "bsl:A", "src/A");
+        project.beforePage2 = () ->
+        {
+            project.beforePage2 = () ->
+            {
+            };
+            project.add(1, "MAJOR", "BUG", "bsl:A", "src/A");
+        };
+        assertAllOnce(load(), 1_001);
+        assertEquals("2 pages, then 3", 5, project.requests("/api/issues/search"));
+    }
+
+    @Test
+    public void aListThatKeepsGrowingIsPartial() throws Exception
+    {
+        project.add(600, "MAJOR", "BUG", "bsl:A", "src/A");
+        project.beforePage2 = () -> project.add(1, "MAJOR", "BUG", "bsl:A", "src/A");
+        LoadedList list = load();
+        assertEquals(Completeness.PARTIAL, list.completeness());
+        assertEquals(null, list.failure());
+        assertEquals("read once more, not forever", 4, project.requests("/api/issues/search"));
+    }
+
+    @Test
     public void aFailedFirstPageIsAFailure()
     {
         project.failingPage = 1;
