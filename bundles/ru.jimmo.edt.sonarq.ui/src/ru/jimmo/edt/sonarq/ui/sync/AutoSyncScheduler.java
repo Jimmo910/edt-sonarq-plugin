@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.sync;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -15,6 +16,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
@@ -42,6 +44,12 @@ import ru.jimmo.edt.sonarq.ui.views.RefreshResult;
 public final class AutoSyncScheduler
 {
     private static final long MILLIS_PER_MINUTE = 60_000L;
+
+    /**
+     * How long a cycle waits for one project. Every server call has its own deadline, but a refresh makes
+     * many of them and may first have to wait for a running analysis of the same project.
+     */
+    private static final long PROJECT_LIMIT_MILLIS = TimeUnit.MINUTES.toMillis(10);
 
     private static Job currentJob;
 
@@ -152,7 +160,14 @@ public final class AutoSyncScheduler
         localModeSkipLogged = false;
     }
 
-    private static void refreshAllProjects()
+    /**
+     * Runs one cycle over all open projects. A project that fails or does not finish in time is logged and
+     * skipped; it does not keep the others from being refreshed.
+     *
+     * @param monitor the monitor that stops the cycle, not {@code null}
+     * @throws OperationCanceledException if the monitor is cancelled
+     */
+    static void refreshAllProjects(IProgressMonitor monitor)
     {
         String mode = Platform.getPreferencesService().getString(SonarqPlugin.PLUGIN_ID,
             PreferenceConstants.PREF_MODE, PreferenceConstants.MODE_SERVER, null);
@@ -170,10 +185,22 @@ public final class AutoSyncScheduler
         leaveLocalModeSkip();
         for (IProject project : ResourcesPlugin.getWorkspace().getRoot().getProjects())
         {
-            if (project.isOpen() && !runRefresh(project))
+            try
             {
-                // Interrupted: stop this cycle. The scheduler's generation fence handles rescheduling.
-                return;
+                if (project.isOpen() && !runRefresh(project, monitor))
+                {
+                    // Interrupted: stop this cycle. The scheduler's generation fence handles rescheduling.
+                    return;
+                }
+            }
+            catch (OperationCanceledException e)
+            {
+                throw e;
+            }
+            catch (RuntimeException e)
+            {
+                Platform.getLog(AutoSyncScheduler.class).warn(
+                    "Background refresh failed for project " + project.getName(), e); //$NON-NLS-1$
             }
         }
     }
@@ -188,9 +215,10 @@ public final class AutoSyncScheduler
      * marker work in the job's callback instead would run it under that rule - see {@link #syncMarkers}.
      *
      * @param project the open workspace project to refresh, not {@code null}
+     * @param monitor the monitor that stops the cycle, not {@code null}
      * @return {@code true} to continue the cycle, {@code false} if the thread was interrupted while waiting
      */
-    private static boolean runRefresh(IProject project)
+    private static boolean runRefresh(IProject project, IProgressMonitor monitor)
     {
         var inputs = RefreshInputsFactory.create(project);
         if (inputs.isEmpty())
@@ -208,7 +236,12 @@ public final class AutoSyncScheduler
         job.schedule();
         try
         {
-            job.join();
+            if (!joinOrCancel(job, PROJECT_LIMIT_MILLIS, monitor))
+            {
+                Platform.getLog(AutoSyncScheduler.class).warn("Background refresh of project " //$NON-NLS-1$
+                    + project.getName() + " did not finish in time and was cancelled"); //$NON-NLS-1$
+                return true;
+            }
         }
         catch (InterruptedException e)
         {
@@ -216,6 +249,33 @@ public final class AutoSyncScheduler
             return false;
         }
         return onRefreshed(refresh, refreshed.get());
+    }
+
+    /**
+     * Waits for a job, and cancels it whenever the wait ends before the job does.
+     *
+     * @param job the scheduled job, not {@code null}
+     * @param limitMillis the longest time to wait, in milliseconds, positive
+     * @param monitor the monitor that ends the wait, or {@code null}
+     * @return {@code true} if the job has finished, {@code false} if the time ran out
+     * @throws InterruptedException if the thread is interrupted while waiting
+     * @throws OperationCanceledException if the monitor is cancelled while waiting
+     */
+    static boolean joinOrCancel(Job job, long limitMillis, IProgressMonitor monitor) throws InterruptedException
+    {
+        boolean finished = false;
+        try
+        {
+            finished = job.join(limitMillis, monitor);
+        }
+        finally
+        {
+            if (!finished)
+            {
+                job.cancel();
+            }
+        }
+        return finished;
     }
 
     /**
@@ -276,8 +336,7 @@ public final class AutoSyncScheduler
      * @param entries supplies the entries to materialize, evaluated in the synchronization job, not
      *     {@code null}
      * @param stateVersion the version the refresh that produced {@code entries} reserved
-     * @return {@code true} when the synchronization finished, {@code false} if the thread was interrupted
-     *     while waiting
+     * @return {@code true} to continue the cycle, {@code false} if the thread was interrupted while waiting
      */
     static boolean syncMarkers(IProject project, Supplier<List<IssueEntry>> entries, long stateVersion)
     {
@@ -288,7 +347,11 @@ public final class AutoSyncScheduler
         job.schedule();
         try
         {
-            job.join();
+            if (!joinOrCancel(job, PROJECT_LIMIT_MILLIS, null))
+            {
+                Platform.getLog(AutoSyncScheduler.class).warn("Marker update of project " //$NON-NLS-1$
+                    + project.getName() + " did not finish in time and was cancelled"); //$NON-NLS-1$
+            }
             return true;
         }
         catch (InterruptedException e)
@@ -318,7 +381,11 @@ public final class AutoSyncScheduler
         {
             try
             {
-                refreshAllProjects();
+                refreshAllProjects(monitor);
+            }
+            catch (OperationCanceledException e)
+            {
+                // Replaced or stopped: rescheduleIfActive below recognizes the stale generation.
             }
             catch (RuntimeException e)
             {
