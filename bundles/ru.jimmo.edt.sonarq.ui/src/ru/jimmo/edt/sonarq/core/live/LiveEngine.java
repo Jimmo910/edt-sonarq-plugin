@@ -276,11 +276,21 @@ public final class LiveEngine implements AutoCloseable
     @Override
     public void close()
     {
+        close(CLOSE_BUDGET);
+    }
+
+    /**
+     * Stops the engine for good. When another thread is stopping it already, waits for that.
+     *
+     * @param budget the longest time to wait, see {@link #stop(Duration)}, not {@code null}
+     */
+    public void close(Duration budget)
+    {
         synchronized (lock)
         {
             closed = true;
         }
-        stop(CLOSE_BUDGET);
+        stop(budget);
     }
 
     /**
