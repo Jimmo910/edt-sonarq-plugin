@@ -110,8 +110,9 @@ public final class ServerScopeResolver
         {
             return scope(mergeRequest.branch(), mergeRequest, Reason.BRANCH_ANALYSED);
         }
-        return Stream.of(mergeRequest.base(), mergeRequest.target()).filter(this::isAnalysed).findFirst()
-            .map(target -> scope(target, mergeRequest, Reason.MERGE_REQUEST_TARGET))
+        // The user's changes are compared with the target, so its issues fit best.
+        return Stream.of(mergeRequest.target(), mergeRequest.base()).filter(this::isAnalysed).findFirst()
+            .map(branch -> scope(branch, mergeRequest, Reason.MERGE_REQUEST_TARGET))
             .orElseGet(() -> scope(mainBranch, mergeRequest, Reason.BRANCH_NOT_ANALYSED));
     }
 

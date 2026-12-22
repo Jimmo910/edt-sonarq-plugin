@@ -111,7 +111,16 @@ public class ServerScopeResolverTest
     }
 
     @Test
-    public void theBranchTheServerComparedWithIsPreferredToTheTarget()
+    public void theTargetIsPreferredToTheBranchTheServerComparedWith()
+    {
+        MergeRequestInfo request = request("19", FEATURE, "develop", "release");
+        ServerScope scope = resolved(server(List.of("main", "develop", "release"), request), local(FEATURE));
+        assertScope(scope, "release", request, Reason.MERGE_REQUEST_TARGET);
+        assertEquals("git compares with the same branch", "release", scope.baseBranch());
+    }
+
+    @Test
+    public void theBranchTheServerComparedWithReplacesATargetThatIsNotAnalysed()
     {
         MergeRequestInfo stacked = request("19", FEATURE, "develop", "feature/base");
         ServerScope scope = resolved(server(List.of("main", "develop"), stacked), local(FEATURE));

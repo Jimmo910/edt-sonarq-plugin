@@ -35,7 +35,7 @@ public record ServerScope(String projectKey, String branch, boolean branchesSupp
         BRANCH_ANALYSED,
         /** The user chose the branch. */
         BRANCH_CHOSEN,
-        /** Only the merge request is analysed: this is its target. */
+        /** Only the merge request is analysed: this is its target, or else the branch the server compared it with. */
         MERGE_REQUEST_TARGET,
         /** Neither the requested branch nor the target of its merge request is analysed: this is the main one. */
         BRANCH_NOT_ANALYSED,
