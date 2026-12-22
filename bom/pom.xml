@@ -265,4 +265,36 @@
       </plugin>
     </plugins>
   </build>
+
+  <!-- The default target platform is targets/default/default.target (EDT 2026.2).
+       -Dedt.target=2027.1 switches to targets/default/edt-2027.1.target: Tycho attaches it to
+       the same module under a classifier equal to the file name. -->
+  <profiles>
+    <profile>
+      <id>edt-2027.1</id>
+      <activation>
+        <property>
+          <name>edt.target</name>
+          <value>2027.1</value>
+        </property>
+      </activation>
+      <build>
+        <pluginManagement>
+          <plugins>
+            <plugin>
+              <groupId>org.eclipse.tycho</groupId>
+              <artifactId>target-platform-configuration</artifactId>
+              <configuration>
+                <target>
+                  <artifact>
+                    <classifier>edt-2027.1</classifier>
+                  </artifact>
+                </target>
+              </configuration>
+            </plugin>
+          </plugins>
+        </pluginManagement>
+      </build>
+    </profile>
+  </profiles>
 </project>
