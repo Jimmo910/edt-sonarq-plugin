@@ -167,6 +167,7 @@ final class SettingsForm
         browse = button(more, Messages.PreferencePage_Browse, handler::browseEngine);
         verify = button(more, Messages.PreferencePage_BslVerify, handler::verifyEngine);
         verifyResult = ScrolledPage.hint(more, ""); //$NON-NLS-1$
+        hideWhenEmpty(verifyResult);
         new Label(more, SWT.NONE).setText(Messages.PreferencePage_BslLsMaxHeap);
         heap = spinner(more, 1, MAX_HEAP);
         Label heapHint = new Label(more, SWT.WRAP);
@@ -390,11 +391,23 @@ final class SettingsForm
         {
             label.setText(text.replace("&", "&&")); //$NON-NLS-1$ //$NON-NLS-2$
             label.setToolTipText(tooltip);
+            if (label == verifyResult)
+            {
+                hideWhenEmpty(label);
+            }
             page.reflow();
         }
     }
 
-    /** Shows all parts that are hidden at first. */
+    /** An empty label would leave a gap in its row. */
+    private static void hideWhenEmpty(Label label)
+    {
+        boolean empty = label.getText().isEmpty();
+        label.setVisible(!empty);
+        ((GridData)label.getLayoutData()).exclude = empty;
+    }
+
+    /** Shows the engine settings that are hidden at first. */
     void showEngineDetails()
     {
         engineDetails.show(true);
