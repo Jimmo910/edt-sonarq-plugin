@@ -252,17 +252,11 @@ public class ProcessAnalyzeRunnerTest
             "analysis process (pid " + childPid + ") was not destroyed after the calling thread was interrupted");
     }
 
-    /**
-     * Regression test for the drive-mismatch crash fixed alongside this test: the analysis process's
-     * working directory must be pinned to {@code srcDir}, not inherited from the calling process, because
-     * the BSL Language Server relativizes analyzed file paths against its working directory and throws
-     * when that directory sits on a different drive than the sources being analyzed (Windows-only
-     * failure mode; verified live 2026-07-17).
-     */
     /** No process is started here. */
     @Test
     public void aMissingEngineFileIsNamed() throws Exception
     {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-test");
         Path missing = scratchDir.resolve("absent");
         try
         {
@@ -275,6 +269,13 @@ public class ProcessAnalyzeRunnerTest
         }
     }
 
+    /**
+     * Regression test for the drive-mismatch crash fixed alongside this test: the analysis process's
+     * working directory must be pinned to {@code srcDir}, not inherited from the calling process, because
+     * the BSL Language Server relativizes analyzed file paths against its working directory and throws
+     * when that directory sits on a different drive than the sources being analyzed (Windows-only
+     * failure mode; verified live 2026-07-17).
+     */
     @Test
     public void analyzeSetsTheProcessWorkingDirectoryToSrcDir() throws Exception
     {
