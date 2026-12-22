@@ -118,12 +118,12 @@ made in the operating system are noticed within 30 seconds.
   change Java settings of the whole EDT but tells you about it. To allow it, add the line
   `-Djdk.http.auth.tunneling.disabledSchemes=` to the end of `1cedt.ini` and restart EDT. This applies to all of EDT.
 
-**Certificates.** The plugin trusts the certificates of Java and of the operating system: the Windows stores, the macOS
-keychain, the common certificate file of Linux. If the certificate of the server comes from a private issuer unknown to
-the system, ask the administrator for the certificate file of this issuer (PEM or CRT, also a chain) and choose it in the
-**Connection** group under more options. Only the plugin trusts it. The host name and the dates are always checked, and
-this cannot be switched off. However, if the file has the certificate of the server itself, Java accepts it even after it
-has expired.
+**Certificates.** The plugin trusts the certificates of Java and of the operating system: the trusted roots of Windows,
+the macOS keychain as far as it trusts them for servers, the common certificate file of Linux. If the certificate of the
+server comes from a private issuer unknown to the system, ask the administrator for the certificate file of this issuer
+(PEM or CRT, also a chain) and choose it in the **Connection** group under more options. Only the plugin trusts it. The
+host name and the dates are always checked, and this cannot be switched off. However, if the file has the certificate of
+the server itself, Java accepts it even after it has expired.
 
 **sonar-scanner** is a separate program. The plugin passes the proxy, the password and the certificate file to it in
 `SONAR_SCANNER_...` environment variables, not on the command line. Your own variables, scanner arguments and

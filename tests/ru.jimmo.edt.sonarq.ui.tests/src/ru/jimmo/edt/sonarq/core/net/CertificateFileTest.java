@@ -9,10 +9,12 @@ package ru.jimmo.edt.sonarq.core.net;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -89,9 +91,54 @@ public class CertificateFileTest
     @Test
     public void everySystemHasItsStores()
     {
-        assertEquals(List.of("Windows-ROOT", "Windows-MY"), SystemCertificates.storesOf("Windows 11"));
+        assertEquals(List.of("Windows-ROOT"), SystemCertificates.storesOf("Windows 11"));
         assertEquals(List.of("KeychainStore", "KeychainStore-ROOT"), SystemCertificates.storesOf("Mac OS X"));
         assertEquals(List.of(), SystemCertificates.storesOf("Linux"));
+    }
+
+    /** An attribute as the keychain gives it. */
+    private record Attribute(String name, String value) implements KeyStore.Entry.Attribute
+    {
+        @Override
+        public String getName()
+        {
+            return name;
+        }
+
+        @Override
+        public String getValue()
+        {
+            return value;
+        }
+    }
+
+    private static KeyStore.Entry entry(KeyStore.Entry.Attribute... attributes) throws IOException
+    {
+        return new KeyStore.TrustedCertificateEntry(
+            CertificateFile.read(TestCertificates.get().issuerFile()).get(0), Set.of(attributes));
+    }
+
+    private static boolean isTrustedInKeychain(String purposes) throws IOException
+    {
+        // The other attribute mentions every policy, also the ones that are refused.
+        return SystemCertificates.isTrustedForServers("KeychainStore",
+            entry(new Attribute("2.16.840.1.113894.746875.1.1", purposes),
+                new Attribute("trustSettings", "[{SecPolicyOid=1.2.840.113635.100.1.3}]")));
+    }
+
+    @Test
+    public void theKeychainIsTrustedOnlyForWhatItSays() throws IOException
+    {
+        assertTrue("everything", isTrustedInKeychain("2.5.29.37.0"));
+        assertTrue("servers", isTrustedInKeychain("1.3.6.1.5.5.7.3.1"));
+        assertTrue("SSL", isTrustedInKeychain("1.2.840.113635.100.1.3"));
+        assertTrue("mail and SSL", isTrustedInKeychain("[1.2.840.113635.100.1.8, 1.2.840.113635.100.1.3]"));
+        assertFalse("mail", isTrustedInKeychain("1.2.840.113635.100.1.8"));
+        assertFalse("mail and code", isTrustedInKeychain("[1.2.840.113635.100.1.8, 1.2.840.113635.100.1.16]"));
+        assertFalse("a longer number", isTrustedInKeychain("1.2.840.113635.100.1.30"));
+        assertFalse("nothing is said", SystemCertificates.isTrustedForServers("KeychainStore-ROOT", entry()));
+        assertTrue("Windows says nothing", SystemCertificates.isTrustedForServers("Windows-ROOT", entry()));
+        assertFalse(SystemCertificates.isTrustedForServers("Windows-ROOT", null));
     }
 
     @Test
