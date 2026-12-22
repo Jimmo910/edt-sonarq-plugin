@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.issues;
 
 import java.time.Instant;
+import java.util.List;
 
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.LayerStatus;
@@ -70,13 +71,17 @@ final class HeaderPresenter
         {
             return withoutServer(input.live().kind());
         }
+        if (input.connection().kind() == ConnectionStatus.Kind.SEARCHING)
+        {
+            return new State(Dot.BUSY, IssuesMessages.Page_Searching, IssuesMessages.Page_Searching);
+        }
         if (!input.hasServerData())
         {
             return new State(Dot.NONE, IssuesMessages.State_NotLoaded, IssuesMessages.State_NotLoaded);
         }
         Instant loaded = LoadTime.of(input.snapshot());
         String from = IssuesMessages.format(IssuesMessages.State_From, time.from(loaded));
-        if (isFailed(input.connection()))
+        if (input.connection().kind() != ConnectionStatus.Kind.CONNECTED)
         {
             return new State(Dot.WARNING, from, from);
         }
@@ -135,18 +140,10 @@ final class HeaderPresenter
      */
     BannerModel banner(ViewInput input)
     {
-        ConnectionStatus connection = input.connection();
-        if (isFailed(connection) && input.hasServerData() && input.progress() == null)
+        BannerModel connection = input.progress() == null ? connectionBanner(input) : null;
+        if (connection != null)
         {
-            boolean denied = connection.kind() == ConnectionStatus.Kind.DENIED;
-            String text = IssuesMessages.format(IssuesMessages.Banner_ShownFrom,
-                time.at(LoadTime.of(input.snapshot())));
-            if (input.live().kind() == LiveStatus.Kind.READY)
-            {
-                text += SPACE + IssuesMessages.Banner_LiveOnly;
-            }
-            return new BannerModel(denied ? IssuesMessages.Banner_Denied : IssuesMessages.Banner_Unreachable,
-                denied ? IssuesMessages.Banner_Denied_Text + SPACE + text : text, PagePresenter.failure(connection));
+            return connection;
         }
         if (input.live().kind() == LiveStatus.Kind.FAILED && input.snapshot() != null)
         {
@@ -158,10 +155,39 @@ final class HeaderPresenter
         return null;
     }
 
-    static boolean isFailed(ConnectionStatus connection)
+    /** The problem of the connection while there is something to show in spite of it. */
+    private BannerModel connectionBanner(ViewInput input)
     {
-        return connection.kind() == ConnectionStatus.Kind.UNREACHABLE
-            || connection.kind() == ConnectionStatus.Kind.DENIED;
+        ConnectionStatus connection = input.connection();
+        String shown = shownWithoutConnection(input);
+        return switch (connection.kind())
+        {
+            case UNREACHABLE -> new BannerModel(IssuesMessages.Banner_Unreachable, shown,
+                PagePresenter.failure(connection));
+            case DENIED -> new BannerModel(IssuesMessages.Banner_Denied,
+                IssuesMessages.Banner_Denied_Text + SPACE + shown, PagePresenter.failure(connection));
+            case NOT_CONFIGURED -> new BannerModel(IssuesMessages.Banner_NotConnected, shown,
+                List.of(ViewAction.link(IssuesMessages.Action_Connect, UserCommand.CONNECT)));
+            case NOT_BOUND -> new BannerModel(IssuesMessages.Banner_NotBound, shown,
+                List.of(ViewAction.link(IssuesMessages.Action_Choose, UserCommand.CHOOSE_SERVER_PROJECT)));
+            case PROPOSED -> new BannerModel(IssuesMessages.Page_Proposed,
+                IssuesMessages.format(IssuesMessages.Page_Proposed_Text, input.project(),
+                    connection.proposedProject()),
+                List.of(ViewAction.link(IssuesMessages.Action_Yes, UserCommand.CONFIRM_PROJECT),
+                    ViewAction.link(IssuesMessages.Action_ChooseOther, UserCommand.CHOOSE_SERVER_PROJECT)));
+            case SEARCHING, CONNECTED, WITHOUT_SERVER -> null;
+        };
+    }
+
+    private String shownWithoutConnection(ViewInput input)
+    {
+        if (!input.hasServerData())
+        {
+            return IssuesMessages.Banner_LiveIssuesOnly;
+        }
+        String text =
+            IssuesMessages.format(IssuesMessages.Banner_ShownFrom, time.at(LoadTime.of(input.snapshot())));
+        return input.live().kind() == LiveStatus.Kind.READY ? text + SPACE + IssuesMessages.Banner_LiveOnly : text;
     }
 
     /** What is missing in the list, in words; empty when it is complete. */

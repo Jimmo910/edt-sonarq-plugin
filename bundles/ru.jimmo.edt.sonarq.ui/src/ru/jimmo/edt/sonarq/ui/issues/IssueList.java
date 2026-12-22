@@ -6,10 +6,10 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import ru.jimmo.edt.sonarq.core.merge.IssueId;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 
 /**
@@ -35,23 +35,35 @@ public record IssueList(Grouping grouping, List<IssueGroup> groups, int shown)
     }
 
     /**
-     * @param id the identity of an issue, may be {@code null}
+     * @param key the key of an issue, may be {@code null}
      * @return its place, empty when the list does not contain it
      */
-    public Optional<Position> find(IssueId id)
+    public Optional<Position> find(IssueKey key)
     {
-        for (int group = 0; id != null && group < groups.size(); group++)
+        for (int group = 0; key != null && group < groups.size(); group++)
         {
             List<MergedIssue> issues = groups.get(group).issues();
             for (int row = 0; row < issues.size(); row++)
             {
-                if (issues.get(row).id().equals(id))
+                if (key.matches(issues.get(row)))
                 {
                     return Optional.of(new Position(group, row));
                 }
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * @param group the index of a group
+     * @param expanded whether its rows are visible
+     * @return the changed copy, never {@code null}
+     */
+    public IssueList withExpansion(int group, boolean expanded)
+    {
+        List<IssueGroup> changed = new ArrayList<>(groups);
+        changed.set(group, groups.get(group).withExpansion(expanded));
+        return new IssueList(grouping, changed, shown);
     }
 
     /**

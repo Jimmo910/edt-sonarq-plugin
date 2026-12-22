@@ -9,8 +9,6 @@ package ru.jimmo.edt.sonarq.ui.issues;
 import java.util.ArrayList;
 import java.util.List;
 
-import ru.jimmo.edt.sonarq.core.merge.FileIssues;
-import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.state.IssueProjection;
 
 /** Decides which page replaces the list when there is nothing to show in it. */
@@ -61,6 +59,10 @@ final class PagePresenter
         {
             return PageModel.whole(IssuesMessages.Page_NoProject, List.of(IssuesMessages.Page_NoProject_Text));
         }
+        if (input.hasContent())
+        {
+            return null;
+        }
         PageModel setup = setupPage(input);
         if (setup != null)
         {
@@ -70,7 +72,7 @@ final class PagePresenter
         {
             return pageWithoutServer(input);
         }
-        return input.hasServerData() ? null : pageWithoutList(input);
+        return pageWithoutList(input);
     }
 
     private static PageModel setupPage(ViewInput input)
@@ -181,22 +183,61 @@ final class PagePresenter
         }
         return switch (choices.tab())
         {
-            case OPEN_MODULE -> modulePage(input);
+            case OPEN_MODULE -> modulePage(input, projection);
             case MY_CHANGES -> projection.known() ? changesPage(input, projection) : unknownChangesPage(input);
-            case WHOLE_PROJECT -> PageModel.insteadOfRows(IssuesMessages.Page_ProjectClean,
-                lines(input.withoutServer() ? IssuesMessages.Page_ProjectClean_WithoutServer : incomplete(input)));
+            case WHOLE_PROJECT -> projectCleanPage(input, projection);
         };
     }
 
-    private static PageModel modulePage(ViewInput input)
+    private static PageModel projectCleanPage(ViewInput input, IssueProjection projection)
+    {
+        PageModel unproven = unprovenPage(input, projection);
+        return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ProjectClean,
+            lines(input.withoutServer() ? IssuesMessages.Page_ProjectClean_WithoutServer : incomplete(input)));
+    }
+
+    /**
+     * @return the page of a tab without issues that cannot be called clean, {@code null} when it can
+     */
+    private static PageModel unprovenPage(ViewInput input, IssueProjection projection)
+    {
+        Coverage coverage = Coverage.of(projection.files());
+        LiveStatus.Kind live = input.live().kind();
+        if (coverage.awaited() > 0 && (live == LiveStatus.Kind.READY || live == LiveStatus.Kind.PREPARING))
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_Checking,
+                List.of(IssuesMessages.format(IssuesMessages.Page_Checking_Text, coverage.checked(),
+                    coverage.total())),
+                showWhole(input));
+        }
+        if (coverage.unfinished() > 0)
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_NotFinished,
+                lines(joined(IssuesMessages.format(IssuesMessages.Page_CheckedOf, coverage.checked(),
+                    coverage.total()), whole(input)),
+                    coverage.broken() > 0 && live == LiveStatus.Kind.READY ? IssuesMessages.Page_NotFinished_Text
+                        : ""), //$NON-NLS-1$
+                showWhole(input));
+        }
+        if (coverage.notCompared() > 0)
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_NotCompared,
+                lines(joined(coverage.note(false), whole(input))), showWhole(input));
+        }
+        return input.lacksServerData()
+            ? PageModel.insteadOfRows(IssuesMessages.Page_NeverLoaded, lines(whole(input)), showWhole(input)) : null;
+    }
+
+    private static PageModel modulePage(ViewInput input, IssueProjection projection)
     {
         if (input.openFile() == null)
         {
             return PageModel.insteadOfRows(IssuesMessages.Page_NoModule,
                 List.of(IssuesMessages.Page_NoModule_Text), showWhole(input));
         }
-        return PageModel.insteadOfRows(IssuesMessages.Page_ModuleClean, lines(incomplete(input), whole(input)),
-            showWhole(input));
+        PageModel unproven = unprovenPage(input, projection);
+        return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ModuleClean,
+            lines(incomplete(input), whole(input)), showWhole(input));
     }
 
     private static PageModel unknownChangesPage(ViewInput input)
@@ -225,19 +266,12 @@ final class PagePresenter
             return PageModel.insteadOfRows(IssuesMessages.Page_MineNone,
                 lines(IssuesMessages.Page_MineNone_Text, whole(input)), showWhole(input));
         }
-        int checked = 0;
-        int awaited = 0;
-        for (FileIssues file : projection.files())
+        PageModel unproven = unprovenPage(input, projection);
+        if (unproven != null)
         {
-            checked += file.liveState() == LiveState.COMPLETE ? 1 : 0;
-            awaited += file.liveState() == LiveState.PENDING || file.liveState() == LiveState.STALE ? 1 : 0;
+            return unproven;
         }
-        if (awaited > 0 && input.live().kind() == LiveStatus.Kind.READY)
-        {
-            return PageModel.insteadOfRows(IssuesMessages.Page_Checking,
-                List.of(IssuesMessages.format(IssuesMessages.Page_Checking_Text, checked, changed)),
-                showWhole(input));
-        }
+        int checked = Coverage.of(projection.files()).checked();
         String checkedText = changed > 0 && checked == changed
             ? IssuesMessages.format(IssuesMessages.Page_Checked, checked) : IssuesMessages.Page_MineClean_NotLive;
         return PageModel.insteadOfRows(IssuesMessages.Page_MineClean,

@@ -62,7 +62,7 @@ final class IssueGrouper
         List<Draft> drafts = groups.sorted();
         boolean expandAll = shown <= AUTO_EXPAND_LIMIT || drafts.size() == 1;
         return new IssueList(choices.grouping(), drafts.stream().map(draft -> new IssueGroup(draft.key,
-            draft.title, draft.tooltip, List.copyOf(draft.issues),
+            draft.title, draft.detail, draft.tooltip, List.copyOf(draft.issues),
             choices.expansion().getOrDefault(draft.key, Boolean.valueOf(expandAll)).booleanValue())).toList(), shown);
     }
 
@@ -103,14 +103,22 @@ final class IssueGrouper
 
         private final String title;
 
+        private final String detail;
+
         private final String tooltip;
 
         private final List<MergedIssue> issues = new ArrayList<>();
 
         Draft(String key, String title, String tooltip)
         {
+            this(key, title, EMPTY, tooltip);
+        }
+
+        Draft(String key, String title, String detail, String tooltip)
+        {
             this.key = key;
             this.title = title;
+            this.detail = detail;
             this.tooltip = tooltip;
         }
     }
@@ -175,8 +183,14 @@ final class IssueGrouper
         public Draft draft(MergedIssue issue)
         {
             String rule = issue.issue().ruleKey();
-            return drafts.computeIfAbsent(rule,
-                key -> new Draft("rule:" + key, formatter.ruleName(key), key)); //$NON-NLS-1$
+            return drafts.computeIfAbsent(rule, this::create);
+        }
+
+        private Draft create(String rule)
+        {
+            String name = formatter.ruleName(rule);
+            String shortKey = RuleTexts.shortKey(rule);
+            return new Draft("rule:" + rule, name, name.equals(shortKey) ? EMPTY : shortKey, rule); //$NON-NLS-1$
         }
 
         @Override

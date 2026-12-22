@@ -24,11 +24,11 @@ import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeColumn;
 import org.eclipse.swt.widgets.TreeItem;
 
-import ru.jimmo.edt.sonarq.core.merge.IssueId;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
 import ru.jimmo.edt.sonarq.ui.issues.IssueGroup;
+import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssueList;
 import ru.jimmo.edt.sonarq.ui.issues.IssueList.Position;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesMessages;
@@ -115,6 +115,9 @@ final class IssueTable
     private MergedIssue selected;
 
     private Position selectedPosition;
+
+    /** The key of the selected group, {@code null} when an issue or nothing is selected. */
+    private String selectedGroup;
 
     /**
      * @param parent the parent, not {@code null}
@@ -216,7 +219,8 @@ final class IssueTable
         if (change == Change.VIEW || firstRows)
         {
             // The new size of the tree is known only after the layout.
-            tree.getDisplay().asyncExec(() -> scrollToSelection(newList));
+            IssueList shown = list;
+            tree.getDisplay().asyncExec(() -> scrollToSelection(shown));
         }
     }
 
@@ -234,25 +238,26 @@ final class IssueTable
         }
         tree.setItemCount(list.groups().size());
         boolean eager = list.shown() <= EAGER_LIMIT;
-        if (!eager && list.groups().stream().noneMatch(IssueGroup::expanded))
-        {
-            return;
-        }
-        TreeItem[] roots = tree.getItems();
-        for (int i = 0; i < roots.length; i++)
+        for (int i = 0; i < list.groups().size(); i++)
         {
             IssueGroup group = list.groups().get(i);
             if (eager || group.expanded())
             {
-                roots[i].setItemCount(group.issues().size());
-                roots[i].setExpanded(group.expanded());
+                // Asking the tree for all its roots would create every one of them.
+                TreeItem root = tree.getItem(i);
+                root.setItemCount(group.issues().size());
+                root.setExpanded(group.expanded());
             }
         }
     }
 
     private void reselect(Change change)
     {
-        Optional<Position> position = list.find(selected != null ? selected.id() : null);
+        if (change == Change.DATA && selected == null && reselectGroup())
+        {
+            return;
+        }
+        Optional<Position> position = list.find(selected != null ? IssueKey.of(selected) : null);
         if (position.isEmpty() && change == Change.DATA && selectedPosition != null)
         {
             position = list.nearest(selectedPosition);
@@ -264,8 +269,10 @@ final class IssueTable
         MergedIssue before = selected;
         selected = position.map(list::at).orElse(null);
         selectedPosition = position.orElse(null);
-        if (position.isPresent() && (flat() || list.groups().get(position.get().group()).expanded()))
+        selectedGroup = null;
+        if (position.isPresent())
         {
+            expand(position.get());
             tree.setSelection(item(position.get()));
         }
         if (selected == null || !selected.equals(before))
@@ -274,29 +281,42 @@ final class IssueTable
         }
     }
 
+    private boolean reselectGroup()
+    {
+        int group = indexOfGroup(selectedGroup);
+        if (group >= 0)
+        {
+            tree.setSelection(tree.getItem(group));
+        }
+        return group >= 0;
+    }
+
+    /** Makes the row at a position visible. */
+    private void expand(Position position)
+    {
+        if (!flat() && !list.groups().get(position.group()).expanded())
+        {
+            TreeItem group = tree.getItem(position.group());
+            group.setItemCount(list.groups().get(position.group()).issues().size());
+            group.setExpanded(true);
+            expansionChanged(group, true);
+        }
+    }
+
     /**
      * Selects an issue and scrolls to it.
      *
-     * @param id its identity, not {@code null}
+     * @param key its key, not {@code null}
      * @return whether the list contains it
      */
-    boolean select(IssueId id)
+    boolean select(IssueKey key)
     {
-        Optional<Position> position = list.find(id);
+        Optional<Position> position = list.find(key);
         if (position.isEmpty())
         {
             return false;
         }
-        if (!flat())
-        {
-            TreeItem group = tree.getItem(position.get().group());
-            if (!group.getExpanded())
-            {
-                group.setItemCount(list.groups().get(position.get().group()).issues().size());
-                group.setExpanded(true);
-                expansionChanged(group, true);
-            }
-        }
+        expand(position.get());
         TreeItem item = item(position.get());
         tree.setSelection(item);
         tree.showItem(item);
@@ -319,7 +339,7 @@ final class IssueTable
         MergedIssue issue = issue(item);
         if (issue != null)
         {
-            return issue.id();
+            return IssueKey.of(issue);
         }
         IssueGroup group = group(item);
         return group != null ? group.key() : null;
@@ -327,22 +347,28 @@ final class IssueTable
 
     private void scrollTo(Object identity)
     {
-        if (identity instanceof IssueId id)
+        if (identity instanceof IssueKey key)
         {
-            list.find(id).filter(position -> flat() || list.groups().get(position.group()).expanded())
+            list.find(key).filter(position -> flat() || list.groups().get(position.group()).expanded())
                 .ifPresent(position -> tree.setTopItem(item(position)));
         }
-        else if (identity != null)
+        else if (indexOfGroup(identity) >= 0)
         {
-            for (int i = 0; i < list.groups().size(); i++)
+            tree.setTopItem(tree.getItem(indexOfGroup(identity)));
+        }
+    }
+
+    /** The index of the group with a key, {@code -1} when there is none. */
+    private int indexOfGroup(Object key)
+    {
+        for (int i = 0; key != null && !flat() && i < list.groups().size(); i++)
+        {
+            if (list.groups().get(i).key().equals(key))
             {
-                if (list.groups().get(i).key().equals(identity))
-                {
-                    tree.setTopItem(tree.getItem(i));
-                    return;
-                }
+                return i;
             }
         }
+        return -1;
     }
 
     /** Shows the beginning of the list, or the selected row when it is farther down. */
@@ -432,10 +458,16 @@ final class IssueTable
         }
         GC gc = new GC(tree);
         gc.setFont(Fonts.bold(tree));
-        int count = gc.textExtent(String.valueOf(group.issues().size())).x + COUNT_GAP;
-        item.setText(COLUMN_MESSAGE, TextCut.cut(group.title(), columns.message() - GROUP_INDENT - count,
-            text -> gc.textExtent(text).x));
+        int room = columns.message() - GROUP_INDENT - COUNT_GAP
+            - gc.textExtent(String.valueOf(group.issues().size())).x;
+        String detail = detail(group, room, gc.textExtent(group.title()).x, gc);
+        if (!detail.isEmpty())
+        {
+            room -= gc.textExtent(detail).x + COUNT_GAP;
+        }
+        item.setText(COLUMN_MESSAGE, TextCut.cut(group.title(), room, text -> gc.textExtent(text).x));
         gc.dispose();
+        item.setData(detail);
         item.setFont(COLUMN_MESSAGE, Fonts.bold(tree));
         item.setBackground(palette.shade());
         if (list.grouping() == Grouping.SEVERITY)
@@ -443,6 +475,13 @@ final class IssueTable
             severityOf(group).ifPresent(
                 severity -> item.setImage(COLUMN_MESSAGE, icons.get(severity, palette.dark())));
         }
+    }
+
+    /** The rule key gets the room the title leaves, but at least a half of all. */
+    private static String detail(IssueGroup group, int room, int title, GC gc)
+    {
+        return TextCut.cut(group.detail(), Math.max(room / 2, room - title) - COUNT_GAP,
+            text -> gc.textExtent(text).x);
     }
 
     private static Optional<SeverityGroup> severityOf(IssueGroup group)
@@ -506,7 +545,7 @@ final class IssueTable
             IssueGroup group = group(item);
             if (group != null)
             {
-                paintCount(event, item, group);
+                paintAfterTitle(event, item, group);
             }
         }
         else
@@ -538,8 +577,8 @@ final class IssueTable
         }
     }
 
-    /** Writes the number of rows after the title of a group. */
-    private void paintCount(Event event, TreeItem item, IssueGroup group)
+    /** Writes the rule key and the number of rows after the title of a group. */
+    private void paintAfterTitle(Event event, TreeItem item, IssueGroup group)
     {
         GC gc = event.gc;
         if ((event.detail & SWT.SELECTED) == 0)
@@ -547,11 +586,15 @@ final class IssueTable
             gc.setForeground(palette.dim());
         }
         gc.setFont(Fonts.bold(tree));
-        int width = gc.textExtent(item.getText(COLUMN_MESSAGE)).x;
+        int x = item.getTextBounds(COLUMN_MESSAGE).x + gc.textExtent(item.getText(COLUMN_MESSAGE)).x + COUNT_GAP;
         gc.setFont(tree.getFont());
         int y = event.y + (event.height - gc.getFontMetrics().getHeight()) / 2;
-        gc.drawText(String.valueOf(group.issues().size()),
-            item.getTextBounds(COLUMN_MESSAGE).x + width + COUNT_GAP, y, true);
+        if (item.getData() instanceof String detail && !detail.isEmpty())
+        {
+            gc.drawText(detail, x, y, true);
+            x += gc.textExtent(detail).x + COUNT_GAP;
+        }
+        gc.drawText(String.valueOf(group.issues().size()), x, y, true);
     }
 
     private void fitColumns()
@@ -598,7 +641,9 @@ final class IssueTable
     private void userSelected(TreeItem item)
     {
         selected = item != null ? issue(item) : null;
-        selectedPosition = list.find(selected != null ? selected.id() : null).orElse(null);
+        selectedPosition = list.find(selected != null ? IssueKey.of(selected) : null).orElse(null);
+        IssueGroup group = item != null ? group(item) : null;
+        selectedGroup = group != null ? group.key() : null;
         handler.selected(selected);
     }
 
@@ -623,7 +668,15 @@ final class IssueTable
         IssueGroup group = group(item);
         if (group != null)
         {
+            int index = tree.indexOf(item);
+            list = list.withExpansion(index, expanded);
             handler.expansionChanged(group.key(), expanded);
+            if (!expanded && selectedPosition != null && selectedPosition.group() == index)
+            {
+                // A hidden row must not stay selected.
+                tree.setSelection(item);
+                userSelected(item);
+            }
         }
     }
 

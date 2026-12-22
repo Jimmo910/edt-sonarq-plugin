@@ -78,12 +78,13 @@ final class CutLabel extends Canvas
     }
 
     /**
-     * @param full the text, also shown in the tooltip, not {@code null}
+     * @param full the text, not {@code null}
      * @param brief the text to draw when the full one does not fit, not {@code null}
+     * @param hint the text of the tooltip and for screen readers, not {@code null}
      */
-    void setTexts(String full, String brief)
+    void setTexts(String full, String brief, String hint)
     {
-        setText(full, full, Dot.NONE);
+        setText(full, hint, Dot.NONE);
         shortText = brief;
     }
 

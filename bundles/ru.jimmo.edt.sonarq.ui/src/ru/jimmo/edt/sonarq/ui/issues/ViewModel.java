@@ -18,9 +18,10 @@ import java.util.List;
  * @param list the rows, not {@code null}
  * @param status the last line, not {@code null}
  * @param shortStatus the last line for a narrow panel, not {@code null}
+ * @param statusHint the tooltip of the last line, not {@code null}
  * @param page the page shown instead of the list, or {@code null}
  */
 public record ViewModel(HeaderModel header, BannerModel banner, List<TabModel> tabs, List<ChipModel> chips,
-    IssueList list, String status, String shortStatus, PageModel page)
+    IssueList list, String status, String shortStatus, String statusHint, PageModel page)
 {
 }

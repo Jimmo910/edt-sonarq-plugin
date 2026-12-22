@@ -35,7 +35,10 @@ public final class IssuesMessages extends NLS
     public static String Banner_Denied;
     public static String Banner_Denied_Text;
     public static String Banner_LiveFailed;
+    public static String Banner_LiveIssuesOnly;
     public static String Banner_LiveOnly;
+    public static String Banner_NotBound;
+    public static String Banner_NotConnected;
     public static String Banner_ServerOnly;
     public static String Banner_ShownFrom;
     public static String Banner_Unreachable;
@@ -66,12 +69,15 @@ public final class IssuesMessages extends NLS
     public static String Grouping_None;
     public static String Grouping_Rule;
     public static String Grouping_Severity;
+    public static String Hint_ChangedLines;
     public static String Hint_Line_File;
     public static String Hint_Line_Outside;
     public static String Hint_Line_Project;
     public static String Hint_Line_Reported;
     public static String Hint_Line_Unknown;
     public static String Hint_Line_UnknownWas;
+    public static String Hint_NotComparable;
+    public static String Hint_NotFinished;
     public static String Hint_Origin_Live;
     public static String Hint_Origin_LiveStandalone;
     public static String Hint_Origin_Server;
@@ -120,6 +126,7 @@ public final class IssuesMessages extends NLS
     public static String Page_Calculating;
     public static String Page_Calculating_Text;
     public static String Page_Checked;
+    public static String Page_CheckedOf;
     public static String Page_Checking;
     public static String Page_Checking_Text;
     public static String Page_Connect;
@@ -159,6 +166,9 @@ public final class IssuesMessages extends NLS
     public static String Page_NoProject_Text;
     public static String Page_NotBound;
     public static String Page_NotBound_Text;
+    public static String Page_NotCompared;
+    public static String Page_NotFinished;
+    public static String Page_NotFinished_Text;
     public static String Page_Preparing;
     public static String Page_Preparing_Text;
     public static String Page_ProjectClean;
@@ -182,6 +192,7 @@ public final class IssuesMessages extends NLS
     public static String Part_Table;
     public static String Part_ValueManagerModule;
     public static String Plural_Issues;
+    public static String Plural_ModulesOf;
     public static String Plural_New;
     public static String Root_ExternalConnection;
     public static String Root_ManagedApplication;
@@ -225,6 +236,9 @@ public final class IssuesMessages extends NLS
     public static String Status_Mine;
     public static String Status_MineClean;
     public static String Status_MineNew;
+    public static String Status_NotCompared;
+    public static String Status_NotComparedShort;
+    public static String Status_NotFinished;
     public static String Status_Partial;
     public static String Status_Shown;
     public static String Status_Truncated;

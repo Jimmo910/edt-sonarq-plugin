@@ -10,7 +10,6 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.OptionalInt;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
@@ -60,14 +59,15 @@ public final class IssuesPresenter
         if (page != null)
         {
             return new ViewModel(header, null, List.of(), List.of(), IssueList.EMPTY,
-                "", "", page); //$NON-NLS-1$ //$NON-NLS-2$
+                "", "", "", page); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         IssueProjection projection = projection(input, choices.tab());
         IssueList list = grouper.group(projection, choices);
         List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
             severity.in(projection.counts()), !choices.hidden().contains(severity))).toList();
-        return new ViewModel(header, headers.banner(input), tabs(input, choices.tab()), chips, list,
-            status(input, choices, projection, list, false), status(input, choices, projection, list, true),
+        String status = status(input, choices, projection, list, false);
+        return new ViewModel(header, headers.banner(input), tabs(input, choices.tab()), chips, list, status,
+            status(input, choices, projection, list, true), (status + '\n' + coverage(input).hint()).strip(),
             pages.tabPage(input, choices, projection, list.shown()));
     }
 
@@ -157,18 +157,30 @@ public final class IssuesPresenter
                 projection.counts().total()));
         }
         IssueProjection mine = projection(input, IssuesTab.MY_CHANGES);
+        Coverage coverage = coverage(input);
         if (mine.known())
         {
-            parts.add(mineInWords(mine));
-            parts.add(fixedInWords(input, mine.fixedLocally(), brief));
+            boolean clean = coverage.full() && !input.lacksServerData();
+            parts.add(mine.counts().total() > 0 || clean ? mineInWords(mine) : ""); //$NON-NLS-1$
+            // In a narrow panel there is room for only one of the two.
+            parts.add(brief && !coverage.full() ? "" : fixedInWords(input, mine, coverage, brief)); //$NON-NLS-1$
         }
         else if (parts.getFirst().isEmpty())
         {
-            parts.add(IssuesMessages.format(IssuesMessages.Status_Whole, issues(input.issues()
-                .whole(input.changes()).counts().total())));
+            int total = input.issues().whole(input.changes()).counts().total();
+            parts.add(total > 0 || coverage.full()
+                ? IssuesMessages.format(IssuesMessages.Status_Whole, issues(total)) : ""); //$NON-NLS-1$
         }
+        parts.add(coverage.note(brief));
         parts.removeIf(String::isEmpty);
         return String.join(SPACE, parts);
+    }
+
+    /** Covers the changed modules, or all of them while it is not known which ones the user changed. */
+    private static Coverage coverage(ViewInput input)
+    {
+        IssueProjection mine = projection(input, IssuesTab.MY_CHANGES);
+        return Coverage.of((mine.known() ? mine : projection(input, IssuesTab.WHOLE_PROJECT)).files());
     }
 
     private static String mineInWords(IssueProjection mine)
@@ -191,11 +203,12 @@ public final class IssuesPresenter
                 IssuesMessages.count(fresh, IssuesMessages.Plural_New));
     }
 
-    private static String fixedInWords(ViewInput input, OptionalInt fixed, boolean brief)
+    /** Counts only what a current result confirms: an outdated one may be wrong about the present text. */
+    private static String fixedInWords(ViewInput input, IssueProjection mine, Coverage coverage, boolean brief)
     {
-        return fixed.isEmpty() || !input.hasServerData() ? "" //$NON-NLS-1$
-            : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed,
-                fixed.getAsInt());
+        int fixed = mine.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
+        return !input.hasServerData() || fixed == 0 && !coverage.full() ? "" //$NON-NLS-1$
+            : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }
 
     private static String issues(int number)

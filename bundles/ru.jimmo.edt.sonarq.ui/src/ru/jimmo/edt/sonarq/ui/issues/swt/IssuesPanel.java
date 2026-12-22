@@ -7,9 +7,11 @@
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTError;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.custom.StackLayout;
 import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.graphics.Point;
@@ -19,9 +21,9 @@ import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
 import org.eclipse.swt.widgets.Layout;
 
-import ru.jimmo.edt.sonarq.core.merge.IssueId;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
+import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesActions;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesActions.Failure;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesPresenter;
@@ -157,19 +159,19 @@ public final class IssuesPanel extends Composite
      * Selects an issue, for "Show in the list". Opens the whole project and clears the filter when the current list
      * does not contain it.
      *
-     * @param id the identity of the issue, not {@code null}
+     * @param key the key of the issue, not {@code null}
      * @return whether the issue was found
      */
-    public boolean reveal(IssueId id)
+    public boolean reveal(IssueKey key)
     {
         checkWidget();
-        if (table.select(id))
+        if (table.select(key))
         {
             return true;
         }
         filter.clearSearch();
         choose(choices.withoutFilter().withTab(IssuesTab.WHOLE_PROJECT));
-        return table.select(id);
+        return table.select(key);
     }
 
     /**
@@ -187,9 +189,34 @@ public final class IssuesPanel extends Composite
         MergedIssue issue = getSelectedIssue();
         if (issue != null)
         {
-            Clipboard clipboard = new Clipboard(getDisplay());
-            clipboard.setContents(new Object[] { presenter.copyText(issue) },
-                new Transfer[] { TextTransfer.getInstance() });
+            copy(new Clipboard(getDisplay()), presenter.copyText(issue));
+        }
+    }
+
+    /**
+     * Puts a text on the clipboard. Another program may hold the clipboard; then nothing is copied.
+     *
+     * @param clipboard the clipboard, disposed here, not {@code null}
+     * @param text the text, not {@code null}
+     * @return whether the text was copied
+     */
+    static boolean copy(Clipboard clipboard, String text)
+    {
+        try
+        {
+            clipboard.setContents(new Object[] { text }, new Transfer[] { TextTransfer.getInstance() });
+            return true;
+        }
+        catch (SWTError e)
+        {
+            if (e.code != DND.ERROR_CANNOT_SET_CLIPBOARD)
+            {
+                throw e;
+            }
+            return false;
+        }
+        finally
+        {
             clipboard.dispose();
         }
     }
@@ -251,7 +278,7 @@ public final class IssuesPanel extends Composite
             banner.show(model.banner());
             banner.apply(palette);
         }
-        status.setTexts(model.status(), model.shortStatus());
+        status.setTexts(model.status(), model.shortStatus(), model.statusHint());
         statusBar.setVisible(!model.status().isEmpty());
         table.show(model.list(), change);
         showDetails(table.selected());

@@ -147,6 +147,23 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
     }
 
     /**
+     * @return whether there is a list of the server or at least one issue of the live analysis
+     */
+    boolean hasContent()
+    {
+        return hasServerData() || !issues().withoutFile().isEmpty()
+            || issues().files().values().stream().anyMatch(file -> !file.issues().isEmpty());
+    }
+
+    /**
+     * @return whether the list of a server is expected but was not loaded, so that nothing can be called clean
+     */
+    boolean lacksServerData()
+    {
+        return !hasServerData() && !withoutServer();
+    }
+
+    /**
      * @return whether the user works without a server
      */
     boolean withoutServer()
