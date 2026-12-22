@@ -220,6 +220,7 @@ public class AnalysisJobTest
 
         @Override
         IStatus runProcessAndAwait(Path executable, AnalysisTarget target, IProgressMonitor monitor)
+            throws IOException
         {
             uploads.add(target);
             commands.add(scannerLaunch(executable, target, stateLocation).command());

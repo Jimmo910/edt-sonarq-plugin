@@ -585,8 +585,9 @@ public class AnalysisJob extends Job
      * @param target the confirmed target, not {@code null}
      * @param workDir the scanner working directory, not {@code null}
      * @return the launch, never {@code null}
+     * @throws IOException if the proxy settings cannot be used
      */
-    ScannerLaunch scannerLaunch(Path executable, AnalysisTarget target, Path workDir)
+    ScannerLaunch scannerLaunch(Path executable, AnalysisTarget target, Path workDir) throws IOException
     {
         SourceRoot root = resolveSourceRoot();
         // The branch is named even when it is the main one: the scanner then never picks the target itself.

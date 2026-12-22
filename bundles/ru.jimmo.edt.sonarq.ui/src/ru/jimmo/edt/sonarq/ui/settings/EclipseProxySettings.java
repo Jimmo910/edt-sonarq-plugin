@@ -91,6 +91,7 @@ public final class EclipseProxySettings implements ProxySettings
         answers = new ConcurrentHashMap<>();
     }
 
+    /** Without the service there is no proxy; a service that fails says nothing about it. */
     private ProxyRoute ask(URI uri)
     {
         try
@@ -103,7 +104,7 @@ public final class EclipseProxySettings implements ProxySettings
             // Only the type: the message may quote an address with a password.
             Platform.getLog(EclipseProxySettings.class)
                 .error("Cannot read the proxy settings: " + e.getClass().getName()); //$NON-NLS-1$
-            return ProxyRoute.DIRECT;
+            throw e;
         }
     }
 

@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void assemblesFullCommandWithBranch()
+    public void assemblesFullCommandWithBranch() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             "release/1.0", BASE_DIR, "src", WORK_DIR, null);
@@ -48,7 +49,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void tokenLivesOnlyInEnvironment()
+    public void tokenLivesOnlyInEnvironment() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, null);
@@ -63,7 +64,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void directoryIsBaseDir()
+    public void directoryIsBaseDir() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, null);
@@ -71,7 +72,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void branchOmittedWhenNull()
+    public void branchOmittedWhenNull() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, null);
@@ -82,7 +83,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void branchOmittedWhenEmpty()
+    public void branchOmittedWhenEmpty() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             "", BASE_DIR, "src", WORK_DIR, null);
@@ -93,7 +94,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void emptyExtraArgsAddNothing()
+    public void emptyExtraArgsAddNothing() throws IOException
     {
         ScannerLaunch nullArgs = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, null);
@@ -128,7 +129,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void quotedExtraArgsSplitIntoTwoTokens()
+    public void quotedExtraArgsSplitIntoTwoTokens() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, "-Dsonar.exclusions=\"a b\" -X");
@@ -140,7 +141,7 @@ public class ScannerCommandBuilderTest
     }
 
     @Test
-    public void plainExtraArgsSplitOnWhitespace()
+    public void plainExtraArgsSplitOnWhitespace() throws IOException
     {
         ScannerLaunch launch = ScannerCommandBuilder.build(SCANNER, connection(), "my.project",
             null, BASE_DIR, "src", WORK_DIR, "-X  -Dsonar.verbose=true");

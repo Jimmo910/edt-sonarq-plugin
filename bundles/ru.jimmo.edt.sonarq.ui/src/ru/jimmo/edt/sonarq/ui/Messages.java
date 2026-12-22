@@ -208,10 +208,12 @@ public final class Messages extends NLS
     public static String ServerFailure_NotFound;
     public static String ServerFailure_NotSonarQube;
     public static String ServerFailure_Other;
+    public static String ServerFailure_ProxyAddress;
     public static String ServerFailure_ProxyAuthentication;
     public static String ServerFailure_ProxyPasswordBlocked;
     public static String ServerFailure_ProxyRefused;
     public static String ServerFailure_ProxyScheme;
+    public static String ServerFailure_ProxySettings;
     public static String ServerFailure_ProxySocks;
     public static String ServerFailure_ProxyUnreachable;
     public static String ServerFailure_RateLimited;

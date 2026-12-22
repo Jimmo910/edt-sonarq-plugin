@@ -65,9 +65,10 @@ public record ProxyRoute(Type type, String host, int port, String user, String p
         return isHttp() ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress(host, port)) : Proxy.NO_PROXY;
     }
 
+    /** Leaves out what stands before the host and may be a password. */
     String address()
     {
-        return host + ':' + port;
+        return host.substring(host.lastIndexOf('@') + 1) + ':' + port;
     }
 
     /** The value of the {@code Proxy-Authorization} header. */

@@ -195,21 +195,44 @@ public final class Network
      * @param inherited the environment the scanner gets anyway; its settings win, not {@code null}
      * @param arguments the arguments the user has set for the scanner; their settings win, not {@code null}
      * @return the variables to add and the file that has to be deleted after the run, never {@code null}
+     * @throws ConnectionException if the proxy settings cannot be used
      */
     public ScannerEnvironment scannerEnvironment(String serverUrl, Map<String, String> inherited, String arguments)
+        throws ConnectionException
     {
-        return new ScannerNetwork(inherited, arguments).environment(proxies.routeFor(URI.create(serverUrl)),
-            certificateFile.get());
+        return new ScannerNetwork(inherited, arguments).environment(ask(URI.create(serverUrl)), certificateFile.get());
     }
 
     /** Asks the settings, and refuses a proxy that would silently be passed by. */
     ProxyRoute routeFor(URI uri) throws ConnectionException
     {
-        ProxyRoute route = proxies.routeFor(uri);
+        ProxyRoute route = ask(uri);
         if (route.type() == ProxyRoute.Type.SOCKS)
         {
             throw new ConnectionException(FailureKind.PROXY_SOCKS, route.address(),
                 "SOCKS proxy " + route.address() + " for " + uri.getHost(), null); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return route;
+    }
+
+    /** Settings that cannot be used must not lead past the proxy the user wants. */
+    private ProxyRoute ask(URI uri) throws ConnectionException
+    {
+        ProxyRoute route;
+        try
+        {
+            route = proxies.routeFor(uri);
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            // Only the type: the message and the stack trace may quote an address with a password.
+            throw new ConnectionException(FailureKind.PROXY_SETTINGS, "", //$NON-NLS-1$
+                "Cannot read the proxy settings: " + e.getClass().getName(), null); //$NON-NLS-1$
+        }
+        if (route.host().indexOf('@') >= 0)
+        {
+            throw new ConnectionException(FailureKind.PROXY_ADDRESS, "", //$NON-NLS-1$
+                "The proxy host contains the character @", null); //$NON-NLS-1$
         }
         return route;
     }

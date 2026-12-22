@@ -60,6 +60,8 @@ public final class ServerFailureMessages
             case PROXY_SCHEME -> bind(Messages.ServerFailure_ProxyScheme, " %s", subject); //$NON-NLS-1$
             case PROXY_REFUSED -> bind(Messages.ServerFailure_ProxyRefused, " %s", subject); //$NON-NLS-1$
             case PROXY_SOCKS -> bind(Messages.ServerFailure_ProxySocks, " %s", subject); //$NON-NLS-1$
+            case PROXY_ADDRESS -> Messages.ServerFailure_ProxyAddress;
+            case PROXY_SETTINGS -> Messages.ServerFailure_ProxySettings;
             case CERTIFICATE_ISSUER -> bind(Messages.ServerFailure_CertificateIssuer, " \"%s\"", subject); //$NON-NLS-1$
             case CERTIFICATE_EXPIRED -> bind(Messages.ServerFailure_CertificateExpired, " (%s)", subject); //$NON-NLS-1$
             case CERTIFICATE_NOT_YET_VALID ->

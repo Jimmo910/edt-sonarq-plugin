@@ -65,7 +65,9 @@ public class NetworkTest
 
     private final AtomicReference<String> certificateFile = new AtomicReference<>("");
 
-    private final Network network = new Network(_ -> route.get(), certificateFile::get, TestCertificates::system);
+    private final AtomicReference<RuntimeException> settingsFailure = new AtomicReference<>();
+
+    private final Network network = new Network(_ -> settings(), certificateFile::get, TestCertificates::system);
 
     private final HttpClient client = network.newHttpClient(Duration.ofSeconds(10), HttpClient.Redirect.NORMAL);
 
@@ -88,6 +90,15 @@ public class NetworkTest
         client.shutdownNow();
         proxy.close();
         server.close();
+    }
+
+    private ProxyRoute settings()
+    {
+        if (settingsFailure.get() != null)
+        {
+            throw settingsFailure.get();
+        }
+        return route.get();
     }
 
     private String get(String address) throws IOException, InterruptedException
@@ -201,6 +212,30 @@ public class NetworkTest
     {
         route.set(new ProxyRoute(ProxyRoute.Type.SOCKS, "127.0.0.1", 1080, "", ""));
         assertBothFail(FailureKind.PROXY_SOCKS, server.url() + "/hello");
+        assertTrue(server.requests().isEmpty());
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void aProxyHostWithAPasswordIsRefused()
+    {
+        for (ProxyRoute.Type type : new ProxyRoute.Type[] { ProxyRoute.Type.HTTP, ProxyRoute.Type.SOCKS })
+        {
+            route.set(new ProxyRoute(type, "somebody:" + PASSWORD + "@127.0.0.1", proxy.port(), "", ""));
+            ConnectionException failure = assertBothFail(FailureKind.PROXY_ADDRESS, server.url() + "/hello");
+            assertFalse(failure.getMessage(), failure.getMessage().contains("somebody"));
+            assertEquals("", failure.subject());
+            assertEquals(type + " 127.0.0.1:" + proxy.port(), route.get().toString());
+        }
+        assertTrue(proxy.requests().isEmpty());
+        assertTrue(server.requests().isEmpty());
+    }
+
+    /** A direct connection could go past the proxy the user wants. */
+    @Test(timeout = TIMEOUT)
+    public void withoutTheProxySettingsNothingIsSent()
+    {
+        settingsFailure.set(new IllegalStateException(PASSWORD));
+        assertBothFail(FailureKind.PROXY_SETTINGS, server.url() + "/hello");
         assertTrue(server.requests().isEmpty());
     }
 

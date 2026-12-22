@@ -8,10 +8,12 @@ package ru.jimmo.edt.sonarq.ui.settings;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.net.proxy.IProxyData;
@@ -41,6 +43,12 @@ public class EclipseProxySettingsTest
             }));
     }
 
+    private static IProxyService withoutAProxy(AtomicInteger calls)
+    {
+        return answering(IProxyService.class,
+            Map.of("select", new IProxyData[0], "getProxyDataForHost", new IProxyData[0]), calls);
+    }
+
     private static IProxyData data(Map<String, Object> answers)
     {
         return answering(IProxyData.class, answers, new AtomicInteger());
@@ -66,7 +74,7 @@ public class EclipseProxySettingsTest
     public void anAnswerToAnInterruptedThreadIsNotKept()
     {
         AtomicInteger calls = new AtomicInteger();
-        IProxyService service = answering(IProxyService.class, Map.of("select", new IProxyData[0]), calls);
+        IProxyService service = withoutAProxy(calls);
         EclipseProxySettings settings = new EclipseProxySettings(() -> service);
         Thread.currentThread().interrupt();
         try
@@ -82,13 +90,22 @@ public class EclipseProxySettingsTest
     }
 
     @Test
-    public void withoutTheServiceOrWithABrokenOneTheWayIsDirect()
+    public void onlyWithoutTheServiceTheWayIsDirect()
     {
         assertEquals(ProxyRoute.DIRECT, new EclipseProxySettings(() -> null).routeFor(SERVER));
-        assertEquals(ProxyRoute.DIRECT, new EclipseProxySettings(() ->
+        AtomicBoolean broken = new AtomicBoolean(true);
+        IProxyService service = withoutAProxy(new AtomicInteger());
+        EclipseProxySettings settings = new EclipseProxySettings(() ->
         {
-            throw new IllegalStateException("broken");
-        }).routeFor(SERVER));
+            if (broken.get())
+            {
+                throw new IllegalStateException("broken");
+            }
+            return service;
+        });
+        assertThrows(IllegalStateException.class, () -> settings.routeFor(SERVER));
+        broken.set(false);
+        assertEquals("a failure is not kept", ProxyRoute.DIRECT, settings.routeFor(SERVER));
     }
 
     private static void set(IProxyService service, String type, String host, int port) throws Exception

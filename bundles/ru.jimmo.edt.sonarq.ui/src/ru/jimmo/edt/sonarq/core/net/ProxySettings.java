@@ -18,6 +18,7 @@ public interface ProxySettings
      *
      * @param uri the address, not {@code null}
      * @return the way, never {@code null}
+     * @throws RuntimeException if the settings cannot be read; nothing is sent then
      */
     ProxyRoute routeFor(URI uri);
 }

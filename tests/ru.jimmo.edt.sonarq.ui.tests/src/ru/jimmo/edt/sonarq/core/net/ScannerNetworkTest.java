@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.net;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -30,6 +31,7 @@ import ru.jimmo.edt.sonarq.core.analysis.ScannerCommandBuilder;
 import ru.jimmo.edt.sonarq.core.analysis.ScannerLaunch;
 import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
+import ru.jimmo.edt.sonarq.ui.Messages;
 
 /** Tests for {@link ScannerNetwork}. */
 public class ScannerNetworkTest
@@ -109,7 +111,7 @@ public class ScannerNetworkTest
         }
     }
 
-    private ScannerLaunch launch(Path workDir)
+    private ScannerLaunch launch(Path workDir) throws IOException
     {
         return ScannerCommandBuilder.build(Path.of("sonar-scanner"),
             SonarConnection.of("https://sonar.example.com", "token", 30), "key", "main", folder, "src", workDir, null);
@@ -129,8 +131,29 @@ public class ScannerNetworkTest
             .containsKey("SONAR_SCANNER_TRUSTSTORE_PATH"));
     }
 
+    /** The scanner would connect past the proxy. */
     @Test
-    public void thePasswordIsNotOnTheCommandLine()
+    public void withoutUsableProxySettingsTheScannerIsNotStarted()
+    {
+        Network.use(new Network(_ ->
+        {
+            throw new IllegalStateException("pr0xy-s3cret");
+        }, () -> "", Set::of));
+        assertNotLaunched(Messages.ServerFailure_ProxySettings);
+        Network.use(new Network(_ -> new ProxyRoute(ProxyRoute.Type.HTTP, "user:pr0xy-s3cret@proxy.example.com", 3128,
+            "", ""), () -> "", Set::of));
+        assertNotLaunched(Messages.ServerFailure_ProxyAddress);
+    }
+
+    private void assertNotLaunched(String reason)
+    {
+        String text = assertThrows(IOException.class, () -> launch(folder.resolve("work"))).getMessage();
+        assertTrue(text, text.startsWith(reason));
+        assertFalse(text, text.contains("pr0xy-s3cret"));
+    }
+
+    @Test
+    public void thePasswordIsNotOnTheCommandLine() throws IOException
     {
         Network.use(new Network(_ -> PROXY, () -> "", Set::of));
         ScannerLaunch launch = launch(folder.resolve("work"));

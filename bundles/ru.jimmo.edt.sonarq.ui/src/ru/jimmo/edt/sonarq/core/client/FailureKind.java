@@ -35,6 +35,10 @@ public enum FailureKind
     PROXY_REFUSED,
     /** The settings name a SOCKS proxy, which the client cannot use. */
     PROXY_SOCKS,
+    /** The proxy host of the settings carries a user name or a password, which would leak with the address. */
+    PROXY_ADDRESS,
+    /** The proxy settings cannot be read, so it is not known whether a direct connection is allowed. */
+    PROXY_SETTINGS,
     /** The certificate of the server comes from an issuer nobody here trusts. */
     CERTIFICATE_ISSUER,
     /** The certificate of the server has expired. */
