@@ -261,6 +261,11 @@ public final class ProjectSession
     {
         post(() ->
         {
+            // Decided now: the check may have ended when the surroundings are read, and another one would follow it.
+            if (binding.kind() == BindingState.Kind.WITHOUT_SERVER && check.isRunning())
+            {
+                return;
+            }
             active = true;
             refreshNow = true;
             readSurroundings();
