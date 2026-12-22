@@ -61,6 +61,12 @@ public class LspConnectionTest
             }
 
             @Override
+            public void progressCreated(JsonElement token)
+            {
+                notifications.add("created " + token);
+            }
+
+            @Override
             public void connectionClosed()
             {
                 ends.incrementAndGet();
@@ -144,6 +150,54 @@ public class LspConnectionTest
     }
 
     @Test(timeout = TIMEOUT)
+    public void malformedAnswerFailsItsRequest() throws Exception
+    {
+        for (String member : List.of("\"error\":{\"code\":\"x\",\"message\":\"no\"}", "\"error\":{\"code\":1.5}",
+            "\"error\":{\"code\":[]}", "\"error\":{}", "\"error\":7", "\"other\":1"))
+        {
+            CompletableFuture<JsonElement> pending = connection.request("a", null, LONG);
+            int id = receive().get("id").getAsInt();
+            send("{\"id\":" + id + "," + member + "}");
+            assertTrue(member, failure(pending) instanceof LspResponseException);
+        }
+        CompletableFuture<JsonElement> next = connection.request("b", null, LONG);
+        send("{\"id\":" + receive().get("id") + ",\"error\":null,\"result\":3}");
+        assertEquals("the connection goes on", 3, next.get().getAsInt());
+    }
+
+    /** The first id is 1 modulo 2^32, so a truncated one would answer the request. */
+    @Test(timeout = TIMEOUT)
+    public void endsOnIdOutOfRange() throws Exception
+    {
+        endsOnId("4294967297");
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void endsOnFractionalId() throws Exception
+    {
+        endsOnId("1.5");
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void endsOnIdOfAnotherType() throws Exception
+    {
+        endsOnId("{}");
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void endsOnAnswerWithoutId() throws Exception
+    {
+        endsOnId("null");
+    }
+
+    private void endsOnId(String id) throws Exception
+    {
+        CompletableFuture<JsonElement> pending = connection.request("a", null, LONG);
+        send("{\"id\":" + id + ",\"result\":1}");
+        assertEquals(LspClosedException.Reason.PROTOCOL_ERROR, endAfter(pending));
+    }
+
+    @Test(timeout = TIMEOUT)
     public void answersRequestsOfTheServer() throws Exception
     {
         send("{\"id\":5,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}");
@@ -152,11 +206,13 @@ public class LspConnectionTest
         assertEquals("{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"result\":null}", receive().toString());
         send("{\"id\":6,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":1}}");
         assertTrue(receive().get("result").isJsonNull());
+        assertEquals(List.of("created 1"), notifications);
         send("{\"id\":7,\"method\":\"custom/unknown\"}");
         assertEquals(LspConnection.METHOD_NOT_FOUND,
             receive().getAsJsonObject("error").get("code").getAsInt());
         send("{\"method\":\"$/progress\",\"params\":{\"token\":1}}");
-        FakeServer.await("the notification", () -> notifications.equals(List.of("$/progress{\"token\":1}")));
+        FakeServer.await("the notification",
+            () -> notifications.equals(List.of("created 1", "$/progress{\"token\":1}")));
     }
 
     @Test(timeout = TIMEOUT)

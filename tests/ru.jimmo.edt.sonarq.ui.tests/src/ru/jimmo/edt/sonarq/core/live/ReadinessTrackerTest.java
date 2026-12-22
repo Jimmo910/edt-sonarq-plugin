@@ -7,6 +7,8 @@
 package ru.jimmo.edt.sonarq.core.live;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.time.Duration;
 
@@ -33,6 +35,31 @@ public class ReadinessTrackerTest
         assertEquals(ReadinessTracker.UNKNOWN, tracker.remainingNanos(1000L));
         tracker.progress("a", "end", 1000L);
         assertEquals(100L, tracker.remainingNanos(1000L));
+    }
+
+    @Test
+    public void announcedIndicatorIsAwaited()
+    {
+        tracker.created("a", 1L);
+        assertEquals(ReadinessTracker.UNKNOWN, tracker.remainingNanos(1000L));
+        tracker.progress("a", "begin", 1000L);
+        assertEquals(ReadinessTracker.UNKNOWN, tracker.remainingNanos(2000L));
+        tracker.progress("a", "end", 2000L);
+        assertEquals(100L, tracker.remainingNanos(2000L));
+    }
+
+    @Test
+    public void lateIndicatorRefutesSilenceOnly()
+    {
+        assertEquals(0L, tracker.remainingNanos(100L));
+        assertFalse(tracker.refuted());
+        tracker.created("a", 200L);
+        assertTrue(tracker.refuted());
+        tracker.progress("a", "report", 201L);
+        tracker.progress("a", "end", 202L);
+        assertFalse(tracker.refuted());
+        tracker.progress("b", "begin", 300L);
+        assertFalse("the workspace has been read", tracker.refuted());
     }
 
     @Test

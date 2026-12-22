@@ -12,7 +12,10 @@ public enum LiveEngineState
     /** No server process. */
     STOPPED,
 
-    /** The server is being started, or waits for the next attempt after a crash. Requests are queued. */
+    /**
+     * The server is being started, or waits for the next attempt after a crash. Requests are queued. A
+     * {@link #READY} server comes back here when it begins to read the workspace later than expected.
+     */
     STARTING,
 
     /** The server has read the workspace and answers requests. */

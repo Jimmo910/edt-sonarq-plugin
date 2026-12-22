@@ -11,6 +11,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -29,6 +30,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 
 /**
  * The client side of a JSON-RPC 2.0 conversation in the framing of the Language Server Protocol.
@@ -40,7 +42,7 @@ import com.google.gson.JsonParser;
  *
  * <p>The server's log may reach its standard output before the client is connected. Lines outside a message
  * are therefore skipped, up to {@value #MAX_NOISE_BYTES} bytes between two messages. A malformed or oversized
- * message ends the connection.
+ * message ends the connection; an answer that only lacks a proper result or error fails its request.
  */
 final class LspConnection implements Closeable
 {
@@ -66,11 +68,13 @@ final class LspConnection implements Closeable
     private static final String ITEMS = "items"; //$NON-NLS-1$
     private static final String CONTENT_LENGTH = "content-length"; //$NON-NLS-1$
     private static final String CONTENT_TYPE = "content-type"; //$NON-NLS-1$
+    private static final String TOKEN = "token"; //$NON-NLS-1$
+    private static final String CREATE_PROGRESS = "window/workDoneProgress/create"; //$NON-NLS-1$
     private static final String EMPTY = ""; //$NON-NLS-1$
 
     /** Requests of the server that need no action here and are answered with {@code null}. */
     private static final List<String> ACKNOWLEDGED_REQUESTS = List.of("client/registerCapability", //$NON-NLS-1$
-        "client/unregisterCapability", "window/workDoneProgress/create", //$NON-NLS-1$ //$NON-NLS-2$
+        "client/unregisterCapability", CREATE_PROGRESS, //$NON-NLS-1$
         "window/showMessageRequest", "workspace/workspaceFolders", //$NON-NLS-1$ //$NON-NLS-2$
         "workspace/diagnostic/refresh"); //$NON-NLS-1$
 
@@ -385,8 +389,15 @@ final class LspConnection implements Closeable
     {
         if (!line.isEmpty())
         {
-            noise.append(line).append('\n');
-            noise.delete(0, Math.max(0, noise.length() - KEPT_NOISE_CHARS));
+            synchronized (noise)
+            {
+                noise.append(line).append('\n');
+                if (noise.length() > KEPT_NOISE_CHARS)
+                {
+                    // Whole lines only: the rest of a cut one could not be recognised as a secret.
+                    noise.delete(0, noise.indexOf("\n", noise.length() - KEPT_NOISE_CHARS - 1) + 1); //$NON-NLS-1$
+                }
+            }
         }
     }
 
@@ -422,7 +433,7 @@ final class LspConnection implements Closeable
         return new String(line, 0, length, StandardCharsets.UTF_8);
     }
 
-    private void dispatch(JsonObject message)
+    private void dispatch(JsonObject message) throws LspClosedException
     {
         JsonElement id = message.get(ID);
         boolean hasId = id != null && !id.isJsonNull();
@@ -440,30 +451,98 @@ final class LspConnection implements Closeable
                 listener.notificationReceived(method, object);
             }
         }
-        else if (hasId)
+        else
         {
-            CompletableFuture<JsonElement> answer = pending.remove(Integer.valueOf(id.getAsInt()));
+            Integer request = requestId(id);
+            CompletableFuture<JsonElement> answer = pending.get(request);
             if (answer != null)
             {
-                complete(answer, message);
+                complete(request, answer, message);
             }
         }
     }
 
-    private static void complete(CompletableFuture<JsonElement> answer, JsonObject message)
+    /**
+     * Reads the id of an answer. Without a usable one nobody can tell which request the server has finished.
+     *
+     * @param id the {@code id} member, may be {@code null}
+     * @return the id, never {@code null}
+     * @throws LspClosedException if it is not an integer this side could have sent
+     */
+    private static Integer requestId(JsonElement id) throws LspClosedException
+    {
+        try
+        {
+            if (id instanceof JsonPrimitive number && number.isNumber())
+            {
+                return Integer.valueOf(exactInt(number));
+            }
+        }
+        catch (ArithmeticException | NumberFormatException e)
+        {
+            // Falls through to the same failure as an id of another type.
+        }
+        throw new LspClosedException(LspClosedException.Reason.PROTOCOL_ERROR,
+            "an answer without a usable id"); //$NON-NLS-1$
+    }
+
+    /**
+     * Reads an integer without the silent truncation of {@link JsonElement#getAsInt()}.
+     *
+     * @param number the number, not {@code null}
+     * @return the value
+     */
+    private static int exactInt(JsonPrimitive number)
+    {
+        return new BigDecimal(number.getAsString()).intValueExact();
+    }
+
+    private void complete(Integer id, CompletableFuture<JsonElement> answer, JsonObject message)
     {
         JsonElement error = message.get(ERROR);
-        if (error != null && error.isJsonObject())
-        {
-            JsonElement code = error.getAsJsonObject().get(CODE);
-            JsonElement text = error.getAsJsonObject().get(MESSAGE);
-            answer.completeExceptionally(new LspResponseException(
-                code != null && code.isJsonPrimitive() ? code.getAsInt() : 0,
-                text != null && text.isJsonPrimitive() ? text.getAsString() : EMPTY));
-            return;
-        }
         JsonElement result = message.get(RESULT);
-        answer.complete(result != null ? result : JsonNull.INSTANCE);
+        LspResponseException failure = null;
+        if (error != null && !error.isJsonNull())
+        {
+            failure = failure(error);
+        }
+        else if (result == null)
+        {
+            failure = malformed("neither a result nor an error"); //$NON-NLS-1$
+        }
+        // Not pending any more by the time it completes, see withdraw().
+        pending.remove(id);
+        if (failure != null)
+        {
+            answer.completeExceptionally(failure);
+        }
+        else
+        {
+            answer.complete(result);
+        }
+    }
+
+    private static LspResponseException failure(JsonElement error)
+    {
+        try
+        {
+            if (error instanceof JsonObject object && object.get(CODE) instanceof JsonPrimitive code)
+            {
+                JsonElement text = object.get(MESSAGE);
+                return new LspResponseException(exactInt(code),
+                    text != null && text.isJsonPrimitive() ? text.getAsString() : EMPTY);
+            }
+        }
+        catch (ArithmeticException | NumberFormatException e)
+        {
+            // Falls through to the same failure as an absent code.
+        }
+        return malformed("an error without a proper code"); //$NON-NLS-1$
+    }
+
+    private static LspResponseException malformed(String what)
+    {
+        return new LspResponseException(0, "Malformed answer: " + what); //$NON-NLS-1$
     }
 
     /**
@@ -492,6 +571,11 @@ final class LspConnection implements Closeable
         }
         else if (ACKNOWLEDGED_REQUESTS.contains(method))
         {
+            JsonElement token = params.get(TOKEN);
+            if (CREATE_PROGRESS.equals(method) && token != null)
+            {
+                listener.progressCreated(token);
+            }
             reply.add(RESULT, JsonNull.INSTANCE);
         }
         else

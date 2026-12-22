@@ -33,7 +33,7 @@ public record LiveResult(String modulePath, Status status, List<LiveDiagnostic> 
         /** The text has a syntax error: findings may be missing, so no issue may be removed because of them. */
         PARSE_ERROR,
 
-        /** A newer request for the same module took the place of this one before it began. */
+        /** A newer request for the same module took the place of this one while it was waiting. */
         SUPERSEDED,
 
         /** The server answered with an error or an unusable report. */

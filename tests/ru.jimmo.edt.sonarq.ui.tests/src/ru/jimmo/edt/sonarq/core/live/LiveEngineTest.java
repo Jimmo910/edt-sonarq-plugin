@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,11 +21,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import com.google.gson.JsonElement;
 
 import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
@@ -78,11 +83,17 @@ public class LiveEngineTest
 
     private LiveEngine create(String mode, LiveTimings timings, int heapMb) throws IOException
     {
+        return create(server.command(mode), timings, heapMb, DiagnosticReport::parse);
+    }
+
+    private LiveEngine create(List<String> command, LiveTimings timings, int heapMb,
+        BiFunction<JsonElement, LiveConfiguration, DiagnosticReport> parser) throws IOException
+    {
         LiveConfiguration configuration = LiveConfiguration.of("{}", Map.of(MAGIC, SonarSeverity.BLOCKER),
             Set.of(MAGIC, LENGTH), Set.of(), Set.of("bsl-language-server:MissingCommonModuleMethod",
                 "bsl-language-server:ParseError"));
-        engine = new LiveEngine(new LiveEngineSettings(server.command(mode), mirror, configuration,
-            configuration.write(folder.resolve("configuration")), heapMb, timings));
+        engine = new LiveEngine(new LiveEngineSettings(command, mirror, configuration,
+            configuration.write(folder.resolve("configuration")), heapMb, timings), parser);
         engine.addListener((state, failure) -> states.add(state));
         return engine;
     }
@@ -166,6 +177,123 @@ public class LiveEngineTest
     }
 
     @Test(timeout = TIMEOUT)
+    public void announcedProgressIsAwaited() throws Exception
+    {
+        create("announced").start();
+        assertEquals(LiveResult.Status.COMPLETE, get(engine.analyze(MODULE, "MARK")).status());
+        List<String> log = server.log();
+        assertTrue(log.toString(), log.contains("populated"));
+        assertTrue(log.toString(), log.indexOf("populated") < log.indexOf("text MARK"));
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void repeatsRequestWhenTheWorkspaceIsReadLate() throws Exception
+    {
+        create("late").start();
+        LiveResult result = get(engine.analyze(MODULE, "MARK LATE"));
+
+        assertEquals(LiveResult.Status.COMPLETE, result.status());
+        assertEquals("not the report made before the workspace was read", 1, result.diagnostics().size());
+        List<String> log = server.log();
+        assertEquals(2L, server.count("text MARK LATE"));
+        assertTrue(log.toString(), log.indexOf("populated") < log.lastIndexOf("text MARK LATE"));
+        FakeServer.await("both starts", () -> states.equals(List.of(LiveEngineState.STARTING,
+            LiveEngineState.READY, LiveEngineState.STARTING, LiveEngineState.READY)));
+        assertEquals("the same process", 1L, server.count("pid "));
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void forgetsOldResultsWhenTheWorkspaceIsReadLate() throws Exception
+    {
+        create("late").start();
+        LivePairResult pair = get(engine.analyzePair(MODULE, "MARK", "MARK LATE"));
+
+        assertTrue(pair.complete());
+        assertEquals("not the remembered empty report", 1, pair.before().diagnostics().size());
+        assertEquals(1, pair.after().diagnostics().size());
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void progressOfEveryRequestDoesNotBlockTheResults() throws Exception
+    {
+        create("chatty").start();
+        assertEquals(LiveResult.Status.COMPLETE, get(engine.analyze(MODULE, "MARK")).status());
+        assertEquals(LiveResult.Status.COMPLETE, get(engine.analyze(MODULE, "LONG")).status());
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void endsChildrenOfCrashedServer() throws Exception
+    {
+        create("heir").start();
+        awaitState(LiveEngineState.READY);
+        List<Long> first = server.pids();
+        assertEquals(2, first.size());
+
+        // The child holds the streams of the server, so that the end of the output alone would not come.
+        LiveResult result = get(engine.analyze(MODULE, "CRASH"));
+        assertEquals(LiveFailure.Reason.CRASHED, result.failure().reason());
+        FakeServer.await("the end of the child", () -> !FakeServer.anyAlive(first));
+    }
+
+    /** The first session is still busy with an answer when it is given up and another one has begun. */
+    @Test(timeout = TIMEOUT)
+    public void resultOfStoppedSessionIsDropped() throws Exception
+    {
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        create(server.command("normal"), timings(LONG, LONG, LONG), 256, (report, configuration) ->
+        {
+            if (parsing.getCount() > 0L)
+            {
+                parsing.countDown();
+                awaitUninterrupted(released);
+            }
+            return DiagnosticReport.parse(report, configuration);
+        }).start();
+        CompletableFuture<LivePairResult> stopped = engine.analyzePair(MODULE, "MARK", "новый");
+        parsing.await();
+        engine.stop(Duration.ZERO);
+        engine.start();
+        awaitState(LiveEngineState.READY);
+        released.countDown();
+        FakeServer.await("the end of the first worker", () -> workers() == 1L);
+
+        assertEquals(LiveResult.Status.ENGINE_STOPPED, get(stopped).before().status());
+        assertTrue(get(engine.analyzePair(MODULE, "MARK", "новый")).complete());
+        assertEquals("the result of the first session is not remembered", 2L, server.count("text MARK"));
+        assertEquals(LiveEngineState.READY, engine.state());
+    }
+
+    private static void awaitUninterrupted(CountDownLatch latch)
+    {
+        try
+        {
+            latch.await();
+        }
+        catch (InterruptedException e)
+        {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static long workers()
+    {
+        return Thread.getAllStackTraces().keySet().stream()
+            .filter(thread -> thread.getName().equals("sonarq-live-engine")).count();
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void startsLauncherWithSpacesAndCyrillicInItsPath() throws Exception
+    {
+        assumeTrue("a shell script is used", folder.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Path launcher = folder.resolve("Мои программы/сервер языка/запуск сервера");
+        server.createLauncher(launcher, "normal");
+        mirror = Files.createDirectories(folder.resolve("Рабочая область/зеркало 1"));
+        create(List.of(launcher.toString()), timings(LONG, LONG, LONG), 256, DiagnosticReport::parse).start();
+        assertEquals(LiveResult.Status.COMPLETE, get(engine.analyze(MODULE, "MARK")).status());
+    }
+
+    @Test(timeout = TIMEOUT)
     public void toleratesLogLinesBeforeTheFirstMessage() throws Exception
     {
         create("noise").start();
@@ -211,6 +339,7 @@ public class LiveEngineTest
         assertEquals(LiveFailure.Reason.CRASHED, failure.reason());
         assertEquals(Integer.valueOf(FakeLanguageServer.CRASH_EXIT), failure.exitCode());
         assertTrue(failure.detail().contains("cannot start"));
+        assertFalse("the echo of the options", failure.detail().contains("_JAVA_OPTIONS"));
         assertEquals("the first start and two restarts", 3L, server.count("pid "));
         assertEquals(LiveResult.Status.ENGINE_FAILED, get(engine.analyze(MODULE, "MARK")).status());
 
@@ -398,6 +527,61 @@ public class LiveEngineTest
         });
         engine.start();
         FakeServer.await("the stop from the listener", () -> states.contains(LiveEngineState.STOPPED));
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void listenerMayCloseTheEngineInAnyState() throws Exception
+    {
+        for (LiveEngineState trigger : List.of(LiveEngineState.STARTING, LiveEngineState.READY))
+        {
+            states.clear();
+            create("normal");
+            LiveEngine closing = engine;
+            CountDownLatch returned = new CountDownLatch(1);
+            closing.addListener((state, failure) ->
+            {
+                if (state == trigger)
+                {
+                    closing.close();
+                    returned.countDown();
+                }
+            });
+            closing.start();
+            assertTrue(trigger.toString(), returned.await(60, TimeUnit.SECONDS));
+            FakeServer.await("the last notification", () -> states.contains(LiveEngineState.STOPPED));
+            assertEquals(LiveEngineState.STOPPED, closing.state());
+        }
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void listenerMayCloseTheFailedEngine() throws Exception
+    {
+        CountDownLatch returned = new CountDownLatch(1);
+        create("refuse").addListener((state, failure) ->
+        {
+            if (state == LiveEngineState.FAILED)
+            {
+                engine.close();
+                returned.countDown();
+            }
+        });
+        engine.start();
+        assertTrue(returned.await(60, TimeUnit.SECONDS));
+        assertEquals(LiveEngineState.STOPPED, engine.state());
+    }
+
+    @Test(timeout = TIMEOUT)
+    public void resultCallbackMayCloseTheEngine() throws Exception
+    {
+        create("normal").start();
+        CompletableFuture<Void> closed = engine.analyze(MODULE, "MARK").thenRun(engine::close);
+        CompletableFuture<LiveResult> hanging = engine.analyze("Other/Module.bsl", "HANG");
+        // Runs because of the first close and closes once more while that one may still be waiting.
+        CompletableFuture<Void> closedAgain = hanging.thenRun(engine::close);
+        get(closed);
+        get(closedAgain);
+        assertEquals(LiveResult.Status.ENGINE_STOPPED, get(hanging).status());
+        assertEquals(LiveEngineState.STOPPED, engine.state());
     }
 
     @Test(timeout = TIMEOUT)

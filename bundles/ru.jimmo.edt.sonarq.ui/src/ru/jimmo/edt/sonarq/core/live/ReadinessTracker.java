@@ -18,13 +18,14 @@ import java.util.Set;
  * messages depend on the language and the version. What is used instead is the shape of the progress: the
  * indicator of the context reports a step for every file, the others only begin and end. So the server is ready
  * soon after an indicator with steps has ended and no other is running. If no such indicator comes (an empty
- * configuration, a server without progress), it is ready after a longer silence without running indicators.
+ * configuration, a server without progress), it is ready after a longer silence without running indicators. That
+ * is only a guess, which an indicator started later refutes, see {@link #refuted()}.
  *
  * <p>Not thread-safe; the owner guards it.
  */
 final class ReadinessTracker
 {
-    /** The answer of {@link #remainingNanos(long)} while an indicator is running. */
+    /** The answer of {@link #remainingNanos(long)} while an indicator is announced or running. */
     static final long UNKNOWN = Long.MAX_VALUE;
 
     private final long settleNanos;
@@ -59,6 +60,28 @@ final class ReadinessTracker
     }
 
     /**
+     * Records that the server has announced an indicator, which counts as running from now on.
+     *
+     * @param token the indicator, not {@code null}
+     * @param now the current {@link System#nanoTime()}
+     */
+    void created(String token, long now)
+    {
+        activity(now);
+        running.add(token);
+    }
+
+    /**
+     * Tells whether readiness concluded from silence was premature.
+     *
+     * @return {@code true} if an indicator is running and none with steps has ended yet
+     */
+    boolean refuted()
+    {
+        return !steppedEnded && !running.isEmpty();
+    }
+
+    /**
      * Records a progress message.
      *
      * @param token the indicator it belongs to, not {@code null}
@@ -90,7 +113,7 @@ final class ReadinessTracker
      * How long to wait for readiness if nothing else happens.
      *
      * @param now the current {@link System#nanoTime()}
-     * @return {@code 0} when ready, {@link #UNKNOWN} while an indicator is running
+     * @return {@code 0} when ready, {@link #UNKNOWN} while an indicator is announced or running
      */
     long remainingNanos(long now)
     {

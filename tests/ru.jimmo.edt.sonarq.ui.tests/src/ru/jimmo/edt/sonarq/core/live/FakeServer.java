@@ -11,8 +11,10 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 
 /** Installs {@link FakeLanguageServer} into a folder and reads the log it writes. */
 final class FakeServer
@@ -39,6 +41,20 @@ final class FakeServer
     List<String> command(String mode)
     {
         return List.of(java(), "-cp", classes.toString(), FakeLanguageServer.class.getName(), mode, log.toString());
+    }
+
+    /**
+     * Makes a launcher script, as the server has when it is installed.
+     *
+     * @param file the script, not {@code null}
+     * @param mode the behaviour of the server, not {@code null}
+     */
+    void createLauncher(Path file, String mode) throws IOException
+    {
+        String command = command(mode).stream().map(part -> '"' + part + '"').collect(Collectors.joining(" "));
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "#!/bin/sh\n" + command + " \"$@\"\n", StandardCharsets.UTF_8);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwx------"));
     }
 
     static String java()
@@ -73,7 +89,12 @@ final class FakeServer
 
     boolean anyAlive()
     {
-        return pids().stream().anyMatch(
+        return anyAlive(pids());
+    }
+
+    static boolean anyAlive(List<Long> pids)
+    {
+        return pids.stream().anyMatch(
             pid -> ProcessHandle.of(pid.longValue()).map(ProcessHandle::isAlive).orElse(Boolean.FALSE).booleanValue());
     }
 

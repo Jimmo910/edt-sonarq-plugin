@@ -25,7 +25,8 @@ import java.util.regex.Pattern;
  * <p>It has to stay one class file without dependencies: only this file is copied to its class path. The first
  * argument is the behaviour at the start, the second the file to log to. Words in the analysed text choose the
  * answer: {@code MARK}, {@code LONG}, {@code MISSING} and {@code PARSE} are findings on their line,
- * {@code HANG}, {@code CRASH}, {@code BROKEN} and {@code ERROR} are failures.
+ * {@code HANG}, {@code CRASH}, {@code BROKEN} and {@code ERROR} are failures. In the mode {@code late} the word
+ * {@code LATE} makes the server begin to read the workspace, and the reports are empty until it has done so.
  */
 public final class FakeLanguageServer
 {
@@ -40,6 +41,8 @@ public final class FakeLanguageServer
 
     private static PrintStream out;
     private static Path log;
+    private static String mode;
+    private static boolean populated;
 
     private FakeLanguageServer()
     {
@@ -47,7 +50,7 @@ public final class FakeLanguageServer
 
     public static void main(String[] args) throws Exception
     {
-        String mode = args[0];
+        mode = args[0];
         if ("sleep".equals(mode))
         {
             Thread.sleep(300_000L);
@@ -60,10 +63,16 @@ public final class FakeLanguageServer
         log("options " + System.getenv("_JAVA_OPTIONS"));
         log("configuration " + System.getenv("APP_CONFIGURATION_PATH"));
         log("folder " + Path.of("").toAbsolutePath());
-        if ("child".equals(mode))
+        if ("child".equals(mode) || "heir".equals(mode))
         {
-            Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", System.getProperty("java.class.path"), FakeLanguageServer.class.getName(), "sleep").start();
+            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+            ProcessBuilder builder = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
+                FakeLanguageServer.class.getName(), "sleep");
+            if ("heir".equals(mode))
+            {
+                builder.inheritIO();
+            }
+            Process child = builder.start();
             log("pid " + child.pid());
         }
         if ("garbage".equals(mode))
@@ -80,10 +89,10 @@ public final class FakeLanguageServer
             out.println("12:00 WARN : something was logged before the client was connected");
             out.println();
         }
-        serve(mode);
+        serve();
     }
 
-    private static void serve(String mode) throws Exception
+    private static void serve() throws Exception
     {
         InputStream in = new BufferedInputStream(System.in);
         String text = "";
@@ -105,10 +114,10 @@ public final class FakeLanguageServer
             switch (method)
             {
             case "initialize":
-                initialize(mode, id);
+                initialize(id);
                 break;
             case "initialized":
-                progress(mode);
+                progress();
                 break;
             case "textDocument/didOpen":
             case "textDocument/didChange":
@@ -130,7 +139,7 @@ public final class FakeLanguageServer
         }
     }
 
-    private static void initialize(String mode, String id) throws Exception
+    private static void initialize(String id) throws Exception
     {
         switch (mode)
         {
@@ -162,14 +171,17 @@ public final class FakeLanguageServer
         }
     }
 
-    private static void progress(String mode) throws Exception
+    private static void progress() throws Exception
     {
-        if ("noprogress".equals(mode))
+        if ("noprogress".equals(mode) || "late".equals(mode) || "chatty".equals(mode))
         {
             return;
         }
-        send("{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"window/workDoneProgress/create\","
-            + "\"params\":{\"token\":\"a\"}}");
+        createProgress("a");
+        if ("announced".equals(mode))
+        {
+            Thread.sleep(3000L);
+        }
         sendProgress("a", "begin");
         sendProgress("a", "end");
         sendProgress("b", "begin");
@@ -186,6 +198,12 @@ public final class FakeLanguageServer
         sendProgress("b", "end");
     }
 
+    private static void createProgress(String token) throws IOException
+    {
+        send("{\"jsonrpc\":\"2.0\",\"id\":\"p1\",\"method\":\"window/workDoneProgress/create\","
+            + "\"params\":{\"token\":\"" + token + "\"}}");
+    }
+
     private static void sendProgress(String token, String kind) throws IOException
     {
         send("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"" + token
@@ -194,6 +212,30 @@ public final class FakeLanguageServer
 
     private static void diagnostic(String id, String text) throws IOException
     {
+        if ("chatty".equals(mode))
+        {
+            createProgress("c");
+            sendProgress("c", "begin");
+            sendProgress("c", "end");
+        }
+        if ("late".equals(mode) && !populated)
+        {
+            boolean load = text.contains("LATE");
+            if (load)
+            {
+                createProgress("l");
+                sendProgress("l", "begin");
+            }
+            send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"kind\":\"full\",\"items\":[]}}");
+            if (load)
+            {
+                sendProgress("l", "report");
+                populated = true;
+                log("populated");
+                sendProgress("l", "end");
+            }
+            return;
+        }
         if (text.contains("HANG"))
         {
             return;

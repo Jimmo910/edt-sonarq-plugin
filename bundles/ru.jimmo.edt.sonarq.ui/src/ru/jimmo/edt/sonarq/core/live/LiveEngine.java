@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.Platform;
@@ -38,6 +39,11 @@ import com.google.gson.JsonParseException;
  * idle. An idle engine starts again by itself with the next request; after {@link #stop(Duration)} or a final
  * failure only {@link #start()} does that.
  *
+ * <p>A server that never reports progress is taken for ready after a silence. If it begins to read the workspace
+ * after that, the engine goes back to {@link LiveEngineState#STARTING}, forgets the results computed meanwhile and
+ * repeats the running request. Results already delivered are not recalled: a consumer that sees
+ * {@code STARTING} after {@code READY} has to ask again.
+ *
  * <p>All methods may be called from any thread, and none but {@link #stop(Duration)} and {@link #close()} waits
  * for the server. The mutable state is guarded by one lock, which is never held while a stream is used, a
  * process is ended or foreign code is called. Listeners and results are delivered on threads of their own, so
@@ -49,6 +55,12 @@ public final class LiveEngine implements AutoCloseable
     private static final Duration IDLE_STOP_BUDGET = Duration.ofSeconds(5);
     private static final int MAX_CACHED_RESULTS = 512;
 
+    /**
+     * How many times one server may turn out not to be ready: one that reports progress for every request must not
+     * be waited for again and again.
+     */
+    private static final int MAX_LATE_LOADS = 3;
+
     private static final String TEXT_DOCUMENT = "textDocument"; //$NON-NLS-1$
     private static final String URI = "uri"; //$NON-NLS-1$
     private static final String VERSION = "version"; //$NON-NLS-1$
@@ -57,6 +69,7 @@ public final class LiveEngine implements AutoCloseable
 
     private final LiveEngineSettings settings;
     private final Path root;
+    private final BiFunction<JsonElement, LiveConfiguration, DiagnosticReport> parser;
     private final List<LiveEngineListener> listeners = new CopyOnWriteArrayList<>();
 
     /** Grows over all documents: the server may take a repeated version of a module for an unchanged text. */
@@ -83,7 +96,19 @@ public final class LiveEngine implements AutoCloseable
      */
     public LiveEngine(LiveEngineSettings settings)
     {
+        this(settings, DiagnosticReport::parse);
+    }
+
+    /**
+     * Creates a stopped engine with another parser of the reports.
+     *
+     * @param settings what to run, not {@code null}
+     * @param parser called on the worker thread, without the lock, not {@code null}
+     */
+    LiveEngine(LiveEngineSettings settings, BiFunction<JsonElement, LiveConfiguration, DiagnosticReport> parser)
+    {
         this.settings = settings;
+        this.parser = parser;
         this.root = settings.mirrorRoot().toAbsolutePath().normalize();
     }
 
@@ -188,6 +213,7 @@ public final class LiveEngine implements AutoCloseable
                 if (ending.current != null)
                 {
                     dropped.add(ending.current);
+                    ending.current = null;
                 }
                 changeState(LiveEngineState.STOPPING, null);
                 lock.notifyAll();
@@ -203,16 +229,22 @@ public final class LiveEngine implements AutoCloseable
             awaitStopped(deadline);
             return;
         }
-        ending.end(deadline, wasReady);
-        synchronized (lock)
+        try
         {
-            changeState(LiveEngineState.STOPPED, null);
-            if (startRequested)
+            ending.end(deadline, wasReady);
+        }
+        finally
+        {
+            synchronized (lock)
             {
-                startRequested = false;
-                beginSession();
+                changeState(LiveEngineState.STOPPED, null);
+                if (startRequested)
+                {
+                    startRequested = false;
+                    beginSession();
+                }
+                lock.notifyAll();
             }
-            lock.notifyAll();
         }
     }
 
@@ -227,9 +259,10 @@ public final class LiveEngine implements AutoCloseable
         {
             try
             {
-                while (state == LiveEngineState.STOPPING && deadline - System.nanoTime() > 0L)
+                boolean timeLeft = true;
+                while (timeLeft && state == LiveEngineState.STOPPING)
                 {
-                    waitNanos(deadline - System.nanoTime());
+                    timeLeft = waitUntil(deadline);
                 }
             }
             catch (InterruptedException e)
@@ -431,15 +464,23 @@ public final class LiveEngine implements AutoCloseable
     }
 
     /**
-     * Called with the lock held.
+     * Waits for a change of the guarded state. Called with the lock held. The time left is read once: between two
+     * readings it may run out, and a wait of zero lasts for ever.
      *
-     * @param nanos the longest wait
+     * @param deadline the {@link System#nanoTime()} to wake up at
+     * @return {@code false}, without waiting, if the deadline has passed
      * @throws InterruptedException if the calling thread is interrupted
      */
-    private void waitNanos(long nanos) throws InterruptedException
+    private boolean waitUntil(long deadline) throws InterruptedException
     {
-        // Rounded up: a wait of zero would last for ever.
-        lock.wait(TimeUnit.NANOSECONDS.toMillis(nanos) + 1L);
+        long left = deadline - System.nanoTime();
+        if (left <= 0L)
+        {
+            return false;
+        }
+        // Rounded up, so that a part of a millisecond is not a wait of zero.
+        lock.wait(TimeUnit.NANOSECONDS.toMillis(left) + 1L);
+        return true;
     }
 
     /** One request. */
@@ -494,6 +535,19 @@ public final class LiveEngine implements AutoCloseable
         }
     }
 
+    /** What the worker has to do next. */
+    private enum Next
+    {
+        /** Handle the current request. */
+        REQUEST,
+
+        /** Wait until the workspace is read. */
+        LOADING,
+
+        /** End the idle server. */
+        IDLE
+    }
+
     /** Ends the work of a session after {@link LiveEngine#stop(Duration)}. */
     private static final class StoppedException extends Exception
     {
@@ -505,14 +559,21 @@ public final class LiveEngine implements AutoCloseable
     {
         private final Thread thread = new Thread(this::run, "sonarq-live-engine"); //$NON-NLS-1$
 
+        // Guarded by the engine lock.
+
         /** Set when the engine has given up this session, which must not touch the engine state after that. */
         private boolean stopped;
         private ServerProcess server;
+
+        /** The request being handled. Whoever takes it from here under the lock has to complete it. */
         private Task current;
         private ReadinessTracker readiness;
 
-        // Used by the worker thread only.
+        /** Set by the worker; cleared by the reader of the connection when the workspace is read late. */
         private boolean ready;
+        private int lateLoads;
+
+        // Used by the worker thread only.
         private long readySince;
         private String version = EMPTY;
 
@@ -562,7 +623,7 @@ public final class LiveEngine implements AutoCloseable
                 }
                 else
                 {
-                    if (ready && System.nanoTime() - readySince >= settings.timings().stable().toNanos())
+                    if (isReady() && System.nanoTime() - readySince >= settings.timings().stable().toNanos())
                     {
                         failures = 0;
                     }
@@ -579,12 +640,16 @@ public final class LiveEngine implements AutoCloseable
          */
         private EngineFailureException runServer()
         {
-            ready = false;
             try
             {
                 launch();
-                awaitReady();
-                serve();
+                long deadline = System.nanoTime() + settings.timings().start().toNanos();
+                initialize();
+                awaitWorkspace(deadline);
+                while (!serve())
+                {
+                    awaitWorkspace(System.nanoTime() + settings.timings().start().toNanos());
+                }
                 server.stop(IDLE_STOP_BUDGET, true);
                 return null;
             }
@@ -602,8 +667,9 @@ public final class LiveEngine implements AutoCloseable
             {
                 return explain(e);
             }
-            catch (InterruptedException | RuntimeException e)
+            catch (InterruptedException | RuntimeException | Error e)
             {
+                // Errors too: without the worker nobody would complete the requests or change the state.
                 killServer();
                 return new EngineFailureException(
                     new LiveFailure(LiveFailure.Reason.CRASHED, null, e.toString()), false);
@@ -620,7 +686,7 @@ public final class LiveEngine implements AutoCloseable
                 }
                 LiveFailure cause = server.explain(end);
                 // The same workspace needs the same memory again; a single module may have been the exception.
-                boolean restartable = ready || cause.reason() != LiveFailure.Reason.OUT_OF_MEMORY;
+                boolean restartable = isReady() || cause.reason() != LiveFailure.Reason.OUT_OF_MEMORY;
                 return new EngineFailureException(cause, restartable);
             }
             catch (InterruptedException e)
@@ -647,6 +713,14 @@ public final class LiveEngine implements AutoCloseable
             synchronized (lock)
             {
                 return stopped;
+            }
+        }
+
+        private boolean isReady()
+        {
+            synchronized (lock)
+            {
+                return ready;
             }
         }
 
@@ -729,9 +803,10 @@ public final class LiveEngine implements AutoCloseable
             {
                 try
                 {
-                    while (!stopped && deadline - System.nanoTime() > 0L)
+                    boolean timeLeft = true;
+                    while (timeLeft && !stopped)
                     {
-                        waitNanos(deadline - System.nanoTime());
+                        timeLeft = waitUntil(deadline);
                     }
                 }
                 catch (InterruptedException e)
@@ -746,6 +821,8 @@ public final class LiveEngine implements AutoCloseable
         {
             synchronized (lock)
             {
+                ready = false;
+                lateLoads = 0;
                 checkStopped();
                 server = null;
                 readiness = new ReadinessTracker(settings.timings().settle(), settings.timings().silence(),
@@ -754,7 +831,7 @@ public final class LiveEngine implements AutoCloseable
             ServerProcess process;
             try
             {
-                process = ServerProcess.launch(settings, new Listener(readiness));
+                process = ServerProcess.launch(settings, new Listener(this, readiness));
             }
             catch (IOException e)
             {
@@ -771,14 +848,12 @@ public final class LiveEngine implements AutoCloseable
                 process.kill();
                 throw new StoppedException();
             }
-            process.connection().start();
+            process.start();
         }
 
-        private void awaitReady()
-            throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
+        private void initialize() throws EngineFailureException, LspClosedException, InterruptedException
         {
             Duration limit = settings.timings().start();
-            long deadline = System.nanoTime() + limit.toNanos();
             LspConnection connection = server.connection();
             try
             {
@@ -800,6 +875,18 @@ public final class LiveEngine implements AutoCloseable
                 readiness.activity(System.nanoTime());
             }
             connection.sendNotification("initialized", new JsonObject()); //$NON-NLS-1$
+            server.rememberDescendants();
+        }
+
+        /**
+         * Waits until the server has read the workspace, and makes the engine ready.
+         *
+         * @param deadline the {@link System#nanoTime()} to give up at
+         */
+        private void awaitWorkspace(long deadline)
+            throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
+        {
+            LspConnection connection = server.connection();
             synchronized (lock)
             {
                 long remaining = readiness.remainingNanos(System.nanoTime());
@@ -807,13 +894,14 @@ public final class LiveEngine implements AutoCloseable
                 {
                     checkStopped();
                     checkOpen(connection);
-                    long left = deadline - System.nanoTime();
+                    long now = System.nanoTime();
+                    long left = deadline - now;
                     if (left <= 0L)
                     {
                         throw new EngineFailureException(
                             new LiveFailure(LiveFailure.Reason.START_TIMEOUT, null, server.output()), false);
                     }
-                    waitNanos(Math.min(remaining, left));
+                    waitUntil(now + Math.min(remaining, left));
                     remaining = readiness.remainingNanos(System.nanoTime());
                 }
                 checkStopped();
@@ -824,6 +912,28 @@ public final class LiveEngine implements AutoCloseable
                 cache.clear();
                 changeState(LiveEngineState.READY, null);
             }
+            server.rememberDescendants();
+        }
+
+        /**
+         * Takes readiness back if the server has only now begun to read the workspace. Called by the reader of the
+         * connection, with the lock held, after a progress message.
+         *
+         * @param source the tracker the message was recorded in, not {@code null}
+         * @return the request to the server that has become useless, or {@code null}
+         */
+        private CompletableFuture<JsonElement> reconsider(ReadinessTracker source)
+        {
+            if (stopped || source != readiness || state != LiveEngineState.READY || !source.refuted()
+                || lateLoads >= MAX_LATE_LOADS)
+            {
+                return null;
+            }
+            lateLoads++;
+            ready = false;
+            cache.clear();
+            changeState(LiveEngineState.STARTING, null);
+            return current != null ? current.request : null;
         }
 
         private void checkOpen(LspConnection connection) throws LspClosedException
@@ -882,61 +992,110 @@ public final class LiveEngine implements AutoCloseable
         }
 
         /**
-         * Handles the requests until there have been none for the idle time.
+         * Handles the requests until there have been none for the idle time or the server begins to read the
+         * workspace.
+         *
+         * @return {@code true} if the engine is idle; its state is then {@link LiveEngineState#STOPPING}
          */
-        private void serve()
+        private boolean serve()
             throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
         {
-            while (nextTask())
+            Next next = next();
+            while (next == Next.REQUEST)
             {
+                LivePairResult result = null;
                 try
                 {
-                    LivePairResult result = analyze(current);
-                    finish(current, result);
+                    result = analyze(current());
                 }
                 catch (CancellationException e)
                 {
-                    // The caller has withdrawn the request and does not expect a result.
+                    // Withdrawn by the caller, or to be repeated when the workspace is read.
                 }
-                synchronized (lock)
-                {
-                    current = null;
-                }
+                complete(result);
+                next = next();
             }
+            return next == Next.IDLE;
         }
 
         /**
          * Waits for a request and makes it the current one.
          *
-         * @return {@code false} if the engine is idle; its state is then {@link LiveEngineState#STOPPING}
+         * @return what to do, never {@code null}
          */
-        private boolean nextTask() throws StoppedException, LspClosedException, InterruptedException
+        private Next next() throws StoppedException, LspClosedException, InterruptedException
         {
             long deadline = System.nanoTime() + settings.timings().idle().toNanos();
             synchronized (lock)
             {
-                while (waiting.isEmpty())
+                while (true)
                 {
                     checkStopped();
+                    // Checked before a request is taken, so that it waits for the restarted server.
                     checkOpen(server.connection());
-                    long left = deadline - System.nanoTime();
-                    if (left <= 0L)
+                    if (!ready)
+                    {
+                        return Next.LOADING;
+                    }
+                    if (!waiting.isEmpty())
+                    {
+                        current = waiting.pollFirstEntry().getValue();
+                        return Next.REQUEST;
+                    }
+                    if (!waitUntil(deadline))
                     {
                         changeState(LiveEngineState.STOPPING, null);
-                        return false;
+                        return Next.IDLE;
                     }
-                    waitNanos(left);
                 }
+            }
+        }
+
+        private Task current() throws StoppedException
+        {
+            synchronized (lock)
+            {
                 checkStopped();
-                // Checked before the request is taken, so that it waits for the restarted server.
-                checkOpen(server.connection());
-                current = waiting.pollFirstEntry().getValue();
-                return true;
+                return current;
+            }
+        }
+
+        /**
+         * Ends the work on the current request: delivers its result, or puts it back if the workspace was not read
+         * after all.
+         *
+         * @param result the result, or {@code null} if the analysis was broken off
+         * @throws StoppedException if the session was given up, and the request was completed with it
+         */
+        private void complete(LivePairResult result) throws StoppedException
+        {
+            synchronized (lock)
+            {
+                checkStopped();
+                Task task = current;
+                current = null;
+                task.request = null;
+                if (task.cancelled)
+                {
+                    return;
+                }
+                if (ready)
+                {
+                    finish(task, result);
+                }
+                else if (waiting.containsKey(task.modulePath))
+                {
+                    finish(task, LiveResult.Status.SUPERSEDED, null);
+                }
+                else
+                {
+                    waiting.putFirst(task.modulePath, task);
+                }
             }
         }
 
         private LivePairResult analyze(Task task)
-            throws EngineFailureException, LspClosedException, InterruptedException
+            throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
         {
             Document document = new Document(server.connection(), root.resolve(task.modulePath).normalize());
             try
@@ -961,7 +1120,7 @@ public final class LiveEngine implements AutoCloseable
         }
 
         private LiveResult analyzeOld(Task task, Document document)
-            throws EngineFailureException, LspClosedException, InterruptedException
+            throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
         {
             CacheKey key = new CacheKey(task.modulePath, LiveConfiguration.sha256(task.oldText),
                 settings.configuration().fingerprint(), version);
@@ -979,6 +1138,7 @@ public final class LiveEngine implements AutoCloseable
             {
                 synchronized (lock)
                 {
+                    checkValid(task);
                     cache.put(key, result);
                     if (cache.size() > MAX_CACHED_RESULTS)
                     {
@@ -989,22 +1149,35 @@ public final class LiveEngine implements AutoCloseable
             return result;
         }
 
+        /**
+         * Makes sure that the work on a request still makes sense. Called with the lock held.
+         *
+         * @param task the current request, not {@code null}
+         * @throws StoppedException if the session was given up
+         * @throws CancellationException if the request was withdrawn or the workspace is only now being read
+         */
+        private void checkValid(Task task) throws StoppedException
+        {
+            checkStopped();
+            if (task.cancelled || !ready)
+            {
+                throw new CancellationException();
+            }
+        }
+
         private LiveResult pull(Task task, Document document)
-            throws EngineFailureException, LspClosedException, InterruptedException
+            throws EngineFailureException, StoppedException, LspClosedException, InterruptedException
         {
             CompletableFuture<JsonElement> request;
             synchronized (lock)
             {
-                if (task.cancelled)
-                {
-                    throw new CancellationException();
-                }
+                checkValid(task);
                 request = document.requestDiagnostics(settings.timings().request());
                 task.request = request;
             }
             try
             {
-                DiagnosticReport report = DiagnosticReport.parse(request.get(), settings.configuration());
+                DiagnosticReport report = parser.apply(request.get(), settings.configuration());
                 return result(task,
                     report.parseError() ? LiveResult.Status.PARSE_ERROR : LiveResult.Status.COMPLETE,
                     report.diagnostics(), version, null);
@@ -1100,26 +1273,47 @@ public final class LiveEngine implements AutoCloseable
     /** Passes what the server sends to the worker thread. */
     private final class Listener implements LspListener
     {
+        private static final String TOKEN = "token"; //$NON-NLS-1$
+
+        private final Session owner;
         private final ReadinessTracker readiness;
 
-        Listener(ReadinessTracker readiness)
+        Listener(Session owner, ReadinessTracker readiness)
         {
+            this.owner = owner;
             this.readiness = readiness;
+        }
+
+        @Override
+        public void progressCreated(JsonElement token)
+        {
+            note(() -> readiness.created(token.toString(), System.nanoTime()));
         }
 
         @Override
         public void notificationReceived(String method, JsonObject params)
         {
-            if ("$/progress".equals(method) && params.get("token") != null //$NON-NLS-1$ //$NON-NLS-2$
+            if ("$/progress".equals(method) && params.get(TOKEN) != null //$NON-NLS-1$
                 && params.get("value") instanceof JsonObject value //$NON-NLS-1$
                 && value.get("kind") != null) //$NON-NLS-1$
             {
-                synchronized (lock)
-                {
-                    readiness.progress(params.get("token").toString(), //$NON-NLS-1$
-                        value.get("kind").getAsString(), System.nanoTime()); //$NON-NLS-1$
-                    lock.notifyAll();
-                }
+                String kind = value.get("kind").getAsString(); //$NON-NLS-1$
+                note(() -> readiness.progress(params.get(TOKEN).toString(), kind, System.nanoTime()));
+            }
+        }
+
+        private void note(Runnable progress)
+        {
+            CompletableFuture<JsonElement> useless;
+            synchronized (lock)
+            {
+                progress.run();
+                useless = owner.reconsider(readiness);
+                lock.notifyAll();
+            }
+            if (useless != null)
+            {
+                useless.cancel(true);
             }
         }
 
