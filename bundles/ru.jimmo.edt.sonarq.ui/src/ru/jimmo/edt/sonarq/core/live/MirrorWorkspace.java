@@ -53,7 +53,7 @@ public final class MirrorWorkspace
      * @param source the source folder of the project, not {@code null}
      * @param mirror the folder of the mirror, created when absent, not {@code null}
      * @throws IOException if the source folder cannot be read, the folders contain each other, or the mirror
-     *     folder holds something else
+     *     folder holds something else ({@link NotAMirrorException})
      */
     public MirrorWorkspace(Path source, Path mirror) throws IOException
     {
@@ -64,18 +64,45 @@ public final class MirrorWorkspace
         {
             throw new IOException("The mirror and the sources overlap: " + mirror); //$NON-NLS-1$
         }
-        Path marker = this.mirror.resolve(MARKER_NAME);
-        if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS))
+        if (!isMarked())
         {
             try (Stream<Path> content = Files.list(this.mirror))
             {
                 if (content.findAny().isPresent())
                 {
-                    throw new IOException("Not a mirror folder: " + mirror); //$NON-NLS-1$
+                    throw new NotAMirrorException(mirror);
                 }
             }
-            Files.createFile(marker);
+            Files.createFile(this.mirror.resolve(MARKER_NAME));
         }
+    }
+
+    private boolean isMarked()
+    {
+        return Files.isRegularFile(mirror.resolve(MARKER_NAME), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * Makes sure that the path still leads to the mirror: the folder, or one above it, may have been moved away or
+     * replaced with a link since the last use.
+     *
+     * @throws NotAMirrorException if it does not
+     */
+    private void checkRoot() throws NotAMirrorException
+    {
+        try
+        {
+            if (Files.isDirectory(mirror, LinkOption.NOFOLLOW_LINKS) && mirror.toRealPath().equals(mirror)
+                && isMarked())
+            {
+                return;
+            }
+        }
+        catch (IOException e)
+        {
+            // A path that cannot be resolved is refused like any other.
+        }
+        throw new NotAMirrorException(mirror);
     }
 
     /**
@@ -94,13 +121,17 @@ public final class MirrorWorkspace
      *
      * @param cancelled checked for every file, not {@code null}
      * @return what was changed, never {@code null}
+     * @throws NotAMirrorException if the folder has been replaced or has lost its marker
      * @throws IOException if a folder cannot be read or the mirror cannot be written
      * @throws CancellationException if {@code cancelled} became {@code true}
      */
     public synchronized MirrorChanges refresh(BooleanSupplier cancelled) throws IOException
     {
+        checkRoot();
         SourceScan scan = new SourceScan(cancelled);
         Files.walkFileTree(source, scan);
+        // Reading the sources of a large project takes seconds.
+        checkRoot();
         // Leftovers go first: a link or a file in the place of a folder would redirect or break the copying.
         MirrorCleaner cleaner = new MirrorCleaner(scan, cancelled);
         Files.walkFileTree(mirror, cleaner);

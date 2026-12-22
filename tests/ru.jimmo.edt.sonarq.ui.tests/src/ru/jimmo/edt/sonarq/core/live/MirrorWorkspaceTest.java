@@ -13,6 +13,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNoException;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -152,6 +153,92 @@ public class MirrorWorkspaceTest
     }
 
     @Test
+    public void refusesRedirectedMirror() throws IOException
+    {
+        MirrorWorkspace mirror = new MirrorWorkspace(source, target);
+        refresh(mirror);
+        // Another mirror with a marker of its own, reached through a link in the place of a folder above.
+        Path other = folder.resolve("other");
+        write(other.resolve("mirror/" + MirrorWorkspace.MARKER_NAME), "");
+        write(other.resolve("mirror/letter.txt"), "x");
+        Files.move(target.getParent(), folder.resolve("moved"));
+        createLink(target.getParent(), other);
+
+        assertThrows(NotAMirrorException.class, () -> refresh(mirror));
+        assertEquals("nothing is deleted or written", 2L, files(other));
+    }
+
+    @Test
+    public void refusesLinkInPlaceOfTheMirror() throws IOException
+    {
+        MirrorWorkspace mirror = new MirrorWorkspace(source, target);
+        refresh(mirror);
+        Path moved = folder.resolve("moved");
+        Files.move(target, moved);
+        createLink(target, moved);
+
+        assertThrows(NotAMirrorException.class, () -> refresh(mirror));
+        assertTrue("the link is not deleted", Files.isSymbolicLink(target));
+        assertEquals(3L, files(moved));
+    }
+
+    @Test
+    public void refusesMirrorWithoutMarker() throws IOException
+    {
+        MirrorWorkspace mirror = new MirrorWorkspace(source, target);
+        refresh(mirror);
+        write(target.resolve("letter.txt"), "x");
+        Files.move(target.resolve(MirrorWorkspace.MARKER_NAME), folder.resolve("marker"));
+        assertThrows(NotAMirrorException.class, () -> refresh(mirror));
+        assertTrue(Files.exists(target.resolve("letter.txt")));
+
+        Files.move(folder.resolve("marker"), target.resolve(MirrorWorkspace.MARKER_NAME));
+        refresh(mirror);
+        Files.move(target, folder.resolve("moved"));
+        assertThrows("the folder is gone", NotAMirrorException.class, () -> refresh(mirror));
+        assertFalse(Files.exists(target));
+    }
+
+    /** The mirror is moved away while the sources are being read. */
+    @Test
+    public void refusesMirrorReplacedDuringTheScan() throws IOException
+    {
+        MirrorWorkspace mirror = new MirrorWorkspace(source, target);
+        refresh(mirror);
+        Path moved = folder.resolve("moved");
+        assertThrows(NotAMirrorException.class, () -> mirror.refresh(() ->
+        {
+            try
+            {
+                if (!Files.exists(moved))
+                {
+                    Files.move(target, moved);
+                    write(target.resolve("letter.txt"), "x");
+                }
+            }
+            catch (IOException e)
+            {
+                throw new UncheckedIOException(e);
+            }
+            return false;
+        }));
+        assertTrue(Files.exists(target.resolve("letter.txt")));
+        assertEquals(1L, files(target));
+    }
+
+    private static void createLink(Path link, Path to)
+    {
+        try
+        {
+            Files.createSymbolicLink(link, to);
+        }
+        catch (IOException | UnsupportedOperationException e)
+        {
+            assumeNoException(e);
+        }
+    }
+
+    @Test
     public void mapsPathsBothWays() throws IOException
     {
         MirrorWorkspace mirror = new MirrorWorkspace(source, target);
@@ -169,7 +256,8 @@ public class MirrorWorkspaceTest
     public void refusesForeignFolders() throws IOException
     {
         write(folder.resolve("documents/letter.txt"), "x");
-        assertThrows(IOException.class, () -> new MirrorWorkspace(source, folder.resolve("documents")));
+        assertThrows(NotAMirrorException.class,
+            () -> new MirrorWorkspace(source, folder.resolve("documents")));
         assertThrows(IOException.class, () -> new MirrorWorkspace(source, source.resolve("CommonModules")));
         assertThrows(IOException.class, () -> new MirrorWorkspace(source, folder));
         assertTrue(Files.exists(folder.resolve("documents/letter.txt")));
