@@ -11,8 +11,8 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -28,8 +28,6 @@ final class ScannerNetwork
 
     private static final String TRUST_STORE = "SONAR_SCANNER_TRUSTSTORE_"; //$NON-NLS-1$
 
-    private static final String STORE_NAME = ".truststore.p12"; //$NON-NLS-1$
-
     /** The store has public certificates only, so this is no secret; the scanner wants a password. */
     private static final String STORE_PASSWORD = "changeit"; //$NON-NLS-1$
 
@@ -43,8 +41,9 @@ final class ScannerNetwork
         this.arguments = arguments;
     }
 
-    Map<String, String> variables(ProxyRoute route, String certificateFile, Path folder)
+    ScannerEnvironment environment(ProxyRoute route, String certificateFile)
     {
+        Path store = null;
         Map<String, String> variables = new LinkedHashMap<>();
         if (route.isHttp() && !isSet(PROXY, "sonar.scanner.proxy")) //$NON-NLS-1$
         {
@@ -61,7 +60,7 @@ final class ScannerNetwork
         {
             try
             {
-                Path store = write(Path.of(certificateFile), folder);
+                store = write(Path.of(certificateFile));
                 variables.put(TRUST_STORE + "PATH", store.toString()); //$NON-NLS-1$
                 variables.put(TRUST_STORE + "PASSWORD", STORE_PASSWORD); //$NON-NLS-1$
             }
@@ -71,7 +70,7 @@ final class ScannerNetwork
                     .warn("The scanner does not get the certificate file: " + e.getMessage(), e); //$NON-NLS-1$
             }
         }
-        return variables;
+        return new ScannerEnvironment(variables, store);
     }
 
     private boolean isSet(String variables, String properties)
@@ -89,21 +88,20 @@ final class ScannerNetwork
         return Files.isRegularFile(folder.resolve("ssl").resolve("truststore.p12")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** Another analysis may read the store at the same moment, so it is replaced as a whole. */
-    private static Path write(Path certificateFile, Path folder) throws IOException, GeneralSecurityException
+    /** Every run has its own file, because another one may still read its. Java lets only the owner read it. */
+    private static Path write(Path certificateFile) throws IOException, GeneralSecurityException
     {
-        Files.createDirectories(folder);
-        Path store = folder.resolve(STORE_NAME);
-        Path written = Files.createTempFile(folder, STORE_NAME, null);
-        try (OutputStream out = Files.newOutputStream(written))
+        KeyStore certificates = Trust.store(CertificateFile.read(certificateFile));
+        Path store = Files.createTempFile("sonarq-truststore", ".p12"); //$NON-NLS-1$ //$NON-NLS-2$
+        try (OutputStream out = Files.newOutputStream(store))
         {
-            Trust.store(CertificateFile.read(certificateFile)).store(out, STORE_PASSWORD.toCharArray());
+            certificates.store(out, STORE_PASSWORD.toCharArray());
+            return store;
         }
         catch (IOException | GeneralSecurityException e)
         {
-            Files.deleteIfExists(written);
+            Files.deleteIfExists(store);
             throw e;
         }
-        return Files.move(written, store, StandardCopyOption.REPLACE_EXISTING);
     }
 }

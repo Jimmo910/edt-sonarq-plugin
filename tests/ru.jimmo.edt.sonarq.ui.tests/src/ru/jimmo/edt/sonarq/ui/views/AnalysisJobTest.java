@@ -23,7 +23,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.resources.IProject;
@@ -44,6 +46,7 @@ import org.junit.Test;
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchConfig;
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchMode;
 import ru.jimmo.edt.sonarq.core.analysis.ICiTrigger;
+import ru.jimmo.edt.sonarq.core.analysis.ScannerLaunch;
 import ru.jimmo.edt.sonarq.core.client.ISonarServerClient;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
@@ -51,6 +54,9 @@ import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.client.StubSonarServer;
 import ru.jimmo.edt.sonarq.core.model.BranchInfo;
 import ru.jimmo.edt.sonarq.core.model.CeTask;
+import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.core.net.ProxyRoute;
+import ru.jimmo.edt.sonarq.core.net.TestCertificates;
 import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
@@ -836,6 +842,80 @@ public class AnalysisJobTest
 
             assertEquals(1, server.requests().stream().filter(uri -> uri.startsWith("/api/ce/task")).count());
         }
+    }
+
+    /** However the scanner ends, the file with the certificates that was made for it does not stay. */
+    @Test
+    public void theCertificatesForTheScannerAreDeletedAfterTheRun() throws Exception
+    {
+        Network before = Network.current();
+        String certificates = TestCertificates.get().issuerFile().toString();
+        Network.use(new Network(_ -> ProxyRoute.DIRECT, () -> certificates));
+        try
+        {
+            assertStoreDeletedAfter(() -> OptionalInt.of(0));
+            assertStoreDeletedAfter(OptionalInt::empty);
+            assertStoreDeletedAfter(() ->
+            {
+                throw new IOException("the scanner cannot be started");
+            });
+            assertStoreDeletedAfter(() ->
+            {
+                throw new OperationCanceledException();
+            });
+            assertStoreDeletedAfter(() ->
+            {
+                throw new InterruptedException();
+            });
+        }
+        finally
+        {
+            Network.use(before);
+        }
+    }
+
+    private void assertStoreDeletedAfter(Callable<OptionalInt> end)
+    {
+        List<Path> stores = new ArrayList<>();
+        AnalysisRequest request = new AnalysisRequest(project, binding(),
+            SonarConnection.of("https://sonar.example.com", "squ_token", 42),
+            new AnalysisLaunchConfig(AnalysisLaunchMode.LOCAL_AUTO, "", "", ""), "", stateLocation, client);
+        AnalysisJob job = new AnalysisJob(request, () -> true, (target, cancelled) -> true, () ->
+        {
+        }, statuses::add, timeout -> trigger, FAST_POLLING)
+        {
+            @Override
+            OptionalInt runProcess(ScannerLaunch launch, IProgressMonitor monitor)
+                throws IOException, InterruptedException
+            {
+                assertTrue(Files.exists(launch.trustStore()));
+                stores.add(launch.trustStore());
+                try
+                {
+                    return end.call();
+                }
+                catch (IOException | InterruptedException | RuntimeException e)
+                {
+                    throw e;
+                }
+                catch (Exception e)
+                {
+                    throw new AssertionError(e);
+                }
+            }
+        };
+        try
+        {
+            job.runProcessAndAwait(stateLocation.resolve("sonar-scanner"),
+                new AnalysisTarget(AnalysisTarget.Kind.MAIN_BRANCH, "main", "main", "main"),
+                new NullProgressMonitor());
+        }
+        catch (IOException | InterruptedException | OperationCanceledException e)
+        {
+            // One of the ends to test.
+        }
+        assertEquals(1, stores.size());
+        assertFalse(Files.exists(stores.get(0)));
     }
 
     /** The executable does not exist, so without the check this would fail with an IOException. */

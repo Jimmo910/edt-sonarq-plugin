@@ -14,7 +14,6 @@ import java.net.PasswordAuthentication;
 import java.net.URI;
 import java.net.URLConnection;
 import java.net.http.HttpClient;
-import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.List;
@@ -193,16 +192,14 @@ public final class Network
      * Tells the scanner, a process of its own, about the proxy and the additional certificates.
      *
      * @param serverUrl the address of the server, not {@code null}
-     * @param folder where a key store with the certificates may be written, not {@code null}
      * @param inherited the environment the scanner gets anyway; its settings win, not {@code null}
      * @param arguments the arguments the user has set for the scanner; their settings win, not {@code null}
-     * @return the variables to add, never {@code null}
+     * @return the variables to add and the file that has to be deleted after the run, never {@code null}
      */
-    public Map<String, String> scannerEnvironment(String serverUrl, Path folder, Map<String, String> inherited,
-        String arguments)
+    public ScannerEnvironment scannerEnvironment(String serverUrl, Map<String, String> inherited, String arguments)
     {
-        return new ScannerNetwork(inherited, arguments).variables(proxies.routeFor(URI.create(serverUrl)),
-            certificateFile.get(), folder);
+        return new ScannerNetwork(inherited, arguments).environment(proxies.routeFor(URI.create(serverUrl)),
+            certificateFile.get());
     }
 
     /** Asks the settings, and refuses a proxy that would silently be passed by. */

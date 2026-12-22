@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.net.Network;
+import ru.jimmo.edt.sonarq.core.net.ScannerEnvironment;
 
 /** Assembles the SonarScanner CLI command line and environment for an analysis run. */
 public final class ScannerCommandBuilder
@@ -47,7 +48,7 @@ public final class ScannerCommandBuilder
      * @param sourcesPath the {@code sonar.sources} value relative to {@code baseDir}, not {@code null}
      * @param workDir the scanner working directory, not {@code null}
      * @param extraArgs additional arguments split on whitespace honoring double quotes, may be {@code null}
-     * @return the assembled launch, never {@code null}
+     * @return the assembled launch, never {@code null}; the caller closes it after the process has ended
      */
     public static ScannerLaunch build(Path scannerExecutable, SonarConnection connection, String projectKey,
         String branch, Path baseDir, String sourcesPath, Path workDir, String extraArgs)
@@ -68,12 +69,11 @@ public final class ScannerCommandBuilder
         Map<String, String> environment = new LinkedHashMap<>();
         environment.put("SONAR_TOKEN", connection.token()); //$NON-NLS-1$
         environment.put("JAVA_HOME", System.getProperty("java.home")); //$NON-NLS-1$ //$NON-NLS-2$
-        // Beside the working directory: the scanner empties that one.
-        Path storeFolder = workDir.resolveSibling(""); //$NON-NLS-1$
-        environment.putAll(Network.current().scannerEnvironment(connection.baseUrl(), storeFolder, System.getenv(),
-            extraArgs == null ? "" : extraArgs)); //$NON-NLS-1$
+        ScannerEnvironment network = Network.current().scannerEnvironment(connection.baseUrl(), System.getenv(),
+            extraArgs == null ? "" : extraArgs); //$NON-NLS-1$
+        environment.putAll(network.variables());
 
-        return new ScannerLaunch(command, environment, baseDir);
+        return new ScannerLaunch(command, environment, baseDir, network.trustStore());
     }
 
     /**
