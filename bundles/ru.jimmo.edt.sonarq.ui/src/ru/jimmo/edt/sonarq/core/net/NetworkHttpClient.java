@@ -90,6 +90,11 @@ final class NetworkHttpClient extends HttpClient
 
     NetworkHttpClient(Network network, Duration connectTimeout, Redirect redirects)
     {
+        if (!connectTimeout.isPositive())
+        {
+            // As the client of Java does, but at once and not at the first request.
+            throw new IllegalArgumentException("Invalid connect timeout: " + connectTimeout); //$NON-NLS-1$
+        }
         this.network = network;
         this.connectTimeout = connectTimeout;
         this.redirects = redirects;
