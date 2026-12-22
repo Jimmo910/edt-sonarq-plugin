@@ -458,16 +458,13 @@ final class IssueTable
         }
         GC gc = new GC(tree);
         gc.setFont(Fonts.bold(tree));
-        int room = columns.message() - GROUP_INDENT - COUNT_GAP
-            - gc.textExtent(String.valueOf(group.issues().size())).x;
-        String detail = detail(group, room, gc.textExtent(group.title()).x, gc);
-        if (!detail.isEmpty())
-        {
-            room -= gc.textExtent(detail).x + COUNT_GAP;
-        }
-        item.setText(COLUMN_MESSAGE, TextCut.cut(group.title(), room, text -> gc.textExtent(text).x));
+        String title =
+            TextCut.cut(group.title(), columns.message() - GROUP_INDENT, text -> gc.textExtent(text).x);
+        int room = tree.getClientArea().width - GROUP_INDENT - gc.textExtent(title).x
+            - gc.textExtent(String.valueOf(group.issues().size())).x - 2 * COUNT_GAP;
+        item.setText(COLUMN_MESSAGE, title);
+        item.setData(TextCut.cut(group.detail(), room, text -> gc.textExtent(text).x));
         gc.dispose();
-        item.setData(detail);
         item.setFont(COLUMN_MESSAGE, Fonts.bold(tree));
         item.setBackground(palette.shade());
         if (list.grouping() == Grouping.SEVERITY)
@@ -475,13 +472,6 @@ final class IssueTable
             severityOf(group).ifPresent(
                 severity -> item.setImage(COLUMN_MESSAGE, icons.get(severity, palette.dark())));
         }
-    }
-
-    /** The rule key gets the room the title leaves, but at least a half of all. */
-    private static String detail(IssueGroup group, int room, int title, GC gc)
-    {
-        return TextCut.cut(group.detail(), Math.max(room / 2, room - title) - COUNT_GAP,
-            text -> gc.textExtent(text).x);
     }
 
     private static Optional<SeverityGroup> severityOf(IssueGroup group)
@@ -540,15 +530,12 @@ final class IssueTable
     private void paint(Event event)
     {
         TreeItem item = (TreeItem)event.item;
-        if (event.index == COLUMN_MESSAGE)
+        IssueGroup group = group(item);
+        if (group != null)
         {
-            IssueGroup group = group(item);
-            if (group != null)
-            {
-                paintAfterTitle(event, item, group);
-            }
+            paintAfterTitle(event, item, group);
         }
-        else
+        else if (event.index != COLUMN_MESSAGE)
         {
             paintSecondary(event, item);
         }
@@ -577,7 +564,10 @@ final class IssueTable
         }
     }
 
-    /** Writes the rule key and the number of rows after the title of a group. */
+    /**
+     * Writes the rule key and the number of rows after the title of a group. They go on in the next columns, which are
+     * empty in such a row: every cell draws the same texts and shows its own part of them.
+     */
     private void paintAfterTitle(Event event, TreeItem item, IssueGroup group)
     {
         GC gc = event.gc;
