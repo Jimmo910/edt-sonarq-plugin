@@ -26,6 +26,8 @@ final class Background
 
     private final Set<Cancellation> running = ConcurrentHashMap.newKeySet();
 
+    private volatile boolean closed;
+
     /**
      * @param pool runs the work, not {@code null}
      * @param lane gets the results, not {@code null}
@@ -62,6 +64,10 @@ final class Background
     <T> Cancellation run(Cancellation cancellation, Work<T> work, BiConsumer<T, Exception> done)
     {
         running.add(cancellation);
+        if (closed)
+        {
+            cancellation.cancel();
+        }
         pool.execute(() ->
         {
             T result = null;
@@ -109,9 +115,10 @@ final class Background
         });
     }
 
-    /** Cancels everything that runs. May be called from any thread. */
-    void cancelAll()
+    /** Cancels everything that runs and everything started from now on. May be called from any thread. */
+    void close()
     {
+        closed = true;
         running.forEach(Cancellation::cancel);
     }
 

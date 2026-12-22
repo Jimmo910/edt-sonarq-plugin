@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -51,6 +52,14 @@ final class FakeEngines implements EngineHost
 
     volatile int mirrorRefreshes;
 
+    /** Run once in the middle of a refresh of the mirror. */
+    final AtomicReference<Runnable> duringMirror = new AtomicReference<>();
+
+    /** How many refreshes of the mirror run now, and how many ran at most. */
+    private int mirrorsNow;
+
+    volatile int mirrorsAtOnce;
+
     /** Whether new engines become ready by themselves. */
     volatile boolean ready = true;
 
@@ -79,13 +88,27 @@ final class FakeEngines implements EngineHost
     public Mirror refreshMirror(String project, Path source, BooleanSupplier cancelled) throws IOException
     {
         mirrorRefreshes++;
-        if (mirrorFailure != null)
+        mirrorsNow++;
+        mirrorsAtOnce = Math.max(mirrorsAtOnce, mirrorsNow);
+        try
         {
-            throw mirrorFailure;
+            Runnable hook = duringMirror.getAndSet(null);
+            if (hook != null)
+            {
+                hook.run();
+            }
+            if (mirrorFailure != null)
+            {
+                throw mirrorFailure;
+            }
+            MirrorChanges told = changes;
+            changes = NOTHING;
+            return new Mirror(source, told);
         }
-        MirrorChanges told = changes;
-        changes = NOTHING;
-        return new Mirror(source, told);
+        finally
+        {
+            mirrorsNow--;
+        }
     }
 
     @Override

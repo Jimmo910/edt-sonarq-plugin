@@ -42,7 +42,7 @@ public class SessionLifecycleTest
 
     private static final String MORE = SessionKit.TEXT + "MARK(2);\n";
 
-    private final SessionThreads threads = new SessionThreads();
+    private SessionThreads threads = new SessionThreads();
 
     private SessionKit kit;
 
@@ -267,6 +267,29 @@ public class SessionLifecycleTest
         await("the result made after the workspace was read", () -> kit.file(SessionKit.A) != null && isReady()
             && kit.shown(SessionKit.A).contains("live@4"));
         assertTrue(server.count("populated") > 0);
+    }
+
+    @Test
+    public void theProcessEndsAlsoWithoutTheThreadsOfTheSessions() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        EngineRegistry engines = new EngineRegistry(new RealEngines("normal"));
+        EngineSlot slot = new EngineSlot(threads);
+        kit.session = new ProjectSession(kit.host, engines, slot, threads);
+        kit.session.activate();
+        slot.setActive(kit.session.engineClient());
+        await("the engine", this::isReady);
+
+        threads.close(BUDGET);
+        kit.session.dispose();
+        assertTrue("nobody can end it in the background", server.anyAlive());
+        engines.closeAll(Duration.ofMillis(500));
+        await("the end of the process", () -> !server.anyAlive());
+
+        await("the end of the threads", () -> sessionThreads().isEmpty());
+        // For the end of the test.
+        threads = new SessionThreads();
+        kit.session = new ProjectSession(kit.host, kit.engines, new EngineSlot(threads), threads);
     }
 
     /** Runs {@link LiveEngine} with the fake language server and a real mirror. */

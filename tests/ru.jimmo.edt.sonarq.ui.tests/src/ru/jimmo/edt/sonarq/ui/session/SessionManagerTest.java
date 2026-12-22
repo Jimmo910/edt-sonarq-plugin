@@ -22,6 +22,8 @@ import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceChangeEvent;
+import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
@@ -199,5 +201,52 @@ public class SessionManagerTest
         kit.scheduler.run();
         assertTrue(manager.show(project).isEmpty());
         assertFalse(MarkerOwnership.isTaken(project));
+        manager.settingsChanged();
+        assertEquals(0, kit.scheduler.timers());
+    }
+
+    @Test
+    public void typingMakesTheSessionTheActiveOne()
+    {
+        manager.changed(module, SessionKit.TEXT, false);
+        kit.scheduler.run();
+        manager.changed(module, MORE, true);
+        kit.scheduler.run();
+        assertEquals("nobody told of an activation", 1, kit.engines.running());
+        assertEquals(SessionKit.A, manager.find(project).orElseThrow().state().openFile());
+    }
+
+    @Test
+    public void theEngineOfAProjectClosedJustBeforeTheEndIsEnded() throws Exception
+    {
+        open();
+        manager.changed(module, MORE, true);
+        kit.scheduler.run();
+        assertEquals(1, kit.engines.running());
+
+        // From here on no thread does anything for the sessions.
+        project.close(null);
+        assertFalse("the session has not ended", manager.close(Duration.ofMillis(1)));
+        assertEquals(0, kit.engines.running());
+    }
+
+    @Test
+    public void aSessionBegunWhileTheProjectIsBeingClosedEndsToo() throws Exception
+    {
+        open();
+        IResourceChangeListener editor = event -> manager.changed(module, MORE, true);
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        workspace.addResourceChangeListener(editor, IResourceChangeEvent.PRE_CLOSE);
+        try
+        {
+            project.close(null);
+        }
+        finally
+        {
+            workspace.removeResourceChangeListener(editor);
+        }
+        kit.scheduler.run();
+        assertTrue(manager.find(project).isEmpty());
+        assertEquals(0, kit.engines.running());
     }
 }

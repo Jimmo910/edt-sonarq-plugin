@@ -500,6 +500,18 @@ public class LiveEngineTest
     }
 
     @Test(timeout = TIMEOUT)
+    public void closesForGoodWithoutTimeToWait() throws Exception
+    {
+        create("child").start();
+        awaitState(LiveEngineState.READY);
+        engine.close(Duration.ZERO);
+        FakeServer.await("the end of the process and its child", () -> !server.anyAlive());
+        assertEquals(0L, server.count("shutdown"));
+        engine.start();
+        assertEquals(LiveEngineState.STOPPED, engine.state());
+    }
+
+    @Test(timeout = TIMEOUT)
     public void explicitStopIsFinalUntilStart() throws Exception
     {
         create("normal");
