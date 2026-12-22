@@ -425,7 +425,7 @@ public class IssuesPresenterTest
         ViewModel empty = mine(changed(lines, nothing));
         String phrase = "Модули, которые не удалось сравнить с сервером: 2.";
         assertEquals(phrase, empty.status());
-        assertEquals("Не удалось сравнить модулей: 2.", empty.shortStatus());
+        assertEquals("Не сравнили модулей: 2.", empty.shortStatus());
         assertEquals("Проверить изменения полностью не удалось", empty.page().title());
         assertEquals(List.of(phrase + " Во всём проекте 5 замечаний."), empty.page().lines());
         assertTrue(empty.statusHint(), empty.statusHint().contains("только в изменённых строках"));
