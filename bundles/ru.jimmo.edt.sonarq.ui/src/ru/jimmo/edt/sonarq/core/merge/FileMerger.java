@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.BiPredicate;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -81,31 +81,29 @@ public final class FileMerger
      * @param placeOf tells {@link IssuePlace#PROJECT} from {@link IssuePlace#OUTSIDE}, not {@code null}
      * @return the merged issues, never {@code null}
      */
-    public static List<MergedIssue> mergeWithoutFile(List<SonarIssue> baseline, List<SonarIssue> mergeRequest,
+    public static List<MergedIssue> mergeWithoutFile(ListedIssues baseline, ListedIssues mergeRequest,
         Function<SonarIssue, IssuePlace> placeOf)
     {
         return LayerJoin.join(withoutFile(baseline, false, placeOf), withoutFile(mergeRequest, true, placeOf))
             .stream().map(issue -> issue.toMerged(null)).toList();
     }
 
-    private static List<ShownIssue> withoutFile(List<SonarIssue> issues, boolean inMergeRequest,
+    private static List<ShownIssue> withoutFile(ListedIssues listed, boolean inMergeRequest,
         Function<SonarIssue, IssuePlace> placeOf)
     {
-        return issues.stream().map(issue -> new ShownIssue(issue, null, new Placement(placeOf.apply(issue), issue),
-            IssuePairing.NONE, inMergeRequest ? issue.key() : null, false)).toList();
+        return listed.all().stream().map(issue -> new ShownIssue(issue, null,
+            new Placement(placeOf.apply(issue), issue), IssuePairing.NONE, inMergeRequest ? issue.key() : null,
+            listed.isUnconfirmed(issue), false)).toList();
     }
 
     /** All code of a deleted file is gone, which needs no confirmation by the engine. */
     private static FileIssues deleted(FileMergeInput input)
     {
-        LivePlaces none = new LivePlaces(null, null, false);
-        List<SonarIssue> fixed = new ArrayList<>();
-        List<ShownIssue> baseline = input.baseline() == null ? List.of()
-            : new LayerMerge(input.baseline(), false, null, null, none).shown();
-        List<ShownIssue> mergeRequest = input.mergeRequest() == null ? List.of()
-            : new LayerMerge(input.mergeRequest(), true, null, null, none).shown();
-        LayerJoin.join(baseline, mergeRequest).forEach(issue -> fixed.add(issue.server()));
-        return new FileIssues(input.path(), null, List.of(), fixed, LiveState.NOT_ANALYSED, LiveMode.NONE, false,
+        ServerLayer baseline = input.baseline();
+        ServerLayer mergeRequest = input.mergeRequest();
+        List<SonarIssue> hidden = LayerJoin.joinHidden(baseline, baseline != null ? baseline.issues() : List.of(),
+            mergeRequest, mergeRequest != null ? mergeRequest.issues() : List.of());
+        return new FileIssues(input.path(), null, List.of(), hidden, LiveState.NOT_ANALYSED, LiveMode.NONE, false,
             SeverityCounts.ZERO);
     }
 
@@ -144,8 +142,10 @@ public final class FileMerger
         server.forEach(issue -> issues.add(issue.toMerged(input.path())));
         issues.addAll(additions);
         issues.sort(ORDER);
-        return new FileIssues(input.path(), text, issues, LayerJoin.joinFixed(baseline, mergeRequest), state(),
-            mode(), stale, SeverityCounts.of(issues));
+        List<SonarIssue> hidden = LayerJoin.joinHidden(input.baseline(),
+            baseline != null ? baseline.hidden() : List.of(), input.mergeRequest(),
+            mergeRequest != null ? mergeRequest.hidden() : List.of());
+        return new FileIssues(input.path(), text, issues, hidden, state(), mode(), stale, SeverityCounts.of(issues));
     }
 
     /**
@@ -181,13 +181,15 @@ public final class FileMerger
                 claimed[pairs[index]] = true;
             }
         }
-        claimUnknown(server, claimed, this::sameCode);
-        claimUnknown(server, claimed, this::sameRewrittenHunk);
+        claimUnknown(server, claimed);
         return claimed;
     }
 
-    /** Gives server issues without a place the place of a live diagnostic when the two match only each other. */
-    private void claimUnknown(List<ShownIssue> server, boolean[] claimed, BiPredicate<ShownIssue, SonarIssue> test)
+    /**
+     * Gives server issues on rewritten lines the place of a live diagnostic when the two match only each other. Equal
+     * code alone proves nothing: it may be a copy of the reported line.
+     */
+    private void claimUnknown(List<ShownIssue> server, boolean[] claimed)
     {
         Map<Integer, List<ShownIssue>> matches = new HashMap<>();
         for (ShownIssue issue : server)
@@ -202,7 +204,7 @@ public final class FileMerger
             {
                 SonarIssue candidate = claimed[index] ? null : livePlaces.placedIssue(index);
                 if (candidate != null && candidate.line() > 0
-                    && candidate.ruleKey().equals(issue.server().ruleKey()) && test.test(issue, candidate))
+                    && candidate.ruleKey().equals(issue.server().ruleKey()) && isRewritten(issue, candidate))
                 {
                     only = index;
                     count++;
@@ -224,21 +226,14 @@ public final class FileMerger
         });
     }
 
-    private boolean sameCode(ShownIssue issue, SonarIssue candidate)
-    {
-        String hash = issue.layer().hashOf(issue.server());
-        return !hash.isEmpty() && hash.equals(text.hash(candidate.line()));
-    }
-
     /** Applies only without a comparison; with one, the live results already told where the issue went. */
-    private boolean sameRewrittenHunk(ShownIssue issue, SonarIssue candidate)
+    private boolean isRewritten(ShownIssue issue, SonarIssue candidate)
     {
         LayerMerge layer = issue.layer();
         SonarIssue server = issue.server();
-        return !layer.covers(server.ruleKey()) && layer.toCurrent() != null
-            && LayerComparison.agrees(server, layer.layer().analysed().text())
-            && server.message().equals(candidate.message())
-            && layer.toCurrent().map().sameHunk(server.line(), candidate.line());
+        return !layer.covers(server.ruleKey()) && server.message().equals(candidate.message())
+            && layer.layer().isOnAnalysedText(server)
+            && layer.toCurrent().map().mayBeRewritten(server.line(), candidate.line());
     }
 
     private List<MergedIssue> additions(boolean[] claimed)
@@ -251,7 +246,7 @@ public final class FileMerger
             String fingerprint = fingerprint(diagnostic);
             int ordinal = ordinals.merge(fingerprint, 1, Integer::sum);
             Placement placement = livePlaces.at(index);
-            Novelty novelty = claimed[index] || placement.isDeleted() ? Novelty.KNOWN : novelty(index, placement);
+            Novelty novelty = claimed[index] || placement.isDeleted() ? Novelty.KNOWN : novelty(index);
             if (novelty != Novelty.KNOWN)
             {
                 additions.add(new MergedIssue(new IssueId(IssueOrigin.LIVE, fingerprint + '\n' + ordinal),
@@ -272,20 +267,19 @@ public final class FileMerger
      * Decides whether a live diagnostic the server does not report is new.
      *
      * @param index its index
-     * @param placement its current place, not {@code null}
      * @return {@link Novelty#KNOWN} when it must not be shown, never {@code null}
      */
-    private Novelty novelty(int index, Placement placement)
+    private Novelty novelty(int index)
     {
         if (baseline == null && mergeRequest == null)
         {
             return Novelty.UNVERIFIED;
         }
-        String rule = live.issues().get(index).ruleKey();
-        List<LayerMerge> compared = layers().filter(layer -> layer.covers(rule)).toList();
+        SonarIssue diagnostic = live.issues().get(index);
+        List<LayerMerge> compared = layers().filter(layer -> layer.covers(diagnostic.ruleKey())).toList();
         if (compared.isEmpty())
         {
-            return !awaitsAnalysedText() && isOnChangedLine(placement) ? Novelty.UNVERIFIED : Novelty.KNOWN;
+            return !awaitsAnalysedText() && isOnChangedLine(diagnostic) ? Novelty.UNVERIFIED : Novelty.KNOWN;
         }
         if (compared.stream().anyMatch(layer -> layer.comparison().wasThere(index)))
         {
@@ -312,22 +306,25 @@ public final class FileMerger
         return analysedState(latest().layer()) == LiveState.PENDING;
     }
 
-    private boolean isOnChangedLine(Placement placement)
+    /**
+     * Tells whether the text of the live result was changed at the line of a diagnostic. Later edits do not matter:
+     * they need a live result of their own.
+     */
+    private boolean isOnChangedLine(SonarIssue diagnostic)
     {
-        LayerMerge known = latest().toCurrent() != null ? latest() : baseline;
-        LineMap map = known != null && known.toCurrent() != null ? known.toCurrent().map() : null;
-        if (map == null && input.changedLines() == null)
+        LayerMerge known = latest().toLive() != null ? latest() : baseline;
+        LineMap map = known != null && known.toLive() != null ? known.toLive().map() : null;
+        Set<Integer> changedLines = input.changedLines();
+        if (map == null && changedLines == null)
         {
             return false;
         }
-        return switch (placement.place())
+        int line = diagnostic.line();
+        if (line <= 0)
         {
-            case LINE -> map != null ? map.isChanged(placement.issue().line())
-                : input.changedLines().contains(placement.issue().line());
-            case FILE -> map != null ? map.hasChanges() : !input.changedLines().isEmpty();
-            // The line was rewritten after the live analysis.
-            default -> true;
-        };
+            return map != null ? map.hasChanges() : !changedLines.isEmpty();
+        }
+        return live.text().has(line) && (map != null ? map.isChanged(line) : changedLines.contains(line));
     }
 
     private LiveState state()

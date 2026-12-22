@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -273,9 +274,7 @@ public class ProjectIssuesTest
     {
         load(Layer.BASELINE, complete(issue("k1", A, 2)));
         change(A, FIXED, MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)), MergeCase.analysis(FIXED));
-        assertEquals(" | fixed k1", shown(A));
-        assertEquals(1, issues.merged().whole().fixedLocally());
-
+        assertEquals(" | hidden k1", shown(A));
         issues.closeFile(A);
         assertEquals("k1@2*", shown(A));
     }
@@ -288,7 +287,7 @@ public class ProjectIssuesTest
 
         issues.engineChanged();
 
-        assertEquals(" | fixed k1", shown(A));
+        assertEquals(" | hidden k1", shown(A));
         assertTrue(issues.merged().files().get(A).stale());
         assertEquals(LiveState.STALE, issues.merged().files().get(A).liveState());
     }
@@ -308,7 +307,7 @@ public class ProjectIssuesTest
             AnalysedFile.analysed(A, "r1", MergeCase.analysis(OLD))));
         assertEquals(Acceptance.ACCEPTED, issues.acceptAnalysed(ticket, Layer.BASELINE,
             AnalysedFile.analysed(A, "r2", MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)))));
-        assertEquals(" | fixed k1", shown(A));
+        assertEquals(" | hidden k1", shown(A));
     }
 
     @Test
@@ -316,7 +315,7 @@ public class ProjectIssuesTest
     {
         load(Layer.BASELINE, complete(issue("k1", A, 2)));
         issues.fileDeleted(A);
-        assertEquals(" | fixed k1", shown(A));
+        assertEquals(" | hidden k1", shown(A));
 
         change(B, SHIFTED, MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)),
             MergeCase.analysis(SHIFTED, MergeCase.live(MAGIC, 3)));
@@ -325,10 +324,10 @@ public class ProjectIssuesTest
 
         assertEquals("k1@3", shown(B));
         assertEquals("", shown(A));
-        assertEquals(1, issues.merged().whole().counts().total());
+        assertEquals(1, issues.merged().whole(ChangeScope.unknown()).counts().total());
 
         issues.closeFile(B);
-        assertEquals(" | fixed k1", shown(A));
+        assertEquals(" | hidden k1", shown(A));
         assertNull(shown(B));
     }
 
@@ -441,7 +440,7 @@ public class ProjectIssuesTest
         assertEquals(List.of(Set.of("src/M7.bsl")), changes);
         assertSame(before.files().get("src/M8.bsl"), issues.merged().files().get("src/M8.bsl"));
         assertNotSame(before.files().get("src/M7.bsl"), issues.merged().files().get("src/M7.bsl"));
-        assertEquals(10_000, issues.merged().whole().counts().total());
+        assertEquals(10_000, issues.merged().whole(ChangeScope.unknown()).counts().total());
         assertEquals("a published snapshot never changes", 1_000, before.files().size());
     }
 
@@ -609,15 +608,36 @@ public class ProjectIssuesTest
             issue("o1", "other/C.bsl", 4, SonarSeverity.MINOR)));
         ProjectIssuesSnapshot snapshot = issues.merged();
 
-        IssueProjection whole = snapshot.whole();
+        IssueProjection whole = snapshot.whole(ChangeScope.unknown());
         assertEquals(new SeverityCounts(1, 1, 0, 1, 1), whole.counts());
         assertEquals("p1@project o1@outside", MergeCase.describe(whole.withoutFile()));
         assertEquals(List.of(A, B), whole.files().stream().map(FileIssues::path).toList());
 
-        assertEquals(new SeverityCounts(1, 0, 0, 0, 0), snapshot.file(A).counts());
-        assertEquals(0, snapshot.file("src/None.bsl").counts().total());
+        assertEquals(new SeverityCounts(1, 0, 0, 0, 0), snapshot.file(A, ChangeScope.unknown()).counts());
+        assertEquals(0, snapshot.file("src/None.bsl", ChangeScope.unknown()).counts().total());
         assertEquals("k2@file", MergeCase.describe(
             snapshot.changes(ChangeScope.of(Set.of(B, "src/None.bsl"))).files().get(0)));
+    }
+
+    @Test
+    public void onlyIssuesHiddenInMyFilesAreFixedByMe()
+    {
+        load(Layer.BASELINE, complete(issue("k1", A, 2), issue("k2", B, 2)));
+        for (String path : List.of(A, B))
+        {
+            change(path, FIXED, MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2)), MergeCase.analysis(FIXED));
+        }
+        ProjectIssuesSnapshot snapshot = issues.merged();
+        ChangeScope mine = ChangeScope.of(Set.of(A));
+
+        assertEquals("hidden, but not counted", " | hidden k2", shown(B));
+        assertEquals(OptionalInt.of(1), snapshot.whole(mine).fixedLocally());
+        assertEquals(OptionalInt.of(1), snapshot.changes(mine).fixedLocally());
+        assertEquals(OptionalInt.of(1), snapshot.file(A, mine).fixedLocally());
+        assertEquals(OptionalInt.of(0), snapshot.file(B, mine).fixedLocally());
+        assertEquals(OptionalInt.empty(), snapshot.whole(ChangeScope.unknown()).fixedLocally());
+        assertEquals(OptionalInt.empty(), snapshot.file(A, ChangeScope.unknown()).fixedLocally());
+        assertEquals(OptionalInt.empty(), snapshot.changes(ChangeScope.unknown()).fixedLocally());
     }
 
     @Test

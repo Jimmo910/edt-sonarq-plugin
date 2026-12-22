@@ -23,16 +23,18 @@ import ru.jimmo.edt.sonarq.core.merge.SourceText;
  * @param changedLines the changed lines of the text, {@code null} when unknown
  * @param liveState the state of the live analysis of the text, not {@code null}
  * @param live the last complete live result, {@code null} when there is none
+ * @param liveChangedLines the changed lines of the text of {@code live}, {@code null} when unknown
  * @param baseline the file at the revision of the branch analysis, not {@code null}
  * @param mergeRequest the file at the revision of the merge request analysis, not {@code null}
  */
 record WorkingFile(String path, long lifetime, long stamp, SourceText text, Set<Integer> changedLines,
-    LiveState liveState, LiveAnalysis live, AnalysedFile baseline, AnalysedFile mergeRequest)
+    LiveState liveState, LiveAnalysis live, Set<Integer> liveChangedLines, AnalysedFile baseline,
+    AnalysedFile mergeRequest)
 {
     static WorkingFile added(String path, long lifetime)
     {
         AnalysedFile pending = AnalysedFile.pending(path, null);
-        return new WorkingFile(path, lifetime, 0, null, null, LiveState.PENDING, null, pending, pending);
+        return new WorkingFile(path, lifetime, 0, null, null, LiveState.PENDING, null, null, pending, pending);
     }
 
     boolean deleted()
@@ -48,18 +50,28 @@ record WorkingFile(String path, long lifetime, long stamp, SourceText text, Set<
     WorkingFile withText(SourceText newText, Set<Integer> newChangedLines)
     {
         return new WorkingFile(path, lifetime, stamp + 1, newText, newChangedLines,
-            newText != null ? LiveState.PENDING : LiveState.NOT_ANALYSED, live, baseline, mergeRequest);
+            newText != null ? LiveState.PENDING : LiveState.NOT_ANALYSED, live, liveChangedLines, baseline,
+            mergeRequest);
     }
 
     WorkingFile withLive(LiveState newState, LiveAnalysis newLive)
     {
-        return new WorkingFile(path, lifetime, stamp, text, changedLines, newState, newLive, baseline,
+        return new WorkingFile(path, lifetime, stamp, text, changedLines, newState, newLive, changedLines, baseline,
             mergeRequest);
+    }
+
+    /**
+     * @return this file with the last complete result kept, never {@code null}
+     */
+    WorkingFile withFailedLive()
+    {
+        return new WorkingFile(path, lifetime, stamp, text, changedLines, LiveState.FAILED, live, liveChangedLines,
+            baseline, mergeRequest);
     }
 
     WorkingFile withAnalysed(Layer layer, AnalysedFile file)
     {
-        return new WorkingFile(path, lifetime, stamp, text, changedLines, liveState, live,
+        return new WorkingFile(path, lifetime, stamp, text, changedLines, liveState, live, liveChangedLines,
             layer == Layer.BASELINE ? file : baseline, layer == Layer.BASELINE ? mergeRequest : file);
     }
 
@@ -69,7 +81,7 @@ record WorkingFile(String path, long lifetime, long stamp, SourceText text, Set<
     WorkingFile withOldEngine()
     {
         return new WorkingFile(path, lifetime, stamp, text, changedLines,
-            liveState == LiveState.COMPLETE ? LiveState.STALE : liveState, live, baseline.outdated(),
-            mergeRequest.outdated());
+            liveState == LiveState.COMPLETE ? LiveState.STALE : liveState, live, liveChangedLines,
+            baseline.outdated(), mergeRequest.outdated());
     }
 }

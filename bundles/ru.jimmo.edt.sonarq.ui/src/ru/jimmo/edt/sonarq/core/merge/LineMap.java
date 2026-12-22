@@ -105,11 +105,11 @@ final class LineMap
     /**
      * @param oldLine a line of the old text
      * @param newLine a line of the new text
-     * @return whether both lines are in the same changed hunk
+     * @return whether both lines are in the same changed hunk and neither has a counterpart
      */
-    boolean sameHunk(int oldLine, int newLine)
+    boolean mayBeRewritten(int oldLine, int newLine)
     {
-        return hunkOfOld[oldLine] != NO_HUNK && hunkOfOld[oldLine] == hunkOfNew[newLine];
+        return newLineOf[oldLine] == 0 && isChanged(newLine) && hunkOfOld[oldLine] == hunkOfNew[newLine];
     }
 
     private void mapEqual(int oldIndex, int newIndex, int count)

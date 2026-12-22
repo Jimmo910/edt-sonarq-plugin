@@ -33,6 +33,7 @@ import static ru.jimmo.edt.sonarq.core.merge.MergeCase.withRange;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.Test;
@@ -70,7 +71,7 @@ public class FileMergerTest
     @Test
     public void issueFixedOnItsLine()
     {
-        assertEquals("k2@8 | fixed k1", describe(new MergeCase()
+        assertEquals("k2@8 | hidden k1", describe(new MergeCase()
             .baseline(layer(analysed(MODULE, live(MAGIC, 2), live(MAGIC, 8)), server("k1", MAGIC, 2),
                 server("k2", MAGIC, 8)))
             .current(replace(MODULE, 2, "    Ставка = СтавкаПоУмолчанию();"), live(MAGIC, 8)).merge()));
@@ -86,7 +87,7 @@ public class FileMergerTest
     @Test
     public void shortenedMethodLosesIssueOnUnchangedHeader()
     {
-        assertEquals(" | fixed k1", describe(new MergeCase()
+        assertEquals(" | hidden k1", describe(new MergeCase()
             .baseline(layer(analysed(MODULE, live(SIZE, 1)), server("k1", SIZE, 1)))
             .current(delete(MODULE, 3, 3)).live(LiveState.COMPLETE, analysis(delete(MODULE, 3, 3))).merge()));
     }
@@ -105,7 +106,7 @@ public class FileMergerTest
         List<String> suppressed = insert(insert(MODULE, 3, "    // BSLLS:MagicNumber-on"), 2,
             "    // BSLLS:MagicNumber-off");
 
-        assertEquals("k2@10 | fixed k1", describe(new MergeCase()
+        assertEquals("k2@10 | hidden k1", describe(new MergeCase()
             .baseline(layer(analysed(MODULE, live(MAGIC, 2), live(MAGIC, 8)), server("k1", MAGIC, 2),
                 server("k2", MAGIC, 8)))
             .current(suppressed, live(MAGIC, 10)).merge()));
@@ -120,7 +121,7 @@ public class FileMergerTest
         AnalysedFile analysed = analysed(secondSuppressed, live(MAGIC, 2));
         MergeCase merge = new MergeCase().current(firstSuppressed, live(MAGIC, 9));
 
-        assertEquals("+MagicNumber@9 | fixed k1",
+        assertEquals("+MagicNumber@9 | hidden k1",
             describe(merge.baseline(layer(analysed, server("k1", MAGIC, 2))).merge()));
         assertEquals("the old issue is resolved on the server", "+MagicNumber@9",
             describe(merge.baseline(layer(analysed)).merge()));
@@ -137,7 +138,7 @@ public class FileMergerTest
     @Test
     public void otherMessageOnRewrittenLineIsAnotherIssue()
     {
-        assertEquals("+MagicNumber@2 | fixed k1", describe(new MergeCase()
+        assertEquals("+MagicNumber@2 | hidden k1", describe(new MergeCase()
             .baseline(layer(analysed(MODULE, withMessage(live(MAGIC, 2), "5")), server("k1", MAGIC, 2)))
             .current(replace(MODULE, 2, "    Ставка = 9;"), withMessage(live(MAGIC, 2), "9")).merge()));
     }
@@ -149,7 +150,7 @@ public class FileMergerTest
         SonarIssue five = withRange(withMessage(server("k5", MAGIC, 2), "5"), 13, 14);
         SonarIssue seven = withRange(withMessage(server("k7", MAGIC, 2), "7"), 17, 18);
 
-        assertEquals("k7@2 | fixed k5", describe(new MergeCase()
+        assertEquals("k7@2 | hidden k5", describe(new MergeCase()
             .baseline(layer(analysed(before, five, seven), five, seven))
             .current(replace(MODULE, 2, "    Ставка = Минимум * 7;"), withMessage(live(MAGIC, 2), "7")).merge()));
     }
@@ -240,7 +241,7 @@ public class FileMergerTest
             .current(insert(parsed, 1, "Если Тогда ("))
             .live(LiveState.FAILED, analysis(parsed, live(UNUSED, 8))).merge();
 
-        assertEquals("+UnusedLocalVariable@9~ | fixed k1", describe(merged));
+        assertEquals("+UnusedLocalVariable@9~ | hidden k1", describe(merged));
         assertEquals(LiveState.FAILED, merged.liveState());
         assertTrue(merged.stale());
     }
@@ -320,15 +321,15 @@ public class FileMergerTest
         MergeCase merge = new MergeCase().baseline(layer(analysed(before, live(MAGIC, 4), live(MAGIC, 10)),
             server("k1", MAGIC, 4), server("k2", MAGIC, 10)));
 
-        assertEquals("k2@9 | fixed k1", describe(merge.current(after, live(MAGIC, 9)).merge()));
-        assertEquals("without the engine", "k2@9 | fixed k1",
+        assertEquals("k2@9 | hidden k1", describe(merge.current(after, live(MAGIC, 9)).merge()));
+        assertEquals("without the engine", "k2@9 | hidden k1",
             describe(merge.live(LiveState.PENDING, null).merge()));
     }
 
     @Test
     public void deletedHunkHidesItsIssuesWithoutTheEngine()
     {
-        assertEquals("k2@2 | fixed k1", describe(new MergeCase()
+        assertEquals("k2@2 | hidden k1", describe(new MergeCase()
             .baseline(layer(textOnly(MODULE, LiveState.FAILED), server("k1", MAGIC, 2), server("k2", MAGIC, 8)))
             .current(delete(MODULE, 1, 6)).merge()));
     }
@@ -419,7 +420,7 @@ public class FileMergerTest
             .baseline(layer(analysed(MODULE, live(SIZE, 0)), server("k1", SIZE, 0)));
 
         assertEquals("k1@file", describe(merge.live(LiveState.FAILED, null).merge()));
-        assertEquals(" | fixed k1", describe(merge.live(LiveState.COMPLETE, analysis(MODULE)).merge()));
+        assertEquals(" | hidden k1", describe(merge.live(LiveState.COMPLETE, analysis(MODULE)).merge()));
     }
 
     @Test
@@ -429,7 +430,7 @@ public class FileMergerTest
             .baseline(layer(UNAVAILABLE, hashed("k1", MAGIC, 2, MODULE), server("k0", SIZE, 0)))
             .mergeRequest(layer(UNAVAILABLE, hashed("m1", MAGIC, 2, MODULE))).mergeDeleted();
 
-        assertEquals(" | fixed k0 k1", describe(merged));
+        assertEquals(" | hidden k0 k1", describe(merged));
         assertEquals(SeverityCounts.ZERO, merged.counts());
     }
 
@@ -445,8 +446,8 @@ public class FileMergerTest
     @Test
     public void projectLevelIssueHasNoFile()
     {
-        List<MergedIssue> merged = FileMerger.mergeWithoutFile(List.of(server("k1", EDT, 0)),
-            List.of(server("m1", MAGIC, 3)),
+        List<MergedIssue> merged = FileMerger.mergeWithoutFile(ListedIssues.of(List.of(server("k1", EDT, 0))),
+            ListedIssues.of(List.of(server("m1", MAGIC, 3))),
             issue -> issue.line() == 0 ? IssuePlace.PROJECT : IssuePlace.OUTSIDE);
 
         assertEquals("k1@project m1@outside#m1", describe(merged));
@@ -502,11 +503,11 @@ public class FileMergerTest
     }
 
     @Test
-    public void liveDiagnosticOnTheSameCodeGivesAnUnplacedIssueItsLine()
+    public void liveDiagnosticOnTheSameCodeDoesNotProveThePlace()
     {
         List<String> current = insert(MODULE, 1, "// Скидки");
 
-        assertEquals("k1@3", describe(new MergeCase()
+        assertEquals("k1@?", describe(new MergeCase()
             .baseline(layer(UNAVAILABLE, hashed("k1", MAGIC, 2, MODULE)))
             .current(current, live(MAGIC, 3)).changedLines(1).merge()));
     }
@@ -567,7 +568,7 @@ public class FileMergerTest
         AnalysedFile analysed = analysed(twins, live(MAGIC, 2), live(MAGIC, 8));
         List<String> current = replace(replace(twins, 2, "    Ставка = Первая();"), 8, "    Ставка = Вторая();");
 
-        assertEquals(" | fixed k1 m1", describe(new MergeCase()
+        assertEquals(" | hidden k1 m1", describe(new MergeCase()
             .baseline(layer(analysed, server("k1", MAGIC, 2)))
             .mergeRequest(layer(analysed, server("m1", MAGIC, 8)))
             .current(current).live(LiveState.COMPLETE, analysis(current)).merge()));
@@ -583,9 +584,9 @@ public class FileMergerTest
             .baseline(layer(analysed(MODULE, live(MAGIC, 2)), server("k1", MAGIC, 2)))
             .current(fixed).live(LiveState.COMPLETE, analysis(fixed));
 
-        assertEquals("the line moved", " | fixed k1", describe(merge
+        assertEquals("the line moved", " | hidden k1", describe(merge
             .mergeRequest(layer(analysed(shifted, live(MAGIC, 3)), server("m1", MAGIC, 3))).merge()));
-        assertEquals("the line changed, the key did not", " | fixed k1", describe(merge
+        assertEquals("the line changed, the key did not", " | hidden k1", describe(merge
             .mergeRequest(layer(analysed(rewritten, live(MAGIC, 2)), server("k1", MAGIC, 2))).merge()));
     }
 
@@ -593,8 +594,9 @@ public class FileMergerTest
     public void issuesOutsideTheProjectAreJoinedByTheirFile()
     {
         List<MergedIssue> merged = FileMerger.mergeWithoutFile(
-            List.of(outside("a", "other/A.bsl"), outside("b", "other/B.bsl")),
-            List.of(outside("mb", "other/B.bsl"), outside("ma", "other/A.bsl")), issue -> IssuePlace.OUTSIDE);
+            ListedIssues.of(List.of(outside("a", "other/A.bsl"), outside("b", "other/B.bsl"))),
+            ListedIssues.of(List.of(outside("mb", "other/B.bsl"), outside("ma", "other/A.bsl"))),
+            issue -> IssuePlace.OUTSIDE);
 
         assertEquals("a@outside#ma b@outside#mb", describe(merged));
     }
@@ -626,7 +628,7 @@ public class FileMergerTest
 
         assertEquals("", describe(merge.mergeRequest(layer(analysed)).merge()));
         assertEquals("an incomplete list proves nothing", "?UnusedLocalVariable@8",
-            describe(merge.mergeRequest(new ServerLayer(List.of(), false, analysed)).merge()));
+            describe(merge.mergeRequest(new ServerLayer(ListedIssues.EMPTY, false, analysed)).merge()));
     }
 
     // Incomplete server data
@@ -635,11 +637,34 @@ public class FileMergerTest
     public void truncatedBaselineShowsOldLiveIssuesAsUnverified()
     {
         List<String> current = replace(MODULE, 9, "    Сообщить(100);");
-        ServerLayer truncated = new ServerLayer(List.of(server("k1", MAGIC, 2)), false,
+        ServerLayer truncated = new ServerLayer(ListedIssues.of(List.of(server("k1", MAGIC, 2))), false,
             analysed(MODULE, live(MAGIC, 2), live(MAGIC, 8)));
 
         assertEquals("k1@2 ?MagicNumber@8 +MagicNumber@9", describe(new MergeCase().baseline(truncated)
             .current(current, live(MAGIC, 2), live(MAGIC, 8), live(MAGIC, 9)).merge()));
+    }
+
+    @Test
+    public void unconfirmedIssueIsPlacedOnlyInTheTextItWasReportedOn()
+    {
+        AnalysedFile analysed = analysed(MODULE, live(MAGIC, 2));
+        List<SonarIssue> issues = List.of(server("k1", MAGIC, 2));
+        MergeCase merge = new MergeCase().current(insert(MODULE, 1, "// Скидки"), live(MAGIC, 3));
+
+        assertEquals("the same revision", "k1@3~", describe(merge
+            .baseline(new ServerLayer(new ListedIssues(issues, Map.of("k1", "r1")), false, analysed)).merge()));
+        assertEquals("an earlier revision", "?MagicNumber@3 k1@?~", describe(merge
+            .baseline(new ServerLayer(new ListedIssues(issues, Map.of("k1", "r0")), false, analysed)).merge()));
+    }
+
+    @Test
+    public void mergeRequestConfirmsAnUnconfirmedIssueOfTheBranch()
+    {
+        AnalysedFile analysed = textOnly(MODULE, LiveState.FAILED);
+        ListedIssues unconfirmed = new ListedIssues(List.of(server("k1", MAGIC, 2)), Map.of("k1", "r1"));
+
+        assertEquals("k1@2#m1", describe(new MergeCase().baseline(new ServerLayer(unconfirmed, false, analysed))
+            .mergeRequest(layer(analysed, server("m1", MAGIC, 2))).merge()));
     }
 
     @Test
@@ -692,7 +717,7 @@ public class FileMergerTest
             }
         }
         MergeCase merge = new MergeCase()
-            .baseline(new ServerLayer(server, true, analysed(before, old.toArray(SonarIssue[]::new))))
+            .baseline(new ServerLayer(ListedIssues.of(server), true, analysed(before, old.toArray(SonarIssue[]::new))))
             .current(after, current.toArray(SonarIssue[]::new));
 
         long start = System.nanoTime();
@@ -700,7 +725,7 @@ public class FileMergerTest
         long millis = (System.nanoTime() - start) / 1_000_000;
 
         assertEquals(server.size(), merged.issues().size());
-        assertEquals(List.of(), merged.fixedLocally());
+        assertEquals(List.of(), merged.hidden());
         assertTrue(merged.issues().stream().allMatch(issue -> issue.origin() == IssueOrigin.SERVER
             && issue.place() == IssuePlace.LINE));
         assertTrue("took " + millis + " ms", millis < LARGE_MODULE_LIMIT_MILLIS);

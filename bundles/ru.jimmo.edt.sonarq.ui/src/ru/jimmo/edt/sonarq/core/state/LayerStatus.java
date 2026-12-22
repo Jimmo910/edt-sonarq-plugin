@@ -13,9 +13,10 @@ import java.time.Instant;
  *
  * @param source the analysed branch or the merge request, {@code null} when nothing is loaded
  * @param revision the analysed revision, {@code null} when it is not known
- * @param completeness how much of the list was read, {@code null} when nothing is loaded
+ * @param completeness how much of the list was read, {@code null} when nothing is loaded. An incomplete list is
+ *     shown together with the issues of earlier lists it lacks, which are marked as stale
  * @param stale whether a later refresh failed or was worse, or the checkout changed since
- * @param loaded the number of issues read
+ * @param loaded the number of issues in the last accepted list
  * @param serverTotal the number of issues the server reported
  * @param loadedAt when the list was loaded, {@code null} when nothing is loaded
  */

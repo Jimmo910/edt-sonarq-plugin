@@ -99,19 +99,6 @@ final class LayerComparison
     }
 
     /**
-     * Tells whether the analysed text is the one a server issue was reported on.
-     *
-     * @param issue the server issue, not {@code null}
-     * @param text the analysed text, not {@code null}
-     * @return {@code false} when the line does not exist or has another hash
-     */
-    static boolean agrees(SonarIssue issue, SourceText text)
-    {
-        return issue.line() <= 0 || text.has(issue.line())
-            && (issue.lineHash().isEmpty() || issue.lineHash().equals(text.hash(issue.line())));
-    }
-
-    /**
      * @param ruleKey the rule key, not {@code null}
      * @return whether both results evaluated the rule
      */
@@ -161,23 +148,32 @@ final class LayerComparison
         return pairs;
     }
 
-    /** Pairs the rest by rule, message and code when such a diagnostic is the only one on both sides. */
+    /**
+     * Pairs the rest by rule, message and code when such a diagnostic is the only one on both sides. A line with a
+     * counterpart in the other text was not moved, so its diagnostic really appeared or disappeared.
+     */
     private void pairMovedCode(int[] pairs)
     {
         Map<String, Integer> oldByCode = new HashMap<>();
         for (int index = 0; index < pairs.length; index++)
         {
-            if (pairs[index] < 0)
+            int line = older.get(index).line();
+            if (pairs[index] < 0 && oldToNew.from().has(line) && oldToNew.map().newLineOf(line) == 0)
             {
                 addUnique(oldByCode, older.get(index), oldToNew.from(), index);
             }
+        }
+        if (oldByCode.isEmpty())
+        {
+            return;
         }
         Set<Integer> taken = new HashSet<>();
         Arrays.stream(pairs).forEach(taken::add);
         Map<String, Integer> newByCode = new HashMap<>();
         for (int index = 0; index < newer.issues().size(); index++)
         {
-            if (!taken.contains(index))
+            int line = newer.issues().get(index).line();
+            if (!taken.contains(index) && newer.text().has(line) && oldToNew.map().isChanged(line))
             {
                 addUnique(newByCode, newer.issues().get(index), newer.text(), index);
             }
@@ -194,7 +190,7 @@ final class LayerComparison
 
     private static void addUnique(Map<String, Integer> byCode, SonarIssue issue, SourceText text, int index)
     {
-        if (text.has(issue.line()) && !text.line(issue.line()).isBlank())
+        if (!text.line(issue.line()).isBlank())
         {
             String code = issue.ruleKey() + '\n' + issue.message() + '\n' + text.compact(issue.line());
             byCode.merge(code, index, (one, other) -> IssuePairing.NONE);
@@ -210,7 +206,7 @@ final class LayerComparison
             return follow;
         }
         List<SonarIssue> server = layer.issues().stream()
-            .map(issue -> agrees(issue, oldToNew.from()) ? issue : null).toList();
+            .map(issue -> layer.isOnAnalysedText(issue) ? issue : null).toList();
         // Surviving diagnostics first: an uncertain server issue then follows the one that is still there.
         List<Integer> order = new ArrayList<>();
         addOlder(order, true);
@@ -251,7 +247,7 @@ final class LayerComparison
             SonarIssue candidate = newer.issues().get(index);
             if (!taken[index] && candidate.ruleKey().equals(old.ruleKey())
                 && candidate.message().equals(old.message()) && newer.text().has(candidate.line())
-                && oldToNew.map().sameHunk(old.line(), candidate.line()))
+                && oldToNew.map().mayBeRewritten(old.line(), candidate.line()))
             {
                 taken[index] = true;
                 return index;
