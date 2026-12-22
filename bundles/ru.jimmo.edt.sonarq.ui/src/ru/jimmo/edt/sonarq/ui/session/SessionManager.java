@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,6 +70,9 @@ public final class SessionManager implements EditorFeed.Target
 
     private static final Duration STOP_BUDGET = Duration.ofSeconds(3);
 
+    /** How long to wait for the processes that have to be killed at the end. */
+    private static final Duration KILL_BUDGET = Duration.ofMillis(500);
+
     private static final String MODULE = "bsl"; //$NON-NLS-1$
 
     private static final String METADATA = "mdo"; //$NON-NLS-1$
@@ -88,7 +92,7 @@ public final class SessionManager implements EditorFeed.Target
 
     private final Function<IProject, SessionHost> hosts;
 
-    private final EngineHost engines;
+    private final EngineRegistry engines;
 
     private final SessionScheduler scheduler;
 
@@ -98,6 +102,9 @@ public final class SessionManager implements EditorFeed.Target
 
     /** Guarded by {@code this}, as everything below. */
     private final Map<IProject, Entry> sessions = new HashMap<>();
+
+    /** The sessions of closed projects that have not ended yet; each is completed when it has. */
+    private final Set<CompletableFuture<Void>> ending = new HashSet<>();
 
     private IProject activeProject;
 
@@ -125,7 +132,7 @@ public final class SessionManager implements EditorFeed.Target
     {
         this.suitable = suitable;
         this.hosts = hosts;
-        this.engines = engines;
+        this.engines = new EngineRegistry(engines);
         this.scheduler = scheduler;
         this.display = display;
         this.slot = new EngineSlot(scheduler);
@@ -260,6 +267,10 @@ public final class SessionManager implements EditorFeed.Target
     /** Lets all sessions read the settings again, for example because the token was changed. */
     public synchronized void settingsChanged()
     {
+        if (closed)
+        {
+            return;
+        }
         if (settingsTimer != null)
         {
             settingsTimer.cancel();
@@ -300,19 +311,22 @@ public final class SessionManager implements EditorFeed.Target
     }
 
     /**
-     * Ends all sessions and stops listening.
+     * Ends all sessions and stops listening. Waits also for the sessions of projects closed shortly before. Engines
+     * that are left when the time is over are killed here.
      *
-     * @param budget the longest time to wait, not {@code null}
+     * @param budget the longest time to wait for the sessions, not {@code null}
      * @return whether everything ended in time
      */
     boolean close(Duration budget)
     {
-        List<Entry> ending;
+        List<Entry> open;
+        List<CompletableFuture<Void>> ends;
         synchronized (this)
         {
             closed = true;
-            ending = List.copyOf(sessions.values());
+            open = List.copyOf(sessions.values());
             sessions.clear();
+            ends = new ArrayList<>(ending);
             if (references != null)
             {
                 references.remove();
@@ -325,10 +339,11 @@ public final class SessionManager implements EditorFeed.Target
         ResourcesPlugin.getWorkspace().removeResourceChangeListener(resourceListener);
         InstanceScope.INSTANCE.getNode(SonarqPlugin.PLUGIN_ID).removePreferenceChangeListener(preferenceListener);
         slot.close();
-        CompletableFuture<?>[] ends = ending.stream().map(this::end).toArray(CompletableFuture[]::new);
+        open.forEach(entry -> ends.add(end(entry)));
         try
         {
-            CompletableFuture.allOf(ends).get(budget.toMillis(), TimeUnit.MILLISECONDS);
+            CompletableFuture.allOf(ends.toArray(CompletableFuture[]::new)).get(budget.toMillis(),
+                TimeUnit.MILLISECONDS);
             return true;
         }
         catch (InterruptedException e)
@@ -340,6 +355,10 @@ public final class SessionManager implements EditorFeed.Target
         {
             Platform.getLog(SessionManager.class).warn("The sessions did not end in time", e); //$NON-NLS-1$
             return false;
+        }
+        finally
+        {
+            engines.closeAll(KILL_BUDGET);
         }
     }
 
@@ -387,9 +406,14 @@ public final class SessionManager implements EditorFeed.Target
     private void close(IProject project)
     {
         Entry entry;
+        CompletableFuture<Void> ended = new CompletableFuture<>();
         synchronized (this)
         {
             entry = sessions.remove(project);
+            if (entry != null)
+            {
+                ending.add(ended);
+            }
             if (project.equals(activeProject))
             {
                 activeProject = null;
@@ -398,12 +422,24 @@ public final class SessionManager implements EditorFeed.Target
         }
         if (entry != null)
         {
-            // Nobody waits: this is called in the middle of a workspace operation.
-            end(entry);
+            // Nobody waits here: this is called in the middle of a workspace operation.
+            end(entry).whenComplete((result, failure) ->
+            {
+                synchronized (this)
+                {
+                    ending.remove(ended);
+                }
+                ended.complete(null);
+            });
         }
     }
 
-    private void setActive(IProject project)
+    /**
+     * Makes a project with a session the active one.
+     *
+     * @return whether it was not before
+     */
+    private boolean setActive(IProject project)
     {
         ProjectSession before = null;
         synchronized (this)
@@ -411,7 +447,7 @@ public final class SessionManager implements EditorFeed.Target
             Entry entry = sessions.get(project);
             if (entry == null || project.equals(activeProject))
             {
-                return;
+                return false;
             }
             if (activeProject != null && sessions.containsKey(activeProject))
             {
@@ -424,6 +460,7 @@ public final class SessionManager implements EditorFeed.Target
         {
             before.editorActivated(null);
         }
+        return true;
     }
 
     @Override
@@ -433,6 +470,11 @@ public final class SessionManager implements EditorFeed.Target
         {
             session.activate();
             session.editorChanged(path(file), text, unsaved);
+            // Nobody tells of an activation when the user goes on typing where he was.
+            if (unsaved && setActive(file.getProject()))
+            {
+                session.editorActivated(path(file));
+            }
         });
     }
 
@@ -463,11 +505,20 @@ public final class SessionManager implements EditorFeed.Target
             }
             return;
         }
-        for (IResourceDelta delta : event.getDelta().getAffectedChildren(IResourceDelta.CHANGED))
+        for (IResourceDelta delta : event.getDelta().getAffectedChildren())
         {
-            if (delta.getResource() instanceof IProject project)
+            if (!(delta.getResource() instanceof IProject project))
+            {
+                continue;
+            }
+            if (project.isAccessible())
             {
                 find(project).ifPresent(session -> pass(delta, session));
+            }
+            else
+            {
+                // An editor that was still open may have begun a session while the project was being closed.
+                close(project);
             }
         }
     }

@@ -7,10 +7,15 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
@@ -34,9 +39,23 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
 
     private final ServerCaches caches;
 
-    private final SonarHttpClient http;
+    private final Map<SonarConnection, SonarHttpClient> clients = new ConcurrentHashMap<>();
 
-    private final SonarConnection connection;
+    /** How often each file was read. */
+    final Map<String, Integer> reads = new ConcurrentHashMap<>();
+
+    /** Run once in the middle of a piece of background work: when a saved text, a text of the server or the settings
+     * were read, or before a decision is stored. */
+    final AtomicReference<Runnable> afterText = new AtomicReference<>();
+
+    final AtomicReference<Runnable> afterSource = new AtomicReference<>();
+
+    final AtomicReference<Runnable> afterSettings = new AtomicReference<>();
+
+    final AtomicReference<Runnable> beforeStoring = new AtomicReference<>();
+
+    /** Run once on the lane when a piece of work asks for the folder of the project. */
+    final AtomicReference<Runnable> onFolder = new AtomicReference<>();
 
     volatile SessionSettings settings;
 
@@ -59,9 +78,16 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         this.name = name;
         this.folder = folder;
         this.caches = new ServerCaches(cache);
-        this.connection = SonarConnection.of(serverUrl, "secret-token", 10);
-        this.http = new SonarHttpClient(connection);
         this.settings = new SessionSettings(serverUrl, false, true, 0, BslUpdateChannel.FIXED, null, Set.of());
+    }
+
+    private static void runOnce(AtomicReference<Runnable> hook)
+    {
+        Runnable task = hook.getAndSet(null);
+        if (task != null)
+        {
+            task.run();
+        }
     }
 
     @Override
@@ -73,6 +99,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     @Override
     public Path folder()
     {
+        runOnce(onFolder);
         return folder;
     }
 
@@ -80,8 +107,10 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     public SessionSettings settings()
     {
         SessionSettings now = settings;
-        return new SessionSettings(now.serverUrl(), withoutServer, now.liveAnalysis(), now.refreshMillis(),
-            now.channel(), now.executable(), now.disabledRules());
+        SessionSettings read = new SessionSettings(now.serverUrl(), withoutServer, now.liveAnalysis(),
+            now.refreshMillis(), now.channel(), now.executable(), now.disabledRules());
+        runOnce(afterSettings);
+        return read;
     }
 
     void setLive(boolean live)
@@ -111,6 +140,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     @Override
     public void storeWithoutServer(boolean newValue)
     {
+        runOnce(beforeStoring);
         withoutServer = newValue;
     }
 
@@ -120,7 +150,10 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         try
         {
             Path file = folder.resolve(path);
-            return Files.exists(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+            Optional<String> text = Files.exists(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+            reads.merge(path, 1, Integer::sum);
+            runOnce(afterText);
+            return text;
         }
         catch (IOException e)
         {
@@ -148,13 +181,33 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     @Override
     public Optional<SonarConnection> connection()
     {
-        return Optional.of(connection);
+        return Optional.ofNullable(settings.serverUrl()).map(url -> SonarConnection.of(url, "secret-token", 10));
     }
 
     @Override
     public IServerDataClient client(SonarConnection used)
     {
-        return new SonarDataClient(http);
+        IServerDataClient client =
+            new SonarDataClient(clients.computeIfAbsent(used, SonarHttpClient::new));
+        return (IServerDataClient)Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[] { IServerDataClient.class }, (proxy, method, arguments) ->
+            {
+                try
+                {
+                    return method.invoke(client, arguments);
+                }
+                catch (InvocationTargetException e)
+                {
+                    throw e.getCause();
+                }
+                finally
+                {
+                    if ("source".equals(method.getName()))
+                    {
+                        runOnce(afterSource);
+                    }
+                }
+            });
     }
 
     @Override
@@ -180,6 +233,6 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     @Override
     public void close()
     {
-        http.close();
+        clients.values().forEach(SonarHttpClient::close);
     }
 }

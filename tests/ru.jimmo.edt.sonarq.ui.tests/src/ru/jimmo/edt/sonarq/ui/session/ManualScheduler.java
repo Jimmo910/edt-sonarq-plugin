@@ -54,7 +54,7 @@ final class ManualScheduler implements SessionScheduler
         advance(0);
     }
 
-    /** Moves the clock, running every timer at its time. */
+    /** Moves the clock, running every timer at its time. A running task may call it too: then others overtake it. */
     void advance(long millis)
     {
         long end = now() + millis;
@@ -68,7 +68,7 @@ final class ManualScheduler implements SessionScheduler
         }
         synchronized (this)
         {
-            now = end;
+            now = Math.max(now, end);
         }
     }
 

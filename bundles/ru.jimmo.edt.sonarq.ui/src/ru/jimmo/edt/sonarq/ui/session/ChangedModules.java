@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -33,6 +34,7 @@ import ru.jimmo.edt.sonarq.core.state.FileTicket;
 import ru.jimmo.edt.sonarq.core.state.Layer;
 import ru.jimmo.edt.sonarq.core.state.ProjectIssues;
 import ru.jimmo.edt.sonarq.ui.session.LayerTexts.OldText;
+import ru.jimmo.edt.sonarq.ui.session.TrackedModule.LinesBase;
 
 /**
  * The modules of one session that have a local state: the changed ones, which are analysed live, and the open ones,
@@ -126,8 +128,8 @@ final class ChangedModules
     }
 
     /**
-     * Starts from the beginning for another binding or checkout. The store has dropped its files already. The open
-     * editors are remembered.
+     * Starts from the beginning for another binding. The store has dropped its files already. The open editors are
+     * remembered, the lists of the server are not.
      *
      * @param newSourceFolder the folder of the sources with a slash at the end, or empty, not {@code null}
      * @param newComponentPrefix what the server puts before the path of a file, not {@code null}
@@ -135,13 +137,14 @@ final class ChangedModules
     void reset(String newSourceFolder, String newComponentPrefix)
     {
         started = true;
+        // They would go on asking the server of the old binding.
+        layers.clear();
         sourceFolder = newSourceFolder;
         componentPrefix = newComponentPrefix;
-        layers.clear();
         restart();
     }
 
-    /** Starts from the beginning after a checkout. The store has dropped its files already. */
+    /** Starts from the beginning after a checkout. The store has dropped its files already, but not its lists. */
     void restart()
     {
         cancelReads();
@@ -172,11 +175,13 @@ final class ChangedModules
 
     /**
      * @param changes what git told, not {@code null}
+     * @param savedMeanwhile the files saved while it was asked, which it may have missed, not {@code null}
      */
-    void setChanges(LocalChanges changes)
+    void setChanges(LocalChanges changes, Set<String> savedMeanwhile)
     {
         found = changes;
-        presumed.clear();
+        presumed.retainAll(savedMeanwhile);
+        presume(savedMeanwhile);
         update();
     }
 
@@ -248,17 +253,24 @@ final class ChangedModules
      */
     void saved(Collection<String> paths)
     {
-        boolean presume = found != null && paths.size() <= MAX_PRESUMED;
         for (String path : paths)
         {
             wantText(path);
             touch(path);
-            if (presume && isModule(path))
-            {
-                presumed.add(path);
-            }
+        }
+        if (found != null)
+        {
+            presume(paths);
         }
         update();
+    }
+
+    private void presume(Collection<String> paths)
+    {
+        if (paths.size() <= MAX_PRESUMED)
+        {
+            paths.stream().filter(this::isModule).forEach(presumed::add);
+        }
     }
 
     /**
@@ -448,7 +460,7 @@ final class ChangedModules
         TrackedModule module = modules.get(path);
         if (module != null)
         {
-            module.textWanted = true;
+            module.wantText();
         }
     }
 
@@ -594,6 +606,10 @@ final class ChangedModules
             // An undone edit leads back to a text that was analysed already.
             context.issues().acceptLive(ticket, module.result);
         }
+        else if (module.failed)
+        {
+            context.issues().failLive(ticket);
+        }
         if (added || withOldTexts)
         {
             for (Layer layer : NEWEST_FIRST)
@@ -658,11 +674,12 @@ final class ChangedModules
         String path = module.path;
         if (module.textWanted)
         {
+            int saves = module.saves;
             return new Read(monitor ->
             {
                 SourceText text = context.host().read(path).map(SourceText::of).orElse(null);
-                return () -> textRead(module, text);
-            }, () -> textRead(module, null));
+                return () -> textRead(module, saves, text);
+            }, () -> textRead(module, saves, null));
         }
         for (Layer layer : NEWEST_FIRST)
         {
@@ -673,12 +690,14 @@ final class ChangedModules
                 return new Read(monitor ->
                 {
                     OldText old = texts.read(path, change, monitor);
-                    return () -> oldTextRead(module, layer, texts, old);
-                }, () -> oldTextRead(module, layer, texts,
+                    return () -> oldTextRead(module, layer, texts, change, old);
+                }, () -> oldTextRead(module, layer, texts, change,
                     new OldText(path, AnalysedText.State.UNAVAILABLE, null)));
             }
         }
-        if (module.live && !module.linesKnown && module.text != null && found != null && module.lacksOldText())
+        LinesBase base = linesBase(module);
+        if (module.live && !base.equals(module.linesBase) && module.text != null && found != null
+            && module.lacksOldText())
         {
             Path folder = context.host().folder();
             LocalChanges changes = current;
@@ -686,17 +705,23 @@ final class ChangedModules
             return new Read(monitor ->
             {
                 Set<Integer> lines = ChangedLineSet.of(folder, changes, path, text).orElse(null);
-                return () -> linesRead(module, text, lines);
-            }, () -> linesRead(module, text, null));
+                return () -> linesRead(module, text, base, lines);
+            }, () -> linesRead(module, text, base, null));
         }
         return null;
+    }
+
+    private LinesBase linesBase(TrackedModule module)
+    {
+        LocalChange change = current.files().get(module.path);
+        return new LinesBase(current.mergeBase(), change != null ? change.oldPath() : module.path);
     }
 
     private void start(TrackedModule module, Read read)
     {
         reads++;
         module.reading = true;
-        // A saved text is wanted again when the file is saved during the reading.
+        // It is wanted again when the file is saved during the reading.
         module.textWanted = false;
         Background.Cancellation cancellation = new Background.Cancellation();
         runningReads.add(cancellation);
@@ -722,8 +747,13 @@ final class ChangedModules
         });
     }
 
-    private void textRead(TrackedModule module, SourceText text)
+    private void textRead(TrackedModule module, int saves, SourceText text)
     {
+        if (module.saves != saves)
+        {
+            // Saved again meanwhile; the new text is wanted already.
+            return;
+        }
         // The editor knows better; a file that cannot be read waits for the next change.
         if (text != null && !open.containsKey(module.path)
             && (module.text == null || !module.text.sameLines(text)))
@@ -733,9 +763,11 @@ final class ChangedModules
         }
     }
 
-    private void oldTextRead(TrackedModule module, Layer layer, OldTexts texts, OldText text)
+    /** Takes an analysed text, unless it was looked for in another list or at another path than it would be now. */
+    private void oldTextRead(TrackedModule module, Layer layer, OldTexts texts, LocalChange change, OldText text)
     {
-        if (layers.get(layer) != texts)
+        if (layers.get(layer) != texts
+            || !oldPath(change, module.path).equals(oldPath(module.change, module.path)))
         {
             return;
         }
@@ -757,15 +789,17 @@ final class ChangedModules
         acceptOld(module, layer);
     }
 
-    private void linesRead(TrackedModule module, SourceText text, Set<Integer> lines)
+    /** Takes the changed lines, unless the text or what it is compared with is another one now. */
+    private void linesRead(TrackedModule module, SourceText text, LinesBase base, Set<Integer> lines)
     {
-        if (module.text != text)
+        if (module.text != text || !base.equals(linesBase(module)))
         {
             return;
         }
-        module.linesKnown = true;
+        boolean changed = !Objects.equals(module.lines, lines);
+        module.linesBase = base;
         module.lines = lines;
-        if (lines != null)
+        if (changed)
         {
             publishText(module, false);
         }

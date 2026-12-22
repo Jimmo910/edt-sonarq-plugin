@@ -261,8 +261,10 @@ final class ServerLists
             return null;
         }
 
-        SonarConnection connection = server.connection().orElseThrow(
-            () -> new SonarServerException(FailureKind.INVALID_URL, "No server address", null)); //$NON-NLS-1$
+        // The address in the settings may be another one already, although the session was not told yet.
+        SonarConnection connection = server.connection()
+            .filter(found -> found.baseUrl().equals(current.inputs.serverUrl())).orElseThrow(
+                () -> new SonarServerException(FailureKind.INVALID_URL, "No such server address", null)); //$NON-NLS-1$
         IServerDataClient client = server.client(connection);
         QualityProfileLoader profiles = new QualityProfileLoader(client, cache);
         profiles.cached(projectKey).ifPresent(profile -> post(current, () -> listener.profileKnown(profile)));
@@ -466,7 +468,8 @@ final class ServerLists
         {
             return false;
         }
-        layers.put(layer, new LayerTexts(loaded, mapping(), context.host().server(), cache, context.host().folder()));
+        layers.put(layer, new LayerTexts(loaded, mapping(), context.host().server(), inputs.serverUrl(), cache,
+            context.host().folder()));
         return true;
     }
 

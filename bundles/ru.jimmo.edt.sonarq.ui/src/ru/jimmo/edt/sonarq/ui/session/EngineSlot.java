@@ -33,6 +33,8 @@ public final class EngineSlot
 
     private SessionScheduler.Timer timer;
 
+    private boolean closed;
+
     /**
      * @param scheduler measures the time, not {@code null}
      */
@@ -51,7 +53,7 @@ public final class EngineSlot
     {
         synchronized (this)
         {
-            if (client == owner || !waiting.add(client))
+            if (closed || client == owner || !waiting.add(client))
             {
                 return;
             }
@@ -107,9 +109,10 @@ public final class EngineSlot
         plan();
     }
 
-    /** Forgets the timer. */
+    /** Gives the engine to nobody any more. */
     synchronized void close()
     {
+        closed = true;
         waiting.clear();
         cancelTimer();
     }

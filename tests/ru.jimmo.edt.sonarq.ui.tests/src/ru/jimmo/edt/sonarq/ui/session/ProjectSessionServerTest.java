@@ -388,4 +388,114 @@ public class ProjectSessionServerTest
         kit.scheduler.run();
         assertNull(kit.session.state().openFile());
     }
+
+    @Test
+    public void withoutAServerTheOldOneIsNotAskedAnyMore() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.A, "MARK();\n");
+        kit.session.workWithoutServer(true);
+        kit.scheduler.run();
+        assertNothingIsAsked();
+        assertEquals("nothing is compared", List.of("live@1", "live@2"), kit.shown(SessionKit.B));
+    }
+
+    /** Does what needs lists and analysed texts, and lets a day pass. */
+    private void assertNothingIsAsked() throws Exception
+    {
+        List<String> requests = kit.sonar.http.requests();
+        int before = requests.size();
+        kit.save(SessionKit.B, "MARK();\nMARK();\n");
+        kit.scan();
+        kit.edit(SessionKit.C, "MARK();\n");
+        kit.session.refresh();
+        kit.scheduler.advance(24 * 60 * RETRY);
+        assertEquals(List.of(), List.copyOf(requests.subList(before, requests.size())));
+    }
+
+    @Test
+    public void afterAChangeOfTheServerTheOldOneIsNotAskedAnyMore() throws Exception
+    {
+        try (FakeSonar second = new FakeSonar())
+        {
+            second.put("main", new Issue("s2", SessionKit.C, 2));
+            kit.activate();
+            kit.save(SessionKit.A, "MARK();\n");
+            kit.host.setServerUrl(second.http.url());
+            kit.session.settingsChanged();
+            kit.scheduler.run();
+            assertEquals(List.of("s2@2"), kit.shown(SessionKit.C));
+            assertNothingIsAsked();
+        }
+    }
+
+    @Test
+    public void aRunningReadingOfTheOldServerIsGivenUp() throws Exception
+    {
+        kit.activate();
+        List<String> requests = kit.sonar.http.requests();
+        int[] before = new int[1];
+        kit.host.afterSource.set(() ->
+        {
+            kit.session.workWithoutServer(true);
+            kit.scheduler.run();
+            before[0] = requests.size();
+        });
+        kit.save(SessionKit.A, "MARK();\n");
+        assertTrue(before[0] > 0);
+        assertEquals(before[0], requests.size());
+    }
+
+    @Test
+    public void onlyTheServerTheProjectIsBoundToIsAsked() throws Exception
+    {
+        try (FakeSonar second = new FakeSonar())
+        {
+            kit.host.setRefresh(15 * RETRY);
+            kit.activate();
+            // The session is told a little later.
+            kit.host.setServerUrl(second.http.url());
+            kit.scheduler.advance(15 * RETRY);
+            assertEquals(List.of(), second.http.requests());
+
+            kit.session.settingsChanged();
+            kit.scheduler.run();
+            assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+            assertFalse(second.http.requests().isEmpty());
+        }
+    }
+
+    @Test
+    public void aLookAtHeadThatBeganEarlierDoesNotCount()
+    {
+        kit.sonar.branches.add("other");
+        kit.activate();
+        long loads = kit.sonar.requests(SEARCH);
+        kit.host.afterSettings.set(SessionKit.step(() ->
+        {
+            kit.repository.branch("other");
+            kit.session.headMayHaveChanged();
+            kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+            return null;
+        }));
+        kit.session.settingsChanged();
+        kit.scheduler.run();
+        assertEquals("other", kit.session.state().scope().scope().branch());
+        assertEquals("only the new branch is loaded", loads + 1, kit.sonar.requests(SEARCH));
+    }
+
+    @Test
+    public void theLastDecisionAboutTheServerStays()
+    {
+        kit.activate();
+        kit.host.beforeStoring.set(() ->
+        {
+            kit.session.workWithoutServer(false);
+            kit.scheduler.run();
+        });
+        kit.session.workWithoutServer(true);
+        kit.scheduler.run();
+        assertFalse(kit.host.withoutServer);
+        assertEquals(BindingState.Kind.BOUND, kit.session.state().binding().kind());
+    }
 }

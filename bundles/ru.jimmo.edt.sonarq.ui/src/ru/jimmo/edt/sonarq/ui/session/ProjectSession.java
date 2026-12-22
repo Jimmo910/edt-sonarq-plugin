@@ -43,7 +43,7 @@ import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
  * on it, so none of them has locks.</li>
  * <li><b>Background work</b> ({@link Background}) reads files, git and the server on other threads and returns its
  * result to the lane. Per session there are at most: one load of the server, one search for the binding, one scan of
- * git, three reads of texts, one preparation of the engine.</li>
+ * git, three reads of texts, one preparation of the engine or refresh of its mirror.</li>
  * <li><b>The lane of the issues</b> merges the issues and passes the snapshots on to the markers and annotations.</li>
  * <li><b>The UI thread</b> is not used here at all. {@link EditorFeed} copies the texts of the editors in it.</li>
  * </ul>
@@ -51,9 +51,6 @@ import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
  */
 public final class ProjectSession
 {
-    /** How long to collect saved files before git is asked, in milliseconds. */
-    static final long SAVE_PAUSE = 1_000;
-
     /** How long to collect signs of a new HEAD, in milliseconds. */
     static final long HEAD_PAUSE = 300;
 
@@ -116,6 +113,14 @@ public final class ProjectSession
     private boolean readingSurroundings;
 
     private boolean readSurroundingsAgain;
+
+    /** Grows with every new HEAD, so that a look at HEAD that began before it is recognised. */
+    private int headChanges;
+
+    /** The last decision about working without a server as long as it is not stored, else {@code null}. */
+    private Boolean withoutServerWanted;
+
+    private boolean storingWithoutServer;
 
     /** Whether the next look at the surroundings leads to a load in any case. */
     private boolean refreshNow;
@@ -306,11 +311,11 @@ public final class ProjectSession
      */
     public void workWithoutServer(boolean withoutServer)
     {
-        post(() -> background.run(monitor ->
+        post(() ->
         {
-            host.storeWithoutServer(withoutServer);
-            return null;
-        }, (result, failure) -> readSurroundings()));
+            withoutServerWanted = withoutServer;
+            storeWithoutServer();
+        });
     }
 
     /**
@@ -395,7 +400,7 @@ public final class ProjectSession
             }
             if (active)
             {
-                scan.request(SAVE_PAUSE);
+                scan.filesChanged(copy);
             }
         });
     }
@@ -439,7 +444,7 @@ public final class ProjectSession
         if (!disposing)
         {
             disposing = true;
-            background.cancelAll();
+            background.close();
             lane.execute(this::end);
         }
         return disposed;
@@ -475,13 +480,39 @@ public final class ProjectSession
         modules.cancelReads();
         refreshTimer.cancel();
         headTimer.cancel();
-        // Work started since dispose() was called.
-        background.cancelAll();
         engine.close().whenComplete((result, failure) ->
         {
             issuesLane.close();
             lane.close();
             disposed.complete(null);
+        });
+    }
+
+    /** Stores the decisions one after another, so that the last one stays. */
+    private void storeWithoutServer()
+    {
+        if (storingWithoutServer)
+        {
+            return;
+        }
+        boolean stored = withoutServerWanted;
+        withoutServerWanted = null;
+        storingWithoutServer = true;
+        background.run(monitor ->
+        {
+            host.storeWithoutServer(stored);
+            return null;
+        }, (result, failure) ->
+        {
+            storingWithoutServer = false;
+            if (withoutServerWanted != null)
+            {
+                storeWithoutServer();
+            }
+            else
+            {
+                readSurroundings();
+            }
         });
     }
 
@@ -493,13 +524,14 @@ public final class ProjectSession
             return;
         }
         readingSurroundings = true;
+        int seen = headChanges;
         background.run(monitor ->
         {
             Path folder = host.folder();
+            GitHead head = GitHead.read(folder).orElse(null);
             SessionSettings settings = host.settings();
             boolean withSourceFolder = Files.isDirectory(folder.resolve(SOURCE_FOLDER));
-            return new Surroundings(settings, host.storedBinding(), GitHead.read(folder).orElse(null),
-                withSourceFolder);
+            return new Surroundings(settings, host.storedBinding(), head, withSourceFolder);
         }, (read, failure) ->
         {
             readingSurroundings = false;
@@ -508,18 +540,22 @@ public final class ProjectSession
                 readSurroundingsAgain = false;
                 readSurroundings();
             }
+            else if (disposing)
+            {
+                return;
+            }
             else if (failure != null)
             {
                 log(failure);
             }
-            else if (!disposing)
+            else
             {
-                surroundingsRead(read);
+                surroundingsRead(read, seen);
             }
         });
     }
 
-    private void surroundingsRead(Surroundings found)
+    private void surroundingsRead(Surroundings found, int seenHeadChanges)
     {
         Surroundings before = surroundings;
         GitHead newHead = found.head();
@@ -556,11 +592,11 @@ public final class ProjectSession
         updatePermissions();
         if (newHead != null)
         {
-            headRead(newHead);
+            headRead(newHead, seenHeadChanges);
         }
         if (load && binding.isDecided())
         {
-            scan.request(0);
+            scan.request();
         }
         stateChanged();
     }
@@ -611,7 +647,7 @@ public final class ProjectSession
         updatePermissions();
         if (binding.isDecided())
         {
-            scan.request(0);
+            scan.request();
         }
         stateChanged();
     }
@@ -681,7 +717,7 @@ public final class ProjectSession
         }
         if (active && next.isDecided())
         {
-            scan.request(0);
+            scan.request();
         }
     }
 
@@ -734,13 +770,33 @@ public final class ProjectSession
             return;
         }
         Path folder = host.folder();
+        int seen = headChanges;
         background.run(monitor -> GitHead.read(folder), (head, failure) ->
         {
             if (failure == null)
             {
-                head.ifPresent(this::headRead);
+                head.ifPresent(found -> headRead(found, seen));
             }
         });
+    }
+
+    /**
+     * Takes what a look at HEAD found. When HEAD changed after the look began, the result may be the older one, so a
+     * different one is only a reason to look again.
+     *
+     * @param head what was found
+     * @param seenHeadChanges {@link #headChanges} when the look began
+     */
+    private void headRead(GitHead head, int seenHeadChanges)
+    {
+        if (seenHeadChanges == headChanges)
+        {
+            headRead(head);
+        }
+        else if (!head.equals(surroundings.head()))
+        {
+            readHead();
+        }
     }
 
     /**
@@ -757,6 +813,7 @@ public final class ProjectSession
             return false;
         }
         surroundings = surroundings.withHead(head);
+        headChanges++;
         boolean switched = !head.isSameCheckout(before);
         if (switched)
         {
@@ -779,7 +836,7 @@ public final class ProjectSession
             {
                 lists.loadUnlessPaused();
             }
-            scan.request(0);
+            scan.comparisonChanged();
         }
         stateChanged();
         return switched;
@@ -801,7 +858,7 @@ public final class ProjectSession
         // After a switch another scan is on its way, but this one may have seen the files of both branches.
         if (result.head().isEmpty() || !headRead(result.head().get()))
         {
-            modules.setChanges(result.changes());
+            modules.setChanges(result.changes(), result.saved());
         }
     }
 
@@ -881,7 +938,7 @@ public final class ProjectSession
             if (active && !base.equals(lastBase))
             {
                 lastBase = base;
-                scan.request(0);
+                scan.request();
             }
             stateChanged();
         }
@@ -903,7 +960,7 @@ public final class ProjectSession
         {
             if (active)
             {
-                scan.request(0);
+                scan.request();
             }
         }
     }

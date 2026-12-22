@@ -549,4 +549,115 @@ public class ProjectSessionLiveTest
         assertEquals(0, kit.scheduler.timers());
         assertEquals(1, kit.engines.engines.size());
     }
+
+    @Test
+    public void aSaveWhileTheTextIsReadLeadsToOneMoreReading() throws Exception
+    {
+        kit.activate();
+        kit.host.afterText.set(SessionKit.step(() ->
+        {
+            kit.repository.write(SessionKit.A, MORE + "MARK(3);\n");
+            kit.session.filesChanged(List.of(SessionKit.A), false);
+            return null;
+        }));
+        kit.save(SessionKit.A, MORE);
+        assertEquals(List.of("a2@2", "live@4", "live@5"), kit.shown(SessionKit.A));
+        assertEquals(2, kit.host.reads.get(SessionKit.A).intValue());
+    }
+
+    @Test
+    public void aRenameFoundWhileTheAnalysedTextIsReadCounts() throws Exception
+    {
+        kit.activate();
+        String moved = "src/CommonModules/Moved/Module.bsl";
+        kit.repository.write(moved, SessionKit.TEXT);
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.host.afterSource.set(() ->
+        {
+            kit.session.filesChanged(List.of(SessionKit.A, moved), true);
+            kit.scan();
+        });
+        kit.session.editorChanged(moved, SessionKit.TEXT, false);
+        kit.scheduler.run();
+        assertEquals(1, kit.session.state().changes().modules());
+        assertEquals("compared with the text at the old path", List.of("a2@2"), kit.shown(moved));
+    }
+
+    @Test
+    public void anotherMergeBaseBringsOtherChangedLines() throws Exception
+    {
+        kit.sonar.statuses.put("/api/sources/raw", 403);
+        kit.repository.write(SessionKit.A, MORE);
+        String first = kit.repository.commit();
+        kit.repository.write(SessionKit.A, MORE + "MARK(3);\n");
+        kit.activate();
+        assertEquals(List.of("live@4", "live@5"), liveIssues(SessionKit.A));
+
+        kit.repository.remoteBranch("main", first);
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("line 4 is not the user's any more", List.of("live@5"), liveIssues(SessionKit.A));
+        assertEquals(LiveState.COMPLETE, kit.file(SessionKit.A).liveState());
+    }
+
+    private List<String> liveIssues(String path)
+    {
+        return kit.shown(path).stream().filter(issue -> issue.startsWith("live")).toList();
+    }
+
+    @Test
+    public void aModuleSavedDuringAScanStaysChanged() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.A, MORE);
+        kit.host.onFolder.set(() -> kit.session.filesChanged(List.of(SessionKit.B), false));
+        kit.scan();
+        assertEquals("git may have missed it", Set.of(SessionKit.A, SessionKit.B),
+            kit.session.state().changes().scope().paths());
+        kit.scan();
+        assertEquals("the next scan tells", Set.of(SessionKit.A), kit.session.state().changes().scope().paths());
+    }
+
+    @Test
+    public void theMirrorIsRefreshedOnceAtATime() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        kit.activate();
+        int before = kit.engines.mirrorRefreshes;
+        kit.engines.duringMirror.set(() ->
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                changeMetadata();
+            }
+        });
+        changeMetadata();
+        assertEquals(1, kit.engines.mirrorsAtOnce);
+        assertEquals("one more for all changes meanwhile", before + 2, kit.engines.mirrorRefreshes);
+    }
+
+    private void changeMetadata()
+    {
+        kit.session.filesChanged(List.of("src/Catalogs/Goods/Goods.mdo"), false);
+        kit.scheduler.advance(EngineControl.METADATA_PAUSE);
+    }
+
+    @Test
+    public void aCancelledPreparationEndsBeforeTheNextOneBegins() throws Exception
+    {
+        kit.repository.write(SessionKit.A, MORE);
+        kit.engines.duringMirror.set(() ->
+        {
+            for (boolean live : new boolean[] { false, true })
+            {
+                kit.host.setLive(live);
+                kit.session.settingsChanged();
+                kit.scheduler.run();
+            }
+        });
+        kit.activate();
+        assertEquals(1, kit.engines.mirrorsAtOnce);
+        assertEquals(EngineStatus.Kind.READY, kit.session.state().engine().kind());
+        assertEquals(1, kit.engines.running());
+    }
 }

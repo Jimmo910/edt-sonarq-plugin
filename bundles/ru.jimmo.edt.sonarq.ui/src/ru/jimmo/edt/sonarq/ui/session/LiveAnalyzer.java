@@ -34,9 +34,9 @@ public interface LiveAnalyzer
     CompletableFuture<LiveResult> analyze(String modulePath, String text);
 
     /**
-     * Stops the engine for good and waits for its processes to end.
+     * Stops the engine for good and waits for its processes to end. May be called again, also by another thread.
      *
-     * @param budget the longest time to wait, not {@code null}
+     * @param budget the longest time to wait; the processes are killed even when it is zero, not {@code null}
      */
     void close(Duration budget);
 
@@ -69,8 +69,7 @@ public interface LiveAnalyzer
             @Override
             public void close(Duration budget)
             {
-                engine.stop(budget);
-                engine.close();
+                engine.close(budget);
             }
         };
     }

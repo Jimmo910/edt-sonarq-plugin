@@ -68,4 +68,24 @@ public class SuppressedLinesTest
         assertTrue(SuppressedLines.mayContainComment("// bslls:MagicNumber-off"));
         assertFalse(SuppressedLines.mayContainComment("a = 1;"));
     }
+
+    @Test
+    public void aStringLiteralSuppressesNothing()
+    {
+        assertTrue(of("Message(\"// BSLLS-off\");", "a = 1;").isEmpty());
+        assertTrue(of("a = \"\"\"// BSLLS-off\"\"\";").isEmpty());
+        assertTrue(of("a = \"one", "|// BSLLS-off", "|two\";").isEmpty());
+
+        SuppressedLines lines = of("a = \"// BSLLS-off\"; // BSLLS:MagicNumber-off", "b = 2;");
+        assertTrue("the comment after it does", lines.contains(RULE, 1));
+        assertFalse(lines.contains("LineLength", 1));
+        assertFalse(lines.contains(RULE, 2));
+    }
+
+    @Test
+    public void aCommentBetweenTheLinesOfAStringLiteralCounts()
+    {
+        SuppressedLines lines = of("a = \"one", "// BSLLS:MagicNumber-off", "|two\";", "// BSLLS:MagicNumber-on");
+        assertTrue(lines.contains(RULE, 3));
+    }
 }

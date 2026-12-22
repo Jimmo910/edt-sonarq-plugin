@@ -52,7 +52,11 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         }
     };
 
-    private WorkbenchEditors(IWorkbench workbench, OpenEditors editors)
+    /**
+     * @param workbench the running workbench, not {@code null}
+     * @param editors gets the editors, not {@code null}
+     */
+    WorkbenchEditors(IWorkbench workbench, OpenEditors editors)
     {
         this.workbench = workbench;
         this.editors = editors;
@@ -95,7 +99,8 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         }
     }
 
-    private void install()
+    /** Begins to watch, and tells about the editors open now and the active one. */
+    void install()
     {
         editors.addListener(unsaved);
         editors.addListener(quickAssist);
@@ -104,9 +109,23 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
         {
             windowOpened(window);
         }
+        // Nobody will tell about the restored editor the user goes on working in.
+        IEditorPart active = activeEditor();
+        if (active != null)
+        {
+            activate(active);
+        }
     }
 
-    private void uninstall()
+    private IEditorPart activeEditor()
+    {
+        IWorkbenchWindow window = workbench.getActiveWorkbenchWindow();
+        IWorkbenchPage page = window != null ? window.getActivePage() : null;
+        return page != null ? page.getActiveEditor() : null;
+    }
+
+    /** Ends the watching. */
+    void uninstall()
     {
         workbench.removeWindowListener(this);
         for (IWorkbenchWindow window : workbench.getWorkbenchWindows())
@@ -234,6 +253,11 @@ public final class WorkbenchEditors implements IWindowListener, IPartListener2
     public void partInputChanged(IWorkbenchPartReference reference)
     {
         look(reference);
+        IWorkbenchPart part = reference.getPart(false);
+        if (part != null && part == activeEditor())
+        {
+            activate(part);
+        }
     }
 
     @Override

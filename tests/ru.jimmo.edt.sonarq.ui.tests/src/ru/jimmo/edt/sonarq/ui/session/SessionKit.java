@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.Callable;
 
 import ru.jimmo.edt.sonarq.core.anchors.TempDirectories;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
@@ -103,13 +104,29 @@ final class SessionKit implements AutoCloseable
     /** Lets the scan of git after a save happen. */
     void scan()
     {
-        scheduler.advance(ProjectSession.SAVE_PAUSE);
+        scheduler.advance(ChangeScan.PERIOD);
     }
 
     void edit(String path, String text)
     {
         session.editorChanged(path, text, true);
         scheduler.run();
+    }
+
+    /** A step in the middle of another one, see the hooks of {@link FakeHost} and {@link FakeEngines}. */
+    static Runnable step(Callable<?> action)
+    {
+        return () ->
+        {
+            try
+            {
+                action.call();
+            }
+            catch (Exception e)
+            {
+                throw new AssertionError(e);
+            }
+        };
     }
 
     FileIssues file(String path)
