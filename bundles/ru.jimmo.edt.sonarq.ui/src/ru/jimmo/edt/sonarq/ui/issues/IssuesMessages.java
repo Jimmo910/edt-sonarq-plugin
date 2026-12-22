@@ -174,6 +174,7 @@ public final class IssuesMessages extends NLS
     public static String Page_LiveFailed;
     public static String Page_LiveIdle;
     public static String Page_LiveOff;
+    public static String Page_LiveOff_Module;
     public static String Page_LiveOff_Text;
     public static String Page_Loading;
     public static String Page_Loading_Of;
@@ -191,8 +192,13 @@ public final class IssuesMessages extends NLS
     public static String Page_MineUnknown_NoGit;
     public static String Page_MineUnknown_NoHistory;
     public static String Page_MineUnknown_Shallow;
+    public static String Page_ModuleChecking;
+    public static String Page_ModuleChecking_Text;
     public static String Page_ModuleClean;
+    public static String Page_ModuleNotListed;
     public static String Page_ModuleServerClean;
+    public static String Page_ModuleUnchecked;
+    public static String Page_ModuleUnchecked_Limited;
     public static String Page_NeverLoaded;
     public static String Page_NeverLoaded_Text;
     public static String Page_NoModule;
@@ -207,6 +213,7 @@ public final class IssuesMessages extends NLS
     public static String Page_Preparing;
     public static String Page_Preparing_Text;
     public static String Page_ProjectClean;
+    public static String Page_ProjectPartlyChecked;
     public static String Page_ProjectServerClean;
     public static String Page_ProjectUnchecked;
     public static String Page_ProjectUnchecked_Text;

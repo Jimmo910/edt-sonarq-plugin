@@ -669,6 +669,83 @@ public class IssuesPresenterTest
         assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.SERVER_DETAILS), commands(failed.actions()));
     }
 
+    private PageModel module(ViewInput input)
+    {
+        return presenter.present(input, ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE)).page();
+    }
+
+    /** Nobody works with a server; the open module has no issues and was not changed. */
+    private static ViewInput unchanged(LayerStatus check, FileIssues... files)
+    {
+        List<FileIssues> all = new ArrayList<>(List.of(files));
+        all.add(Samples.orders());
+        return Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER).withOpenFile(Samples.GOODS)
+            .withSnapshot(Samples.snapshot(check, List.of(), all));
+    }
+
+    @Test
+    public void aModuleNobodyCheckedIsNotCalledClean()
+    {
+        PageModel page = module(unchanged(LayerStatus.NOT_LOADED));
+        assertEquals("Этот модуль не проверен", page.title());
+        assertEquals(UserCommand.CHECK_PROJECT, page.actions().getFirst().command());
+
+        PageModel off = module(unchanged(LayerStatus.NOT_LOADED).withLive(LiveStatus.DISABLED));
+        assertEquals("Этот модуль не проверен", off.title());
+        assertEquals("На лету модуль не проверяется: проверка на лету выключена.", off.lines().getFirst());
+        assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.ENABLE_LIVE),
+            commands(off.actions()).subList(0, 2));
+
+        FileIssues pending =
+            Samples.file(Samples.GOODS, LiveState.PENDING, LiveMode.STANDALONE, false, 0, List.of());
+        assertEquals("Проверяем этот модуль", module(unchanged(LayerStatus.NOT_LOADED, pending)).title());
+    }
+
+    @Test
+    public void aModuleIsCleanAfterACoveringCheckOrALiveResult()
+    {
+        assertEquals("В этом модуле замечаний нет", module(unchanged(Samples.loaded(4))).title());
+        FileIssues checked =
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        assertEquals("В этом модуле замечаний нет",
+            module(unchanged(LayerStatus.NOT_LOADED, checked)).title());
+
+        ViewInput uncovered = unchanged(Samples.loaded(4)).withUncovered(Set.of(Samples.GOODS));
+        assertEquals("Этот модуль не проверен", module(uncovered).title());
+        assertEquals("Последняя проверка проекта его не охватила.", module(uncovered).lines().getFirst());
+        assertEquals("В этом модуле замечаний нет",
+            module(unchanged(Samples.loaded(4), checked).withUncovered(Set.of(Samples.GOODS))).title());
+
+        LayerStatus limited = new LayerStatus("check", "1", null, Completeness.PARTIAL, Completeness.COMPLETE, false,
+            4, 4, Samples.LOADED);
+        assertEquals("Этот модуль не проверен", module(unchanged(limited)).title());
+    }
+
+    @Test
+    public void anIncompleteListOfTheServerProvesNothingForAModule()
+    {
+        LayerStatus truncated = new LayerStatus("main", "1", "abc", Completeness.TRUNCATED, Completeness.COMPLETE,
+            false, 10_000, 20_000, Samples.LOADED);
+        ViewInput input = Samples.input().withOpenFile("src/CommonModules/Склад/Module.bsl")
+            .withSnapshot(Samples.snapshot(truncated, List.of(), List.of(Samples.orders())));
+        assertEquals("В загруженном списке замечаний к этому модулю нет", module(input).title());
+    }
+
+    @Test
+    public void theProjectIsNotCleanWithModulesTheCheckMissed()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of()))
+            .withUncovered(Set.of(Samples.GOODS));
+        PageModel page = presenter.present(input, WHOLE).page();
+        assertEquals("Проект проверен не полностью", page.title());
+        assertEquals(List.of("Модули, которые менялись во время проверки и в неё не попали: 1."), page.lines());
+        ViewInput live = input.withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of(
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, 0, List.of()))));
+        assertEquals("checked live instead", "В проекте замечаний нет",
+            presenter.present(live, WHOLE).page().title());
+    }
+
     @Test
     public void aMessageOfTheHostAndANoteAboutTheBranchAreShown()
     {

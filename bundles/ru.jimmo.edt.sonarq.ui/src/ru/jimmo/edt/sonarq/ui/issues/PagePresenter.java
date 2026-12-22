@@ -11,7 +11,9 @@ import java.util.List;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
+import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.IssueProjection;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 
 /** Decides which page replaces the list when there is nothing to show in it. */
 final class PagePresenter
@@ -248,6 +250,11 @@ final class PagePresenter
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ProjectServerClean, false);
         }
+        if (unproven == null && input.withoutServer() && (!isComplete(input) || !input.unchecked().isEmpty()))
+        {
+            unproven = PageModel.insteadOfRows(IssuesMessages.Page_ProjectPartlyChecked, lines(incomplete(input)),
+                ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
+        }
         return unproven != null ? unproven
             : PageModel.insteadOfRows(IssuesMessages.Page_ProjectClean, lines(incomplete(input)));
     }
@@ -324,14 +331,70 @@ final class PagePresenter
             return PageModel.insteadOfRows(IssuesMessages.Page_NoModule,
                 List.of(IssuesMessages.Page_NoModule_Text), showWhole(input));
         }
+        LiveStatus.Kind live = input.live().kind();
+        if (Coverage.of(projection.files()).awaited() > 0
+            && (live == LiveStatus.Kind.READY || live == LiveStatus.Kind.PREPARING))
+        {
+            return PageModel.insteadOfRows(IssuesMessages.Page_ModuleChecking,
+                List.of(IssuesMessages.Page_ModuleChecking_Text), showWhole(input));
+        }
         PageModel unproven = unprovenPage(input, projection);
+        boolean checkedLive = input.isCheckedLive(input.openFile());
+        if (unproven == null && !checkedLive && input.withoutServer() && !isCoveredByCheck(input))
+        {
+            return uncheckedModulePage(input);
+        }
         if (unproven == null && input.changes().paths().contains(input.openFile())
             && !isChecked(input, projection))
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ModuleServerClean, true);
         }
+        if (unproven == null && !checkedLive && !isComplete(input))
+        {
+            unproven = PageModel.insteadOfRows(IssuesMessages.Page_ModuleNotListed,
+                lines(incomplete(input), whole(input)), showWhole(input));
+        }
         return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ModuleClean,
             lines(incomplete(input), whole(input)), showWhole(input));
+    }
+
+    /** Tells whether the check of the whole project saw the open module, so that its silence proves something. */
+    private static boolean isCoveredByCheck(ViewInput input)
+    {
+        // An outdated check belongs to another branch, or a later one failed.
+        return input.hasList() && isComplete(input) && !input.snapshot().baseline().stale()
+            && !input.uncovered().contains(input.openFile());
+    }
+
+    /** Tells whether the full list has everything that was found. */
+    private static boolean isComplete(ViewInput input)
+    {
+        LayerStatus baseline = input.issues().baseline();
+        LayerStatus mergeRequest = input.issues().mergeRequest();
+        return (!baseline.isLoaded() || baseline.completeness() == Completeness.COMPLETE)
+            && (!mergeRequest.isLoaded() || mergeRequest.completeness() == Completeness.COMPLETE);
+    }
+
+    /** Without a server neither the check of the whole project nor the live analysis has looked at the open module. */
+    private static PageModel uncheckedModulePage(ViewInput input)
+    {
+        LiveStatus live = input.live();
+        List<ViewAction> actions = new ArrayList<>();
+        actions.add(ViewAction.primary(IssuesMessages.Action_CheckProject, UserCommand.CHECK_PROJECT));
+        String reason = sentence(live.note());
+        if (live.kind() == LiveStatus.Kind.DISABLED)
+        {
+            reason = IssuesMessages.Page_LiveOff_Module;
+            actions.add(ViewAction.link(IssuesMessages.Action_EnableLive, UserCommand.ENABLE_LIVE));
+        }
+        else if (live.kind() == LiveStatus.Kind.FAILED)
+        {
+            actions.addAll(liveFailure());
+        }
+        actions.addAll(List.of(showWhole(input)));
+        return PageModel.insteadOfRows(IssuesMessages.Page_ModuleUnchecked,
+            lines(input.hasList() ? IssuesMessages.Page_ModuleUnchecked_Limited : "", reason, //$NON-NLS-1$
+                whole(input)), actions.toArray(ViewAction[]::new));
     }
 
     private static PageModel unknownChangesPage(ViewInput input)
