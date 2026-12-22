@@ -684,7 +684,7 @@ final class NetworkHttpClient extends HttpClient
                 discard(response.body());
                 throw Failures.authentication(route,
                     "https".equalsIgnoreCase(request.uri().getScheme()), //$NON-NLS-1$
-                    response.headers().allValues("Proxy-Authenticate"), null); //$NON-NLS-1$
+                    response.headers().allValues("Proxy-Authenticate"), true, null); //$NON-NLS-1$
             }
             URI target = nextAddress(request.uri(), response.statusCode(), response.headers(), followed);
             if (target != null)

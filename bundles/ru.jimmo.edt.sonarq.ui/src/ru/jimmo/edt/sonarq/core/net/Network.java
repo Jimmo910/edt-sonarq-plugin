@@ -181,7 +181,8 @@ public final class Network
                 List<String> challenges = connection.getHeaderFields().entrySet().stream()
                     .filter(header -> "Proxy-Authenticate".equalsIgnoreCase(header.getKey())) //$NON-NLS-1$
                     .flatMap(header -> header.getValue().stream()).toList();
-                return Failures.authentication(route, connection instanceof HttpsURLConnection, challenges, failure);
+                return Failures.authentication(route, connection instanceof HttpsURLConnection, challenges, false,
+                    failure);
             }
         }
         return Failures.explain(failure, route, trust) instanceof ConnectionException known ? known : failure;
@@ -246,10 +247,7 @@ public final class Network
         return Trust.Stamp.of(certificateFile.get());
     }
 
-    /**
-     * Answers only the proxy, only for the Basic scheme, and only once: a wrong password repeated many times could lock
-     * the account.
-     */
+    /** Answers only the proxy, and only once: a wrong password repeated many times could lock the account. */
     private static final class ProxyAuthenticator extends Authenticator
     {
         private final ProxyRoute route;
@@ -265,7 +263,6 @@ public final class Network
         protected PasswordAuthentication getPasswordAuthentication()
         {
             if (asked || !route.isHttp() || !route.hasCredentials() || getRequestorType() != RequestorType.PROXY
-                || !Failures.BASIC.equalsIgnoreCase(getRequestingScheme())
                 || !route.host().equalsIgnoreCase(getRequestingHost()) || route.port() != getRequestingPort())
             {
                 return null;
