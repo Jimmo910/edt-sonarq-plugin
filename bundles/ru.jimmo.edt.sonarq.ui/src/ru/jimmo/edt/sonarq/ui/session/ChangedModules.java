@@ -213,6 +213,7 @@ final class ChangedModules
             presumed.retainAll(savedMeanwhile);
         }
         presume(savedMeanwhile);
+        modules.values().stream().filter(module -> module.unreadable).forEach(TrackedModule::wantText);
         update();
     }
 
@@ -565,7 +566,8 @@ final class ChangedModules
         Set<String> edited = known || found == null ? Set.of()
             : changes.keySet().stream().filter(this::isModule).collect(Collectors.toSet());
         Map<Boolean, Set<String>> chosen = candidates.stream().filter(changes::containsKey)
-            .collect(Collectors.partitioningBy(analysed::contains, Collectors.toSet()));
+            .collect(Collectors.partitioningBy(path -> analysed.contains(path) && !modules.get(path).unreadable,
+                Collectors.toSet()));
         state = new ChangesState(found != null, found != null ? found.problem() : null,
             known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), edited, candidates.size(),
             analysedCandidates, chosen.get(true), chosen.get(false));
@@ -588,8 +590,7 @@ final class ChangedModules
         }
         else
         {
-            presumed.stream().map(edits::undecided).filter(Objects::nonNull)
-                .forEach(change -> changes.putIfAbsent(change.path(), change));
+            presumed.forEach(path -> addPresumed(changes, path));
         }
         open.forEach((path, editor) ->
         {
@@ -599,6 +600,22 @@ final class ChangedModules
             }
         });
         return changes;
+    }
+
+    /** Adds a file saved since git was asked. What git told of it stays, unless the file is gone or back since. */
+    private void addPresumed(Map<String, LocalChange> changes, String path)
+    {
+        LocalChange told = changes.get(path);
+        LocalChange change = edits.undecided(path);
+        if (change == null)
+        {
+            // Moved away.
+            changes.remove(path);
+        }
+        else if (told == null || (told.kind() == Kind.DELETED) != (change.kind() == Kind.DELETED))
+        {
+            changes.put(path, change);
+        }
     }
 
     private void track(TrackedModule module, LocalChange change, boolean newLive)
@@ -615,7 +632,7 @@ final class ChangedModules
             {
                 module.deleted = true;
                 module.live = false;
-                module.text = null;
+                module.setText(null);
                 module.result = null;
                 module.forgetOld();
                 issues.fileDeleted(module.path);
@@ -636,7 +653,8 @@ final class ChangedModules
             module.failed = false;
         }
         OpenText editor = open.get(module.path);
-        module.textWanted = editor == null && (module.textWanted || module.text == null && !module.reading);
+        module.textWanted = editor == null
+            && (module.textWanted || module.text == null && !module.reading && !module.unreadable);
         boolean edited = editor != null && (module.text == null || !module.text.sameLines(editor.text()));
         if (edited)
         {
@@ -815,12 +833,26 @@ final class ChangedModules
             // Saved again meanwhile; the new text is wanted already.
             return;
         }
-        // The editor knows better; a file that cannot be read waits for the next change.
-        if (text != null && !open.containsKey(module.path)
-            && (module.text == null || !module.text.sameLines(text)))
+        if (open.containsKey(module.path))
+        {
+            // The editor knows better.
+            return;
+        }
+        boolean wasUnreadable = module.unreadable;
+        if (text == null)
+        {
+            // It waits for the next change or answer of git. What is known belongs to another text.
+            module.loseText();
+            context.issues().closeFile(module.path);
+        }
+        else if (module.text == null || !module.text.sameLines(text))
         {
             module.setText(text);
             publishText(module, false);
+        }
+        if (module.unreadable != wasUnreadable)
+        {
+            update();
         }
     }
 

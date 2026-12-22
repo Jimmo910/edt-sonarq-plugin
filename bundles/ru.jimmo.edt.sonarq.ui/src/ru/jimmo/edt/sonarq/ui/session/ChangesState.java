@@ -24,7 +24,8 @@ import ru.jimmo.edt.sonarq.core.state.ChangeScope;
  * @param modules the number of changed modules; when the changes are not known, only of the edited ones
  * @param analysed how many of them are analysed live, or would be if live analysis was on
  * @param chosen the changed modules that are analysed live, or would be if live analysis was on, not {@code null}
- * @param skipped the other changed modules that were not deleted: there are too many, not {@code null}
+ * @param skipped the other changed modules that were not deleted: there are too many, or the text cannot be read. Not
+ *     {@code null}
  */
 public record ChangesState(boolean calculated, Problem problem, ChangeScope scope, Set<String> edited, int modules,
     int analysed, Set<String> chosen, Set<String> skipped)

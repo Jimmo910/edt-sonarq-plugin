@@ -424,6 +424,69 @@ public class ProjectSessionLiveTest
     }
 
     @Test
+    public void aSavedTextThatCannotBeReadLeavesNoResult() throws Exception
+    {
+        kit.activate();
+        for (boolean git : new boolean[] { true, false })
+        {
+            if (!git)
+            {
+                loseGit();
+            }
+            kit.host.unreadable.clear();
+            kit.save(SessionKit.C, "// nothing " + git + "\n");
+            kit.scan();
+            assertEquals(LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+            assertEquals(Set.of(SessionKit.C), kit.session.state().changes().chosen());
+
+            kit.host.unreadable.add(SessionKit.C);
+            kit.save(SessionKit.C, MORE + "// " + git + "\n");
+            kit.scan();
+            assertNull("the result belongs to another text", kit.file(SessionKit.C));
+            assertEquals(Set.of(SessionKit.C), kit.session.state().changes().skipped());
+            assertEquals(Set.of(), kit.session.state().changes().chosen());
+        }
+
+        kit.host.unreadable.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertEquals("tried again", LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+        assertTrue(liveIssues(SessionKit.C).contains("live@4"));
+        assertEquals(Set.of(SessionKit.C), kit.session.state().changes().chosen());
+    }
+
+    @Test
+    public void aSaveKeepsTheResultUntilTheNewTextIsRead() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.C, "// nothing\n");
+        kit.scan();
+        LiveState[] seen = new LiveState[1];
+        kit.host.afterText.set(() -> seen[0] = kit.file(SessionKit.C).liveState());
+        kit.save(SessionKit.C, "// nothing\n");
+        assertEquals(LiveState.COMPLETE, seen[0]);
+        assertEquals(LiveState.COMPLETE, kit.file(SessionKit.C).liveState());
+    }
+
+    @Test
+    public void aModuleGitToldOfIsKnownToBeDeletedAtOnce() throws Exception
+    {
+        kit.activate();
+        kit.save(SessionKit.A, MORE);
+        kit.scan();
+        Files.delete(kit.repository.root().resolve(SessionKit.A));
+        kit.session.filesChanged(FileChanges.deleted(SessionKit.A));
+        kit.scheduler.run();
+        assertEquals("not a module that cannot be read", Set.of(), kit.session.state().changes().skipped());
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+
+        kit.scan();
+        kit.save(SessionKit.A, MORE);
+        assertEquals("and to be back", Set.of(SessionKit.A), kit.session.state().changes().chosen());
+        assertEquals(List.of("live@4"), liveIssues(SessionKit.A));
+    }
+
+    @Test
     public void aModuleCreatedAgainShowsNothingOfTheDeletedOne() throws Exception
     {
         kit.activate();
