@@ -27,6 +27,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.LiveMode;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
@@ -35,6 +37,7 @@ import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 import ru.jimmo.edt.sonarq.ui.issues.ChangesProblem;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
+import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
 import ru.jimmo.edt.sonarq.ui.issues.LiveStatus;
 import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
@@ -100,6 +103,7 @@ public class IssuesPanelPicturesTest
         ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
         shoot("10-whole-wide", WIDE, Samples.input(), whole);
         shoot("11-whole-by-rule", WIDE, Samples.input(), whole.withGrouping(Grouping.RULE));
+        shoot("17-whole-by-rule-narrow", NARROW, Samples.input(), whole.withGrouping(Grouping.RULE));
         shoot("12-whole-by-severity-narrow", NARROW, Samples.input(), whole.withGrouping(Grouping.SEVERITY));
         shoot("13-whole-flat", WIDE, Samples.input(), whole.withGrouping(Grouping.NONE));
         LayerStatus truncated =
@@ -113,7 +117,7 @@ public class IssuesPanelPicturesTest
             .toggled(SeverityGroup.OTHER));
         MergedIssue unknown = Samples.goods().issues().get(4);
         shoot("16-unknown-line", new Point(1200, 420), Samples.input(), whole,
-            window -> window.panel.reveal(unknown.id()));
+            window -> window.panel.reveal(IssueKey.of(unknown)));
     }
 
     @Test
@@ -133,6 +137,8 @@ public class IssuesPanelPicturesTest
         page("26-live-failed", empty.withConnection(ConnectionStatus.WITHOUT_SERVER)
             .withLive(LiveStatus.failed("Не хватило памяти на чтение конфигурации")));
         page("27-changes-clean", clean());
+        page("35-changes-not-finished", unproven(LiveState.FAILED, LiveMode.COMPARED, true));
+        page("36-changes-not-compared", unproven(LiveState.COMPLETE, LiveMode.NOT_COMPARABLE, false));
         page("28-changes-unknown", Samples.input().withUnknownChanges(ChangesProblem.NO_BASE));
         page("29-not-bound", empty.withConnection(ConnectionStatus.of(ConnectionStatus.Kind.NOT_BOUND)));
     }
@@ -144,6 +150,12 @@ public class IssuesPanelPicturesTest
                 List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()), Samples.goods())));
     }
 
+    private static ViewInput unproven(LiveState state, LiveMode mode, boolean stale)
+    {
+        return clean().withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(),
+            List.of(Samples.file(Samples.ORDERS, state, mode, stale, 1, List.of()), Samples.goods())));
+    }
+
     @Test
     public void banners() throws IOException
     {
@@ -151,6 +163,18 @@ public class IssuesPanelPicturesTest
             Samples.input().withConnection(ConnectionStatus.failed(ConnectionStatus.Kind.UNREACHABLE, null));
         shoot("30-unreachable-wide", WIDE, unreachable, ViewChoices.DEFAULT);
         shoot("31-unreachable-narrow", NARROW, unreachable, ViewChoices.DEFAULT);
+        FileIssues live = Samples.file(Samples.ORDERS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0,
+            Samples.orders().issues().subList(0, 2));
+        shoot("37-unreachable-live-only", NARROW,
+            unreachable.withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(live))),
+            ViewChoices.DEFAULT);
+        FileIssues lines =
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.CHANGED_LINES, false, 0,
+                Samples.order().issues());
+        ViewInput limited = Samples.input().withSnapshot(
+            Samples.snapshot(Samples.loaded(13), List.of(), List.of(Samples.orders(), lines, Samples.goods())));
+        shoot("38-not-compared-wide", WIDE, limited, ViewChoices.DEFAULT);
+        shoot("39-not-compared-narrow", NARROW, limited, ViewChoices.DEFAULT);
         shoot("32-live-failed", NARROW,
             Samples.input().withLive(LiveStatus.failed("Не хватило памяти на чтение конфигурации")),
             ViewChoices.DEFAULT);

@@ -98,15 +98,34 @@ public final class Samples
         return issue(path, severity, message, line, rule, IssueOrigin.LIVE, IssuePlace.LINE, Novelty.NEW, false);
     }
 
-    /** A file with its issues. */
+    /** Two issues of different modules with the same identity, as the live analysis gives them to equal code. */
+    public static List<MergedIssue> twins()
+    {
+        IssueId id = new IssueId(IssueOrigin.LIVE, "twin");
+        return List.of(ORDERS, ORDER).stream().map(path ->
+        {
+            MergedIssue issue = live(path, SonarSeverity.MAJOR, "Одинаковый код", 10, "Twin");
+            return new MergedIssue(id, path, issue.issue(), issue.origin(), issue.place(), 10, null,
+                issue.novelty(), false);
+        }).toList();
+    }
+
+    /** A file with its issues, compared with the server. */
     public static FileIssues file(String path, LiveState live, int fixed, List<MergedIssue> issues)
+    {
+        return file(path, live, LiveMode.COMPARED, false, fixed, issues);
+    }
+
+    /** A file with its issues. */
+    public static FileIssues file(String path, LiveState live, LiveMode mode, boolean stale, int fixed,
+        List<MergedIssue> issues)
     {
         List<SonarIssue> hidden = new ArrayList<>();
         for (int i = 0; i < fixed; i++)
         {
             hidden.add(server(path, SonarSeverity.MAJOR, "Исправлено " + i, i + 1, "Fixed").issue());
         }
-        return new FileIssues(path, null, issues, hidden, live, LiveMode.COMPARED, false,
+        return new FileIssues(path, null, issues, hidden, live, mode, stale,
             SeverityCounts.of(issues));
     }
 
@@ -187,13 +206,19 @@ public final class Samples
     /** A project with many issues, ten in every module. */
     public static ProjectIssuesSnapshot large(int count)
     {
+        return large(count, 10);
+    }
+
+    /** A project with many issues, equally many in every module. */
+    public static ProjectIssuesSnapshot large(int count, int inModule)
+    {
         SonarSeverity[] severities = SonarSeverity.values();
         List<FileIssues> files = new ArrayList<>();
-        for (int module = 0; module < count / 10; module++)
+        for (int module = 0; module < count / inModule; module++)
         {
             String path = "src/CommonModules/Модуль" + (10000 + module) + "/Module.bsl";
             List<MergedIssue> issues = new ArrayList<>();
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < inModule; i++)
             {
                 issues.add(server(path, severities[i % severities.length],
                     "Замечание " + i + " модуля " + module, 10 * i + 1, "Rule" + (module + i) % 90));

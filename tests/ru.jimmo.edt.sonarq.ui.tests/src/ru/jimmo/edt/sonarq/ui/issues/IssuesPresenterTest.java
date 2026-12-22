@@ -13,6 +13,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -20,8 +21,10 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssueOrigin;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
+import ru.jimmo.edt.sonarq.core.merge.LiveMode;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.merge.Novelty;
@@ -216,6 +219,8 @@ public class IssuesPresenterTest
         assertEquals(List.of("Выполнение запроса в цикле", "Unknown"),
             groups.stream().map(IssueGroup::title).toList());
         assertEquals("bsl-language-server:CreateQueryInCycle", groups.getFirst().tooltip());
+        assertEquals("the key follows the name, but is not written twice", List.of("CreateQueryInCycle", ""),
+            groups.stream().map(IssueGroup::detail).toList());
     }
 
     @Test
@@ -370,7 +375,105 @@ public class IssuesPresenterTest
             .withSnapshot(Samples.snapshot(status, List.of(), List.of(Samples.orders())))).status();
     }
 
+    private static ViewInput changed(FileIssues... files)
+    {
+        List<FileIssues> all = new ArrayList<>(List.of(files));
+        all.add(Samples.goods());
+        return Samples.input().withChanges(ChangeScope.of(Set.of(Samples.ORDERS, Samples.ORDER)))
+            .withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(), all));
+    }
+
+    @Test
+    public void outdatedRemovalsAreNotCalledFixed()
+    {
+        FileIssues broken = Samples.file(Samples.ORDER, LiveState.FAILED, LiveMode.COMPARED, true, 1, List.of());
+        ViewModel alone = mine(changed(broken));
+        assertEquals("Проверка 1 модуля не закончена.", alone.status());
+        assertEquals("Проверка не закончена", alone.page().title());
+        assertEquals(List.of("Проверено модулей: 0 из 1. Во всём проекте 5 замечаний.",
+            "Возможно, в тексте модуля есть ошибки."), alone.page().lines());
+        ViewModel both = mine(changed(broken, Samples.orders()));
+        assertEquals("В изменённых модулях: 4 замечания, из них 2 новых. Исправлено с последнего анализа: 3. "
+            + "Проверка 1 модуля не закончена.", both.status());
+        assertEquals("В изменённых модулях: 4 замечания, из них 2 новых. Проверка 1 модуля не закончена.",
+            both.shortStatus());
+        assertTrue(both.statusHint(), both.statusHint().contains("могут измениться"));
+    }
+
+    @Test
+    public void awaitedModulesAreNotCalledClean()
+    {
+        for (LiveState state : List.of(LiveState.PENDING, LiveState.STALE))
+        {
+            ViewModel model = mine(changed(Samples.file(Samples.ORDERS, state, 0, List.of()),
+                Samples.file(Samples.ORDER, state, 0, List.of())));
+            assertEquals("Проверка 2 модулей не закончена.", model.status());
+            assertEquals("Проверяем ваши изменения", model.page().title());
+        }
+        FileIssues pending = Samples.file(Samples.ORDERS, LiveState.PENDING, 0, List.of());
+        assertEquals("the live analysis stopped", "Проверка не закончена",
+            mine(changed(pending).withLive(LiveStatus.failed(null))).page().title());
+    }
+
+    @Test
+    public void modulesNotComparedWithTheServerAreNamed()
+    {
+        FileIssues lines =
+            Samples.file(Samples.ORDERS, LiveState.COMPLETE, LiveMode.CHANGED_LINES, false, 0, List.of());
+        FileIssues nothing =
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, LiveMode.NOT_COMPARABLE, false, 0, List.of());
+        ViewModel empty = mine(changed(lines, nothing));
+        String phrase = "Модули, которые не удалось сравнить с сервером: 2.";
+        assertEquals(phrase, empty.status());
+        assertEquals("Не удалось сравнить модулей: 2.", empty.shortStatus());
+        assertEquals("Проверить изменения полностью не удалось", empty.page().title());
+        assertEquals(List.of(phrase + " Во всём проекте 5 замечаний."), empty.page().lines());
+        assertTrue(empty.statusHint(), empty.statusHint().contains("только в изменённых строках"));
+        assertTrue(empty.statusHint(), empty.statusHint().contains("только замечания с сервера"));
+        assertNull(empty.banner());
+        ViewModel some = mine(changed(Samples.orders(), nothing));
+        assertNull(some.page());
+        assertTrue(some.status(), some.status().endsWith("Модули, которые не удалось сравнить с сервером: 1."));
+        PageModel module = presenter.present(changed(lines).withOpenFile(Samples.ORDERS),
+            ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE)).page();
+        assertEquals("Проверить изменения полностью не удалось", module.title());
+    }
+
     // Banners
+
+    private static ViewInput liveOnly(ConnectionStatus connection)
+    {
+        FileIssues orders = Samples.file(Samples.ORDERS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0,
+            Samples.orders().issues().subList(0, 2));
+        return Samples.input().withConnection(connection)
+            .withSnapshot(Samples.snapshot(LayerStatus.NOT_LOADED, List.of(), List.of(orders)));
+    }
+
+    @Test
+    public void liveIssuesAreShownWhateverTheConnectionIs()
+    {
+        for (Kind kind : Kind.values())
+        {
+            ViewModel model = mine(liveOnly(new ConnectionStatus(kind, null, "trade-main", null)));
+            assertNull(kind.toString(), model.page());
+            assertEquals(2, model.list().shown());
+            boolean silent = kind == Kind.CONNECTED || kind == Kind.WITHOUT_SERVER || kind == Kind.SEARCHING;
+            assertEquals(kind.toString(), silent, model.banner() == null);
+        }
+        ViewModel unreachable = mine(liveOnly(ConnectionStatus.failed(Kind.UNREACHABLE, null)));
+        assertEquals("Показываем только замечания, найденные на лету.", unreachable.banner().text());
+        assertEquals("Список не загружен", unreachable.header().state());
+        assertEquals("a cached list stays as well", 6,
+            mine(Samples.input().withConnection(ConnectionStatus.of(Kind.NOT_BOUND))).list().shown());
+    }
+
+    @Test
+    public void aModuleIsNotCalledCleanWithoutTheListOfTheServer()
+    {
+        ViewInput input = liveOnly(ConnectionStatus.failed(Kind.UNREACHABLE, null)).withOpenFile(Samples.GOODS);
+        assertEquals("Замечания ещё не загружены",
+            presenter.present(input, ViewChoices.DEFAULT.withTab(IssuesTab.OPEN_MODULE)).page().title());
+    }
 
     @Test
     public void anUnreachableServerLeavesTheListAndOffersARetry()
@@ -538,11 +641,24 @@ public class IssuesPresenterTest
     // Lists
 
     @Test
+    public void equalIssuesOfTwoModulesAreFoundInTheirOwnModules()
+    {
+        List<MergedIssue> twins = Samples.twins();
+        ViewInput input = changed(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, twins.subList(0, 1)),
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, 0, twins.subList(1, 2)));
+        IssueList list = mine(input).list();
+        for (MergedIssue twin : twins)
+        {
+            assertEquals(twin, list.at(list.find(IssueKey.of(twin)).orElseThrow()));
+        }
+    }
+
+    @Test
     public void aVanishedIssueIsReplacedByItsNeighbour()
     {
         IssueList list = mine(Samples.input()).list();
         MergedIssue third = list.groups().getFirst().issues().get(2);
-        assertEquals(new IssueList.Position(0, 2), list.find(third.id()).orElseThrow());
+        assertEquals(new IssueList.Position(0, 2), list.find(IssueKey.of(third)).orElseThrow());
         assertEquals(new IssueList.Position(1, 1),
             list.nearest(new IssueList.Position(1, 5)).orElseThrow());
         assertEquals(new IssueList.Position(1, 1),
@@ -561,11 +677,21 @@ public class IssuesPresenterTest
     @Test
     public void tenThousandIssuesAreFilteredWithoutAPause()
     {
-        ProjectIssuesSnapshot large = Samples.large(10_000);
+        checkFilter(Samples.large(10_000), "замечание 7");
+    }
+
+    @Test
+    public void tenThousandModulesAreFilteredWithoutAPause()
+    {
+        checkFilter(Samples.large(10_000, 1), "модуля 7");
+    }
+
+    private void checkFilter(ProjectIssuesSnapshot large, String search)
+    {
         ViewInput input = Samples.input().withSnapshot(large);
         for (Grouping grouping : Grouping.values())
         {
-            ViewChoices choices = WHOLE.withGrouping(grouping).withSearch("замечание 7");
+            ViewChoices choices = WHOLE.withGrouping(grouping).withSearch(search);
             presenter.present(input, choices);
             long start = System.nanoTime();
             ViewModel model = presenter.present(input, choices);

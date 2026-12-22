@@ -11,13 +11,20 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import org.eclipse.swt.SWT;
+import org.eclipse.swt.SWTError;
+import org.eclipse.swt.custom.StyledText;
 import org.eclipse.swt.dnd.Clipboard;
+import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.TextTransfer;
+import org.eclipse.swt.dnd.Transfer;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Event;
@@ -34,7 +41,9 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
+import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
+import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.ViewChoices;
@@ -272,7 +281,7 @@ public class IssuesPanelTest
     {
         open(1200, 400, Samples.input());
         MergedIssue issue = Samples.goods().issues().get(1);
-        assertTrue(window.panel.reveal(issue.id()));
+        assertTrue(window.panel.reveal(IssueKey.of(issue)));
         assertEquals(issue, window.panel.getSelectedIssue());
         assertEquals(IssuesTab.WHOLE_PROJECT, window.panel.getChoices().tab());
     }
@@ -295,6 +304,162 @@ public class IssuesPanelTest
             Duration spent = Duration.ofNanos(System.nanoTime() - start);
             assertTrue(grouping + " took " + spent, spent.compareTo(OPEN_BOUND) < 0);
         }
+    }
+
+    @Test
+    public void tenThousandModulesDoNotCreateAllRows() throws ReflectiveOperationException
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        ViewInput large = Samples.input().withSnapshot(Samples.large(10_000, 1));
+        open(1200, 400, Samples.input());
+        window.panel.setChoices(whole);
+        long start = System.nanoTime();
+        window.panel.setInput(large);
+        int created = rows();
+        assertTrue("first opening created " + created, created < 1000);
+        MergedIssue far = window.panel.model().list().groups().get(7000).issues().getFirst();
+        assertTrue(window.panel.reveal(IssueKey.of(far)));
+        List<FileIssues> files = new ArrayList<>(large.snapshot().files().values());
+        files.removeLast();
+        window.panel.setInput(large.withSnapshot(Samples.snapshot(Samples.loaded(9999), List.of(), files)));
+        created = rows();
+        assertTrue("an update with an expanded module created " + created, created < 1000);
+        assertEquals(far, window.panel.getSelectedIssue());
+        window.panel.setChoices(window.panel.getChoices().withSearch("модуля 7"));
+        while (window.display.readAndDispatch())
+        {
+            continue;
+        }
+        Duration spent = Duration.ofNanos(System.nanoTime() - start);
+        assertTrue("took " + spent, spent.compareTo(OPEN_BOUND) < 0);
+    }
+
+    /** The rows the tree of GTK created an object for. */
+    private int rows() throws ReflectiveOperationException
+    {
+        Field items = Tree.class.getDeclaredField("items");
+        items.setAccessible(true);
+        return (int)Stream.of((TreeItem[])items.get(tree())).filter(Objects::nonNull).count();
+    }
+
+    @Test
+    public void equalIssuesOfTwoModulesAreNotMixedUp()
+    {
+        List<MergedIssue> twins = Samples.twins();
+        ViewInput input = Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(2), List.of(),
+            List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, twins.subList(0, 1)),
+                Samples.file(Samples.ORDER, LiveState.COMPLETE, 0, twins.subList(1, 2)))));
+        open(1200, 400, input);
+        for (MergedIssue twin : twins)
+        {
+            assertTrue(window.panel.reveal(IssueKey.of(twin)));
+            assertEquals(twin, window.panel.getSelectedIssue());
+            window.panel.setInput(input.withSnapshot(Samples.snapshot(Samples.loaded(3), List.of(),
+                List.of(Samples.goods(), input.snapshot().files().get(Samples.ORDERS),
+                    input.snapshot().files().get(Samples.ORDER)))));
+            window.panel.setChoices(ViewChoices.DEFAULT.withGrouping(Grouping.RULE));
+            assertEquals(twin, window.panel.getSelectedIssue());
+            window.panel.setChoices(ViewChoices.DEFAULT);
+            window.panel.setInput(input);
+            assertEquals(twin, window.panel.getSelectedIssue());
+        }
+    }
+
+    @Test
+    public void theGroupOfTheSelectedIssueIsExpanded()
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        open(1200, 400, Samples.input().withSnapshot(Samples.large(1000)));
+        window.panel.setChoices(whole.withGrouping(Grouping.NONE));
+        TreeItem chosen = tree().getItem(500);
+        tree().setSelection(chosen);
+        send(tree(), SWT.Selection, chosen);
+        MergedIssue issue = window.panel.getSelectedIssue();
+        window.panel.setChoices(whole);
+        window.settle();
+        assertEquals(issue, window.panel.getSelectedIssue());
+        assertEquals(1, tree().getSelectionCount());
+        TreeItem group = tree().getSelection()[0].getParentItem();
+        assertTrue(group.getExpanded());
+        assertEquals(1, window.panel.getChoices().expansion().size());
+
+        send(tree(), SWT.DefaultSelection, group);
+        assertFalse(group.getExpanded());
+        assertNull("a hidden row is not selected", window.panel.getSelectedIssue());
+        window.panel.setInput(Samples.input().withSnapshot(Samples.large(990)));
+        assertNull("an update does not open the group again", window.panel.getSelectedIssue());
+        assertEquals(1, tree().getSelectionCount());
+    }
+
+    @Test
+    public void theProgressMovesOnlyWhileItIsVisible()
+    {
+        ViewInput loading = Samples.input().withSnapshot(null).withProgress(new RefreshProgress(0, 0));
+        open(590, 380, loading);
+        PagePane.ThinProgress bar = find(window.panel, PagePane.ThinProgress.class).getFirst();
+        checkMoves(bar);
+        window.panel.setInput(Samples.input());
+        window.settle();
+        int stopped = bar.phase();
+        window.settle();
+        assertEquals(stopped, bar.phase());
+        window.panel.setInput(loading);
+        checkMoves(find(window.panel, PagePane.ThinProgress.class).getFirst());
+    }
+
+    private void checkMoves(PagePane.ThinProgress bar)
+    {
+        int before = bar.phase();
+        window.run(Duration.ofSeconds(5), () -> bar.phase() != before);
+        int next = bar.phase();
+        window.run(Duration.ofSeconds(5), () -> bar.phase() != next);
+        assertTrue(before != next && next != bar.phase());
+    }
+
+    @Test
+    public void aBusyClipboardIsReleasedAndNotAnError()
+    {
+        open(590, 380, Samples.input());
+        Clipboard busy = new Clipboard(window.display)
+        {
+            @Override
+            protected void checkSubclass()
+            {
+                // The test replaces the native call.
+            }
+
+            @Override
+            public void setContents(Object[] data, Transfer[] types)
+            {
+                throw new SWTError(DND.ERROR_CANNOT_SET_CLIPBOARD, "held by another program");
+            }
+        };
+        assertFalse(IssuesPanel.copy(busy, "text"));
+        assertTrue(busy.isDisposed());
+    }
+
+    @Test
+    public void theDescriptionEndsWithAWholeLine()
+    {
+        open(590, 380, Samples.input());
+        button("Подробности замечания").press();
+        StyledText text = find(find(window.panel, DetailsPane.class).getFirst(), StyledText.class).getFirst();
+        int cut = 0;
+        for (int height = 300; height < 520; height += 7)
+        {
+            window.shell.setSize(590, height);
+            window.settle();
+            int visible = text.getSize().y;
+            for (int offset = 0; offset < text.getCharCount(); offset++)
+            {
+                int top = text.getLocationAtOffset(offset).y + text.getTopPixel();
+                int bottom = top + text.getLineHeight(offset);
+                assertTrue(height + ": a line from " + top + " to " + bottom + " in " + visible,
+                    top >= visible || bottom <= visible);
+                cut += offset == text.getCharCount() - 1 && top >= visible ? 1 : 0;
+            }
+        }
+        assertTrue("some heights are too small for the whole text", cut > 0);
     }
 
     private static void send(Tree tree, int type, TreeItem item)
