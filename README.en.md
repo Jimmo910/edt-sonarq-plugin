@@ -50,6 +50,9 @@ against the project's sources, with no server involved.
 - 1C:Enterprise Development Tools **2026.2 or newer** — a hard requirement. The plugin is built for **Java 25**
   (`Require-Capability: osgi.ee JavaSE 25`); EDT 2026.1 and older run on Java 17, so installing there fails with a
   "missing requirement" error. For EDT 2026.1 use plugin version **0.8.1**.
+- CI builds the plugin and runs the tests against two target platforms: EDT 2026.2 (currently 2026.2.3) and
+  2027.1 (release candidate). No other versions are built or tested, and CI does not check the plugin inside a
+  running EDT. The release archive is built against 2026.2.
 - Java 25 — the one EDT 2026.2 already runs on (bundled with it, no separate install needed).
 - For server mode — a SonarQube server with an already-analyzed BSL project (for example,
   analyzed on CI with
@@ -367,6 +370,16 @@ mvn clean verify
 The p2 repository is produced at
 `repositories/ru.jimmo.edt.sonarq.repository/target/repository/` (plus a zip archive of the
 same content).
+
+The build targets EDT 2026.2 by default. To build against 2027.1, set the `edt.target` property (PowerShell
+needs the quotes):
+
+```powershell
+mvn clean verify "-Dedt.target=2027.1"
+```
+
+EDT unit versions are pinned in `targets/default/*.target`. 1C updates the p2 repository in place, so after an
+EDT point release the build can no longer find the old versions and they have to be replaced.
 
 ## Known limitations
 

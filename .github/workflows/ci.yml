@@ -9,18 +9,46 @@ on:
 
 jobs:
   build:
+    name: Build and test (EDT ${{ matrix.edt }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 2026.2 is the default target; 2027.1 is selected by the Maven profile in bom/pom.xml.
+        edt: [ '2026.2', '2027.1' ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-          # Caches all of ~/.m2/repository, which is where Tycho keeps the resolved target-platform
-          # artifacts (~/.m2/repository/p2). A separate p2 cache step would be redundant.
-          cache: maven
+
+      # One cache per target platform. ~/.m2/repository also holds what Tycho resolves from the
+      # target (~/.m2/repository/p2), so a separate p2 cache step would be redundant.
+      - name: Cache the Maven repository
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-edt-${{ matrix.edt }}-${{ hashFiles('**/pom.xml', 'targets/**/*.target') }}
 
       - name: Build and test
-        run: mvn --batch-mode --no-transfer-progress clean verify
+        run: mvn --batch-mode --no-transfer-progress clean verify -Dedt.target=${{ matrix.edt }}
+
+      # For installing a pull request into EDT by hand.
+      - name: Upload the p2 update site
+        if: matrix.edt == '2026.2'
+        uses: actions/upload-artifact@v6
+        with:
+          name: update-site-edt-${{ matrix.edt }}
+          path: repositories/ru.jimmo.edt.sonarq.repository/target/ru.jimmo.edt.sonarq.repository.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  version:
+    name: Version is the same in all files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/version.py check
