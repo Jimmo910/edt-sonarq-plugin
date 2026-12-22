@@ -58,7 +58,7 @@ final class IssueGrouper
             case MODULE -> oneModule ? new OneModule() : new ByModule();
             case RULE -> new ByRule();
             case SEVERITY -> new BySeverity();
-            case NONE -> new Flat();
+            case NONE -> new Flat(choices.tab() == IssuesTab.MY_CHANGES);
         };
         Predicate<MergedIssue> matching = issue -> !choices.hidden()
             .contains(SeverityGroup.of(issue.issue().severity())) && (words.length == 0 || matches(issue, words));
@@ -263,14 +263,26 @@ final class IssueGrouper
         }
     }
 
-    /** One list, ordered as {@link BySeverity} orders its groups. */
+    /** One list, ordered as {@link BySeverity} orders its groups, on request with all new issues before the others. */
     private static final class Flat extends BySeverity
     {
+        private final boolean newFirst;
+
+        Flat(boolean newFirst)
+        {
+            this.newFirst = newFirst;
+        }
+
         @Override
         public List<Draft> sorted()
         {
             Draft all = new Draft("all", IssuesMessages.Group_Flat, EMPTY); //$NON-NLS-1$
             super.sorted().forEach(draft -> all.issues.addAll(draft.issues));
+            if (newFirst)
+            {
+                // The sort is stable, so the severities keep their order.
+                all.issues.sort(Comparator.comparing(issue -> issue.novelty() != Novelty.NEW));
+            }
             return all.issues.isEmpty() ? List.of() : List.of(all);
         }
     }

@@ -191,6 +191,16 @@ public class IssuesPresenterTest
         assertEquals(List.of(5, 30, 40, 50), lines(presenter.present(input, WHOLE)).get(2));
     }
 
+    @Test
+    public void theFlatListHasTheNewOnesFirstAndTheMostSevereFirstAmongThem()
+    {
+        ViewChoices flat = ViewChoices.DEFAULT.withGrouping(Grouping.NONE);
+        assertEquals(List.of(List.of(47, 53, 64, 88, 71, 120)), lines(presenter.present(Samples.input(), flat)));
+        assertEquals("the whole project goes by severity only", 64, presenter
+            .present(Samples.input(), flat.withTab(IssuesTab.WHOLE_PROJECT)).list().groups().getFirst().issues()
+            .getFirst().issue().line());
+    }
+
     private static List<List<Integer>> lines(ViewModel model)
     {
         return model.list().groups().stream()
@@ -272,7 +282,7 @@ public class IssuesPresenterTest
             bySeverity.groups().stream().map(IssueGroup::title).toList());
         IssueList flat = presenter.present(Samples.input(), ViewChoices.DEFAULT.withGrouping(Grouping.NONE)).list();
         assertEquals(1, flat.groups().size());
-        assertEquals(SonarSeverity.BLOCKER, flat.groups().getFirst().issues().getFirst().issue().severity());
+        assertEquals("a new one", SonarSeverity.CRITICAL, flat.groups().getFirst().issues().getFirst().issue().severity());
         assertEquals(6, flat.shown());
     }
 
