@@ -42,7 +42,7 @@ final class HeaderPresenter
         return new HeaderModel(input.project() != null ? input.project() : EMPTY,
             scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null, state.dot,
             state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
-            input.progress() != null);
+            input.progress() != null, input.progress() != null && input.progress().stopping());
     }
 
     /** What the server did not tell about security hotspots; not a reason for a warning. */
@@ -70,6 +70,10 @@ final class HeaderPresenter
     {
         if (input.progress() != null)
         {
+            if (input.progress().stopping())
+            {
+                return new State(Dot.BUSY, IssuesMessages.State_Stopping, IssuesMessages.State_Stopping);
+            }
             return input.withoutServer()
                 ? new State(Dot.BUSY, IssuesMessages.State_Checking, IssuesMessages.State_Checking)
                 : loading(input.progress());
@@ -224,14 +228,23 @@ final class HeaderPresenter
         }
         LayerStatus baseline = input.snapshot().baseline();
         LayerStatus mergeRequest = input.snapshot().mergeRequest();
+        if (input.listSource() == ListSource.CHECK && baseline.completeness() == Completeness.PARTIAL)
+        {
+            return IssuesMessages.Status_CheckLimited;
+        }
         if (baseline.completeness() == Completeness.PARTIAL || mergeRequest.completeness() == Completeness.PARTIAL)
         {
             return IssuesMessages.Status_Partial;
         }
         if (input.listSource() == ListSource.CHECK)
         {
-            return baseline.completeness() == Completeness.TRUNCATED ? IssuesMessages
-                .format(IssuesMessages.Status_CheckTruncated, baseline.loaded(), baseline.serverTotal()) : EMPTY;
+            if (baseline.completeness() == Completeness.TRUNCATED)
+            {
+                return IssuesMessages.format(IssuesMessages.Status_CheckTruncated, baseline.loaded(),
+                    baseline.serverTotal());
+            }
+            int unchecked = input.unchecked().size();
+            return unchecked > 0 ? IssuesMessages.format(IssuesMessages.Status_CheckUncovered, unchecked) : EMPTY;
         }
         LayerStatus truncated = baseline.completeness() == Completeness.TRUNCATED ? baseline : mergeRequest;
         return truncated.completeness() == Completeness.TRUNCATED ? IssuesMessages

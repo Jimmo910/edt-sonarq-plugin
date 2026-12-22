@@ -45,8 +45,8 @@ import ru.jimmo.edt.sonarq.ui.session.Background.Cancellation;
  * cancels it and starts when it has really ended. After a failure that may pass by itself the load is repeated with
  * growing pauses; the user's own request does not wait for them.
  *
- * <p>The scope and the lists change together: while another branch is being loaded, and when that is cancelled or fails,
- * the state names the branch whose issues are shown.
+ * <p>The scope and the lists change together: while another branch is being loaded, and when that is cancelled or
+ * fails, the state names the branch whose issues are shown.
  *
  * <p>Must be used on the lane of the session.
  */

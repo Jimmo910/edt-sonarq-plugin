@@ -296,8 +296,8 @@ public final class ProjectSession
     /**
      * Uses the project the user was asked about.
      *
-     * @param shown the state with the {@linkplain BindingState#proposal() proposal} the user saw, not {@code null}. When
-     *     there is another one by now, nothing happens
+     * @param shown the state with the {@linkplain BindingState#proposal() proposal} the user saw, not {@code null}.
+     *     When there is another one by now, nothing happens
      */
     public void confirmBinding(SessionState shown)
     {
@@ -736,6 +736,7 @@ public final class ProjectSession
         }
         issues.bind(next.isDecided() ? new IssueMapping(projectKey, prefix) : null);
         String directory = prefix.isEmpty() || prefix.endsWith("/") ? prefix : prefix + '/'; //$NON-NLS-1$
+        modules.setOpenLive(next.kind() == BindingState.Kind.WITHOUT_SERVER);
         modules.reset(surroundings.withSourceFolder() ? SOURCE_FOLDER + '/' : "", //$NON-NLS-1$
             projectKey + ':' + directory);
         if (next.kind() == BindingState.Kind.BOUND)

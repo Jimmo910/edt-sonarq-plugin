@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import java.util.Objects;
+import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 
@@ -18,8 +19,12 @@ import ru.jimmo.edt.sonarq.core.client.FailureKind;
  * @param progress the progress of the running refresh, or {@code null} when none is running
  * @param failure why the last refresh failed, or {@code null} when it did not or the reason is in the scope
  * @param detail technical text about the failure, may be empty, not {@code null}
+ * @param stopping whether the running check of the whole project was cancelled, but has not ended yet
+ * @param uncovered the project-relative paths of the modules that were changed during the check, so that the list says
+ *     nothing about them, not {@code null}
  */
-public record ListState(Kind kind, Progress progress, FailureKind failure, String detail)
+public record ListState(Kind kind, Progress progress, FailureKind failure, String detail, boolean stopping,
+    Set<String> uncovered)
 {
     /** What is shown. */
     public enum Kind
@@ -54,6 +59,20 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
     {
         Objects.requireNonNull(kind);
         Objects.requireNonNull(detail);
+        uncovered = Set.copyOf(uncovered);
+    }
+
+    /**
+     * A list that covers every module.
+     *
+     * @param kind what is shown, not {@code null}
+     * @param progress the progress of the running refresh, or {@code null}
+     * @param failure why the last refresh failed, or {@code null}
+     * @param detail technical text about the failure, not {@code null}
+     */
+    public ListState(Kind kind, Progress progress, FailureKind failure, String detail)
+    {
+        this(kind, progress, failure, detail, false, Set.of());
     }
 
     /**
@@ -66,17 +85,27 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
 
     ListState loading(int loaded, int total)
     {
-        return new ListState(kind, new Progress(loaded, total), failure, detail);
+        return new ListState(kind, new Progress(loaded, total), failure, detail, false, uncovered);
     }
 
     ListState idle()
     {
-        return new ListState(kind, null, failure, detail);
+        return new ListState(kind, null, failure, detail, false, uncovered);
+    }
+
+    ListState stopped()
+    {
+        return new ListState(kind, new Progress(0, 0), failure, detail, true, uncovered);
+    }
+
+    ListState withUncovered(Set<String> paths)
+    {
+        return new ListState(kind, progress, failure, detail, stopping, paths);
     }
 
     ListState withKind(Kind newKind)
     {
-        return new ListState(newKind, progress, failure, detail);
+        return new ListState(newKind, progress, failure, detail, stopping, uncovered);
     }
 
     static ListState finished(FailureKind failure, boolean failed, String detail)

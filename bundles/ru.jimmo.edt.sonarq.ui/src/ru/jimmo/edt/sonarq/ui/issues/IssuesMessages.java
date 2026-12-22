@@ -215,6 +215,8 @@ public final class IssuesMessages extends NLS
     public static String Page_Searching;
     public static String Page_Searching_Text;
     public static String Page_Starting;
+    public static String Page_StoppingCheck;
+    public static String Page_StoppingCheck_Text;
     public static String Page_Unreachable;
     public static String Page_Unreachable_Text;
     public static String Page_WholeCount;
@@ -276,8 +278,11 @@ public final class IssuesMessages extends NLS
     public static String State_PreparingLong;
     public static String State_PreparingShort;
     public static String State_Server;
+    public static String State_Stopping;
     public static String State_WithoutServer;
+    public static String Status_CheckLimited;
     public static String Status_CheckTruncated;
+    public static String Status_CheckUncovered;
     public static String Status_Fixed;
     public static String Status_FixedShort;
     public static String Status_Mine;

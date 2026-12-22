@@ -244,7 +244,8 @@ public class ProjectSessionServerTest
         assertEquals(2, kit.session.state().scope().candidates().size());
         assertNull(kit.session.state().scope().scope().mergeRequest());
 
-        kit.session.chooseScope(kit.session.state().serverProject(), new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
+        kit.session.chooseScope(kit.session.state().serverProject(),
+            new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, "8"));
         kit.scheduler.run();
 
         assertEquals("next", kit.session.state().scope().scope().branch());
@@ -271,7 +272,8 @@ public class ProjectSessionServerTest
     {
         List<String> published = chooseNext();
         kit.scheduler.run();
-        assertEquals(List.of("next n3"), published.stream().distinct().filter(text -> !text.equals("main a2")).toList());
+        assertEquals(List.of("next n3"),
+            published.stream().distinct().filter(text -> !text.equals("main a2")).toList());
         assertEquals("next n3", published.getLast());
         assertEquals("next", kit.session.state().scope().choice().value());
     }

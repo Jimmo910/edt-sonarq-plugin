@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.ui.session;
 
+import java.util.Set;
+
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
@@ -19,6 +21,15 @@ interface OldTexts
      * @return the identity of the analysis, or {@code null} when it is not known
      */
     String analysisId();
+
+    /**
+     * @return the project-relative paths of modules the list says nothing about although they exist, so that they have
+     *     to be analysed live, never {@code null}
+     */
+    default Set<String> uncovered()
+    {
+        return Set.of();
+    }
 
     /**
      * Reads a file as the analysis saw it. A renamed file is looked for at both paths, because nobody knows whether

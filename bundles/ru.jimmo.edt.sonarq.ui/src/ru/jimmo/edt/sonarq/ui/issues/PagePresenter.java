@@ -139,6 +139,11 @@ final class PagePresenter
 
     private static PageModel pageWithoutServer(ViewInput input)
     {
+        if (input.progress() != null && input.progress().stopping())
+        {
+            return PageModel.belowHeader(IssuesMessages.Page_StoppingCheck,
+                List.of(IssuesMessages.Page_StoppingCheck_Text)).withProgress(input.progress());
+        }
         if (input.progress() != null)
         {
             return PageModel.belowHeader(IssuesMessages.Page_CheckingProject,

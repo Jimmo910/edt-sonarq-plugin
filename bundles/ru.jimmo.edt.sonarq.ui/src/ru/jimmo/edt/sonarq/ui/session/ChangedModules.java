@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.Platform;
 
@@ -37,8 +38,9 @@ import ru.jimmo.edt.sonarq.ui.session.LayerTexts.OldText;
 import ru.jimmo.edt.sonarq.ui.session.TrackedModule.LinesBase;
 
 /**
- * The modules of one session that have a local state: the changed ones, which are analysed live, and the open ones,
- * whose issues only have to be at the right places.
+ * The modules of one session that have a local state: the changed ones and those the list does not cover, which are
+ * analysed live, and the open ones, whose issues only have to be at the right places. Without a server the open ones
+ * are analysed live too.
  *
  * <p>For each of them it gets the current text (of the editor, or the saved one), the texts the server analysed and,
  * when these cannot be read, the changed lines; gives all of that to {@link ProjectIssues}; and tells the engine what
@@ -93,6 +95,9 @@ final class ChangedModules
 
     /** Whether modules are analysed live at all. */
     private boolean live;
+
+    /** Whether the open modules are analysed live even if nobody changed them. */
+    private boolean openLive;
 
     /** The folder of the sources with a slash at the end, empty for the project folder. */
     private String sourceFolder = ""; //$NON-NLS-1$
@@ -152,6 +157,17 @@ final class ChangedModules
         presumed.clear();
         found = null;
         update();
+    }
+
+    /**
+     * To be called before {@link #reset}.
+     *
+     * @param newOpenLive whether open modules are analysed live even if nobody changed them, because no server has
+     *     looked at them
+     */
+    void setOpenLive(boolean newOpenLive)
+    {
+        openLive = newOpenLive;
     }
 
     /** Stops the reading. */
@@ -490,9 +506,17 @@ final class ChangedModules
             return;
         }
         Map<String, LocalChange> changes = changes();
-        List<String> candidates = changes.values().stream().filter(change -> isModule(change.path())
-            && !isDeleted(change)).map(LocalChange::path).sorted(byImportance()).toList();
+        Stream<String> changed = changes.values().stream().filter(change -> !isDeleted(change)).map(LocalChange::path);
+        Stream<String> uncovered = layers.values().stream().flatMap(texts -> texts.uncovered().stream())
+            .filter(path -> !changes.containsKey(path));
+        List<String> candidates = Stream.concat(changed, uncovered).filter(this::isModule).distinct()
+            .sorted(byImportance()).toList();
         Set<String> analysed = new HashSet<>(candidates.subList(0, Math.min(limit, candidates.size())));
+        int analysedCandidates = analysed.size();
+        if (openLive)
+        {
+            open.keySet().stream().filter(this::isModule).forEach(analysed::add);
+        }
         Set<String> wanted = new HashSet<>(analysed);
         open.keySet().stream().filter(this::isModule).forEach(wanted::add);
         changes.values().stream().filter(change -> isModule(change.path()) && isDeleted(change))
@@ -515,7 +539,7 @@ final class ChangedModules
         current = known ? new LocalChanges(null, found.mergeBase(), changes)
             : found != null ? found : new LocalChanges(null, null, Map.of());
         state = new ChangesState(found != null, found != null ? found.problem() : null,
-            known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), candidates.size(), analysed.size());
+            known ? current.toChangeScope() : ChangesState.CALCULATING.scope(), candidates.size(), analysedCandidates);
         startReads();
         context.stateChanged().run();
         workChanged.run();

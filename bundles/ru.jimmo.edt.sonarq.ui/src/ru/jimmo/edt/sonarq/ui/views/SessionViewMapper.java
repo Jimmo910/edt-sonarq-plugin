@@ -64,14 +64,23 @@ public final class SessionViewMapper
             .withScope(shownScope(state.scope().scope()), scopes(state.scope()))
             .withScopeNote(scopeNote(state.scope().scope())).withSnapshot(issues).withOpenFile(state.openFile())
             .withLive(live(state.engine(), state.changes()))
-            .withProgress(list.isLoading() ? new RefreshProgress(list.progress().loaded(), list.progress().total())
-                : null);
+            .withProgress(progress(list)).withUncovered(list.uncovered());
         if (!state.scope().candidates().isEmpty())
         {
             input = input.withNotice(new BannerModel(IssuesMessages.Banner_ChooseRequest,
                 IssuesMessages.Banner_ChooseRequest_Text, List.of()));
         }
         return withChanges(input, state.changes());
+    }
+
+    private static RefreshProgress progress(ListState list)
+    {
+        if (!list.isLoading())
+        {
+            return null;
+        }
+        return list.stopping() ? RefreshProgress.STOPPING
+            : new RefreshProgress(list.progress().loaded(), list.progress().total());
     }
 
     private static ViewInput withChanges(ViewInput input, ChangesState changes)

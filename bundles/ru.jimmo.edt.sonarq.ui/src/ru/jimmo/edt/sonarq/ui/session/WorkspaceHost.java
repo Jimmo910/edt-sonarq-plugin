@@ -28,7 +28,6 @@ import ru.jimmo.edt.sonarq.core.client.SonarDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
-import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
@@ -118,11 +117,13 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     }
 
     @Override
-    public IssueSnapshot checkWholeProject(IProgressMonitor monitor) throws SonarServerException
+    public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
         Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
-        return new LocalCheckFactory().create(name(), folder, bindings.loadExplicit(project), state)
-            .fetchIssues(new IssueQuery(name(), null), monitor);
+        ProjectBinding scope = bindings.loadExplicit(project);
+        return new ProjectCheck(new LocalCheckFactory().create(name(), folder, scope, state)
+            .fetchIssues(new IssueQuery(name(), null), starting, monitor),
+            !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty());
     }
 
     @Override

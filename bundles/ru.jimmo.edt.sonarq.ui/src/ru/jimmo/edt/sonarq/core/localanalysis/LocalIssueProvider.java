@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -49,8 +51,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * <p>Every {@link #fetchIssues(IssueQuery, IProgressMonitor)} call resolves the language server
  * executable (a user override, or a managed download via {@link BslServerInstaller}), rewrites the
  * bundled launcher's pinned JVM heap limit to {@link #maxHeapGb} (best-effort - see
- * {@link BslServerInstaller#configureHeap}), recreates a clean report directory, runs the analysis and
- * parses the resulting report.
+ * {@link BslServerInstaller#configureHeap}), runs the analysis with a report directory of its own, parses the
+ * resulting report and removes the directory. Only the log of a failed run is kept, one for each project.
  *
  * <p>The report is streamed off disk rather than read into memory, and at most {@link #MAX_ISSUES} issues
  * are kept; a report that holds more yields a snapshot the view renders as truncated, the same way an
@@ -96,6 +98,9 @@ public final class LocalIssueProvider
     public static final int MAX_ISSUES = 10_000;
 
     private static final String BSL_REPORT_DIR = "bsl-report"; //$NON-NLS-1$
+    private static final String RUN_PREFIX = "run-"; //$NON-NLS-1$
+    /** Older directories were left behind by a process that was killed. No analysis takes that long. */
+    private static final Duration ABANDONED = Duration.ofDays(1);
     private static final String SRC_DIR_NAME = "src"; //$NON-NLS-1$
     private static final String PROJECT_CONFIG_FILE_NAME = ".bsl-language-server.json"; //$NON-NLS-1$
 
@@ -187,6 +192,25 @@ public final class LocalIssueProvider
      */
     public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor monitor) throws SonarServerException
     {
+        return fetchIssues(query, () ->
+        {
+            // Nobody has to know.
+        }, monitor);
+    }
+
+    /**
+     * Runs the analysis and reads its report.
+     *
+     * @param query names the project; passed on to the result, not {@code null}
+     * @param starting called when the engine is installed, right before it reads the sources; an
+     *     {@link UncheckedIOException} makes the analysis fail. Not {@code null}
+     * @param monitor the progress monitor, may be {@code null}
+     * @return the found issues, never {@code null}
+     * @throws SonarServerException when the analysis fails; its message is meant for the user
+     */
+    public IssueSnapshot fetchIssues(IssueQuery query, Runnable starting, IProgressMonitor monitor)
+        throws SonarServerException
+    {
         beginProgress(monitor);
         try
         {
@@ -196,13 +220,11 @@ public final class LocalIssueProvider
                 : BslServerInstaller.ensureServer(stateDir, TimeoutDownloads::open, channel, monitor);
             configureHeapBestEffort();
             Path srcDir = sourceDirectory();
-            Path outputDir = stateDir.resolve(BSL_REPORT_DIR).resolve(SafeFileNames.segmentFor(projectKey));
-            recreateOutputDir(outputDir);
             Path projectConfig = findProjectConfigFile(srcDir);
             Path effectiveConfigPath = projectConfig != null ? projectConfig : configPath;
             reportProgress(monitor, Messages.LocalProgress_Analyzing);
-            Path sarif = runner.analyze(executable, srcDir, outputDir, effectiveConfigPath, monitor);
-            SarifReport report = SarifParser.parse(sarif, projectKey, projectRoot.toString(), MAX_ISSUES);
+            starting.run();
+            SarifReport report = analyze(executable, srcDir, effectiveConfigPath, monitor);
             saveDiagnosticsCatalog(report);
             List<SonarIssue> issues = report.issues();
             if (baseBranch != null && !baseBranch.isBlank())
@@ -221,7 +243,7 @@ public final class LocalIssueProvider
         }
         catch (IOException | UncheckedIOException e)
         {
-            // recreateOutputDir and, transitively, BslServerInstaller#ensureServer walk a directory tree
+            // removeAbandoned and, transitively, BslServerInstaller#ensureServer walk a directory tree
             // with Files.walk; a delete racing an install can make that throw the unchecked
             // UncheckedIOException instead of IOException. Catching it alongside IOException here reports
             // the race as a normal SonarServerException instead of letting it escape as an unhandled
@@ -429,24 +451,91 @@ public final class LocalIssueProvider
     }
 
     /**
-     * Deletes any previous report directory contents and recreates it empty, so a failed or stale run
-     * never leaves a report behind that looks fresh.
+     * Runs the analysis in a report directory of its own, because a cancelled run may still be ending.
      *
-     * @param outputDir the report output directory, not {@code null}
-     * @throws IOException if the directory cannot be cleaned or created
+     * @param executable the language server, not {@code null}
+     * @param srcDir the sources, not {@code null}
+     * @param config the configuration, or {@code null}
+     * @param monitor the progress monitor, or {@code null}
+     * @return the parsed report, never {@code null}
+     * @throws IOException if the analysis fails or its report cannot be read
+     * @throws InterruptedException if the thread is interrupted
      */
-    private static void recreateOutputDir(Path outputDir) throws IOException
+    private SarifReport analyze(Path executable, Path srcDir, Path config, IProgressMonitor monitor)
+        throws IOException, InterruptedException
     {
-        if (Files.exists(outputDir))
+        Path reports =
+            Files.createDirectories(stateDir.resolve(BSL_REPORT_DIR).resolve(SafeFileNames.segmentFor(projectKey)));
+        removeAbandoned(reports);
+        Path outputDir = Files.createTempDirectory(reports, RUN_PREFIX);
+        try
         {
-            try (Stream<Path> walk = Files.walk(outputDir))
+            Path sarif = runner.analyze(executable, srcDir, outputDir, config, monitor);
+            return SarifParser.parse(sarif, projectKey, projectRoot.toString(), MAX_ISSUES);
+        }
+        catch (IOException e)
+        {
+            throw withKeptLog(e, outputDir.resolve(ProcessAnalyzeRunner.LOG_FILE_NAME),
+                reports.resolve(ProcessAnalyzeRunner.LOG_FILE_NAME));
+        }
+        finally
+        {
+            deleteTree(outputDir);
+        }
+    }
+
+    /** Saves the log the message of a failure names from being removed with the report directory. */
+    private static IOException withKeptLog(IOException failure, Path log, Path kept)
+    {
+        if (failure.getMessage() == null || !Files.isRegularFile(log))
+        {
+            return failure;
+        }
+        try
+        {
+            Files.move(log, kept, StandardCopyOption.REPLACE_EXISTING);
+        }
+        catch (IOException e)
+        {
+            failure.addSuppressed(e);
+            return failure;
+        }
+        return new IOException(failure.getMessage().replace(log.toAbsolutePath().toString(),
+            kept.toAbsolutePath().toString()), failure);
+    }
+
+    /** Removes what killed processes and earlier versions left behind. */
+    private static void removeAbandoned(Path reports) throws IOException
+    {
+        List<Path> entries;
+        try (Stream<Path> children = Files.list(reports))
+        {
+            entries = children.toList();
+        }
+        Instant oldest = Instant.now().minus(ABANDONED);
+        for (Path entry : entries)
+        {
+            if (!entry.endsWith(ProcessAnalyzeRunner.LOG_FILE_NAME)
+                && Files.getLastModifiedTime(entry).toInstant().isBefore(oldest))
             {
-                for (Path path : walk.sorted(Comparator.reverseOrder()).toList())
-                {
-                    Files.delete(path);
-                }
+                deleteTree(entry);
             }
         }
-        Files.createDirectories(outputDir);
+    }
+
+    /** Best-effort: what cannot be deleted now is tried again when it is abandoned. */
+    private static void deleteTree(Path root)
+    {
+        try (Stream<Path> walk = Files.walk(root))
+        {
+            for (Path path : walk.sorted(Comparator.reverseOrder()).toList())
+            {
+                Files.delete(path);
+            }
+        }
+        catch (IOException | UncheckedIOException e)
+        {
+            // This layer has no log.
+        }
     }
 }

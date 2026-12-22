@@ -339,6 +339,24 @@ public class SessionViewMapperTest
     }
 
     @Test
+    public void aStoppedCheckIsShownAsSuch()
+    {
+        ListState stopping = new ListState(ListState.Kind.LOADED, new ListState.Progress(0, 0), null, "", true,
+            Set.of(Samples.ORDER));
+        ViewInput input = map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
+            SessionSamples.scopes(null, null), stopping, SessionSamples.READY));
+        assertEquals(RefreshProgress.STOPPING, input.progress());
+        assertEquals(Set.of(Samples.ORDER), input.uncovered());
+        ViewModel model = new IssuesPresenter(Samples.rules(), Samples.clock()).present(input, ViewChoices.DEFAULT);
+        assertEquals("Останавливаем проверку", model.header().state());
+        assertTrue("the button does nothing", model.header().stopping());
+        ViewModel empty = new IssuesPresenter(Samples.rules(), Samples.clock())
+            .present(input.withSnapshot(null), ViewChoices.DEFAULT);
+        assertEquals("Останавливаем проверку", empty.page().title());
+        assertEquals(List.of(), empty.page().actions());
+    }
+
+    @Test
     public void theProgressOfTheListIsPassedOn()
     {
         ListState loading =
