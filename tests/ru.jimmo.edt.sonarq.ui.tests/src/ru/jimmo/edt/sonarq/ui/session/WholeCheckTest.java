@@ -6,6 +6,10 @@
 
 package ru.jimmo.edt.sonarq.ui.session;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
 import java.time.Instant;
 import java.util.List;
 

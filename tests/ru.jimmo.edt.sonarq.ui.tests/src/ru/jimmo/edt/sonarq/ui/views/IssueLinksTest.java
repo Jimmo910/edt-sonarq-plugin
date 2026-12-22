@@ -6,9 +6,12 @@
 
 package ru.jimmo.edt.sonarq.ui.views;
 
+import static org.junit.Assert.assertEquals;
+
 import java.util.Optional;
 
 import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
 import org.junit.Test;
 
@@ -20,7 +23,6 @@ import ru.jimmo.edt.sonarq.core.merge.Novelty;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
-import ru.jimmo.edt.sonarq.ui.issues.IssueList.Position;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.markers.IssueSamples;
 import ru.jimmo.edt.sonarq.ui.session.BindingState;

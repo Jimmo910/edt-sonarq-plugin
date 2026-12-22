@@ -55,7 +55,6 @@ import ru.jimmo.edt.sonarq.core.provider.AnalysisTarget;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
-import ru.jimmo.edt.sonarq.ui.sync.ProjectAnalysisRule;
 
 /**
  * Tests for {@link AnalysisJob}.
@@ -626,14 +625,13 @@ public class AnalysisJobTest
             successes::incrementAndGet, statuses::add).localBranch());
     }
 
-    /** A refresh must be able to run while the scanner does, but two scanner runs of a project must not. */
+    /** The user may go on editing while the scanner runs, but two scanner runs of a project must not overlap. */
     @Test
     public void theAnalysisRuleConflictsOnlyWithAnotherAnalysisOfTheProject()
     {
         AnalysisJob job = uploadJob("main");
 
-        assertFalse(job.getRule().isConflicting(new ProjectAnalysisRule(project.getName())));
-        assertFalse(new ProjectAnalysisRule(project.getName()).isConflicting(job.getRule()));
+        assertFalse(job.getRule().isConflicting(project));
         assertTrue(job.getRule().isConflicting(uploadJob("main").getRule()));
     }
 

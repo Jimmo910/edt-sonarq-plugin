@@ -531,24 +531,6 @@ public class LocalIssueProviderTest
     }
 
     @Test
-    public void listBranchesIsAlwaysEmpty() throws Exception
-    {
-        LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "",
-            4, BslUpdateChannel.STABLE, new FakeRunner());
-
-        assertTrue(provider.listBranches(PROJECT_KEY).isEmpty());
-    }
-
-    @Test
-    public void branchAnalysisIsNeverSupported() throws Exception
-    {
-        LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "",
-            4, BslUpdateChannel.STABLE, new FakeRunner());
-
-        assertFalse(provider.branchAnalysisSupported());
-    }
-
-    @Test
     public void configPathIsPassedToRunnerWhenNoProjectConfigFileExists() throws Exception
     {
         FakeRunner runner = new FakeRunner();
@@ -701,8 +683,8 @@ public class LocalIssueProviderTest
     }
 
     /**
-     * {@code done()} must be called even when the analysis fails, so a caller that shows a progress dialog
-     * (see {@code RefreshIssuesJob#isLocalProvider}) never sees it stuck mid-way after an error.
+     * {@code done()} must be called even when the analysis fails, so a caller that shows the progress never sees it
+     * stuck mid-way after an error.
      */
     @Test
     public void fetchIssuesCallsDoneOnMonitorEvenWhenTheAnalysisFails() throws Exception
@@ -759,23 +741,18 @@ public class LocalIssueProviderTest
         assertFalse("expected the old 4g default to be gone, got: " + content, content.contains("-Xmx4g"));
     }
 
-    /**
-     * The status line follows the real phase: the listener hears "analyzing" the moment the engine starts, so
-     * a download text cannot stay on screen while the sources are being analyzed.
-     */
     @Test
-    public void phaseListenerHearsEveryPhaseAndTheMonitorStillDoes() throws Exception
+    public void theMonitorHearsEveryPhase() throws Exception
     {
         LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null,
             "", 4, BslUpdateChannel.STABLE, new FakeRunner());
-        List<String> phases = new ArrayList<>();
-        provider.setPhaseListener(phases::add);
         RecordingProgressMonitor monitor = new RecordingProgressMonitor();
 
         provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), monitor);
 
-        assertEquals(List.of(Messages.LocalProgress_PrepareEngine, Messages.LocalProgress_Analyzing), phases);
-        assertTrue(monitor.events.toString(),
-            monitor.events.contains("subTask(" + Messages.LocalProgress_Analyzing + ")"));
+        assertEquals(
+            List.of("subTask(" + Messages.LocalProgress_PrepareEngine + ")",
+                "subTask(" + Messages.LocalProgress_Analyzing + ")"),
+            monitor.events.stream().filter(event -> event.startsWith("subTask(")).toList());
     }
 }
