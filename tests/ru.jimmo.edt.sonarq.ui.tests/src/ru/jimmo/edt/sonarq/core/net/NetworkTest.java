@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.Set;
@@ -34,6 +35,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocket;
 
 import org.junit.After;
 import org.junit.Before;
@@ -254,6 +262,73 @@ public class NetworkTest
         trustIssuer();
         assertEquals("other.example.com",
             assertRefused(FailureKind.CERTIFICATE_HOST, TestCertificates.OTHER_HOST).subject());
+    }
+
+    /** A usual way around a self-signed certificate, which another plug-in may have taken for the whole process. */
+    @Test(timeout = TIMEOUT)
+    public void theHostNameIsCheckedWhateverTheProcessHasSet() throws Exception
+    {
+        trustIssuer();
+        HostnameVerifier before = HttpsURLConnection.getDefaultHostnameVerifier();
+        HttpsURLConnection.setDefaultHostnameVerifier((_, _) -> true);
+        try (TlsServer other = new TlsServer(TestCertificates.OTHER_HOST);
+            TlsServer good = new TlsServer(TestCertificates.GOOD))
+        {
+            assertBothFail(FailureKind.CERTIFICATE_HOST, "https://localhost:" + other.port() + "/");
+            String direct = "https://localhost:" + good.port() + "/";
+            good.redirect("/moved", direct).redirect("/astray", "https://localhost:" + other.port() + "/");
+            assertBothFail(FailureKind.CERTIFICATE_HOST, direct + "astray");
+            for (String address : new String[] { direct, "https://127.0.0.1:" + good.port() + "/", direct + "moved" })
+            {
+                assertEquals(address, "hello", get(address));
+                assertEquals(address, "hello", download(address));
+            }
+
+            route.set(proxy.host(TestCertificates.HOST, good.port()).route());
+            good.redirect("/tunnel", SECURE);
+            for (String address : new String[] { SECURE, SECURE + "tunnel" })
+            {
+                assertEquals(address, "hello", get(address));
+                assertEquals(address, "hello", download(address));
+            }
+            proxy.host("wrong.example.com", good.port());
+            assertBothFail(FailureKind.CERTIFICATE_HOST, "https://wrong.example.com/");
+            assertTrue(other.requests().isEmpty());
+        }
+        finally
+        {
+            HttpsURLConnection.setDefaultHostnameVerifier(before);
+        }
+    }
+
+    /** For a client that does not ask for the check, as the one of Java with a certain system property. */
+    @Test(timeout = TIMEOUT)
+    public void aConnectionWithoutTheCheckOfTheHostNameIsRefused() throws Exception
+    {
+        trustIssuer();
+        SSLContext context = network.loadTrust().context();
+        try (TlsServer secure = new TlsServer(TestCertificates.GOOD))
+        {
+            try (SSLSocket socket =
+                (SSLSocket)context.getSocketFactory().createSocket("localhost", secure.port()))
+            {
+                assertThrows(SSLHandshakeException.class, socket::startHandshake);
+            }
+            try (SSLSocket socket = (SSLSocket)new HostCheckingSocketFactory(context.getSocketFactory())
+                .createSocket("localhost", secure.port()))
+            {
+                socket.startHandshake();
+            }
+        }
+        X509Certificate[] chain =
+            CertificateFile.read(TestCertificates.get().issuerFile()).toArray(new X509Certificate[0]);
+        ExplainingTrustManager manager =
+            new ExplainingTrustManager(Trust.store(CertificateFile.read(TestCertificates.get().issuerFile())));
+        SSLEngine engine = context.createSSLEngine("localhost", 443);
+        String refusal = assertThrows(CertificateException.class,
+            () -> manager.checkServerTrusted(chain, "UNKNOWN", engine)).getMessage();
+        assertTrue(refusal, refusal.contains("host name"));
+        assertThrows(CertificateException.class, () -> manager.checkServerTrusted(chain, "UNKNOWN"));
     }
 
     @Test(timeout = TIMEOUT)

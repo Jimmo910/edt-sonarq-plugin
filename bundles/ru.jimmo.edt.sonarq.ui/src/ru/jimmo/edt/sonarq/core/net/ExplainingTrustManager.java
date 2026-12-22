@@ -18,6 +18,8 @@ import java.security.cert.PKIXReason;
 import java.security.cert.X509Certificate;
 
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
@@ -25,8 +27,9 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 
 /**
- * Leaves every decision to the trust manager of Java, including the check of the host name, and only adds to a refusal
- * what is wrong with the certificate.
+ * Leaves the decision to the trust manager of Java, including the check of the host name, and adds to a refusal what is
+ * wrong with the certificate. Java checks the name only for a connection that asks for it, so a server on any other one
+ * is refused.
  */
 final class ExplainingTrustManager extends X509ExtendedTrustManager
 {
@@ -60,6 +63,7 @@ final class ExplainingTrustManager extends X509ExtendedTrustManager
     public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
         throws CertificateException
     {
+        requireHostCheck(engine == null ? null : engine.getSSLParameters());
         try
         {
             checker.checkServerTrusted(chain, authType, engine);
@@ -74,6 +78,7 @@ final class ExplainingTrustManager extends X509ExtendedTrustManager
     public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
         throws CertificateException
     {
+        requireHostCheck(socket instanceof SSLSocket tls ? tls.getSSLParameters() : null);
         try
         {
             checker.checkServerTrusted(chain, authType, socket);
@@ -84,10 +89,20 @@ final class ExplainingTrustManager extends X509ExtendedTrustManager
         }
     }
 
+    /** Always refuses, because nothing is known about the connection. */
     @Override
     public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException
     {
-        checker.checkServerTrusted(chain, authType);
+        requireHostCheck(null);
+    }
+
+    private static void requireHostCheck(SSLParameters connection) throws CertificateException
+    {
+        if (connection == null || !HostCheckingSocketFactory.HTTPS
+            .equalsIgnoreCase(connection.getEndpointIdentificationAlgorithm()))
+        {
+            throw new CertificateException("The connection does not check the host name"); //$NON-NLS-1$
+        }
     }
 
     @Override

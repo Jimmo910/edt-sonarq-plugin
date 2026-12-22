@@ -51,6 +51,17 @@ public final class TlsServer implements AutoCloseable
         });
     }
 
+    /** Leads from a path to another address. */
+    public TlsServer redirect(String path, String location)
+    {
+        server.createContext(path, exchange ->
+        {
+            exchange.getResponseHeaders().add("Location", location);
+            StubSonarServer.answer(exchange, 302, "moved");
+        });
+        return this;
+    }
+
     public int port()
     {
         return server.getAddress().getPort();

@@ -165,7 +165,7 @@ public final class Network
         }
         if (connection instanceof HttpsURLConnection https)
         {
-            https.setSSLSocketFactory(trust.context().getSocketFactory());
+            https.setSSLSocketFactory(new HostCheckingSocketFactory(trust.context().getSocketFactory()));
         }
         return connection;
     }
