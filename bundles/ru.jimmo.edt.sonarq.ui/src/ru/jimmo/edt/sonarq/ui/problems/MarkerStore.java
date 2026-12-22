@@ -166,17 +166,18 @@ final class MarkerStore implements EdtProblemStore
     public void addListener(Consumer<IProject> listener)
     {
         IMarkerUpdateListener adapter = event -> event.getChangedProjects().forEach(listener);
-        manager().addListener(adapter);
         listeners.put(listener, adapter);
+        manager().addListener(adapter);
     }
 
     @Override
     public void removeListener(Consumer<IProject> listener)
     {
-        IMarkerUpdateListener adapter = listeners.remove(listener);
+        IMarkerUpdateListener adapter = listeners.get(listener);
         if (adapter != null)
         {
             manager().removeListener(adapter);
+            listeners.remove(listener);
         }
     }
 

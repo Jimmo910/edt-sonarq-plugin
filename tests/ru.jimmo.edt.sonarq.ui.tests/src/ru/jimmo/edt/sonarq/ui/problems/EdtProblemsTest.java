@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -399,6 +400,32 @@ public class EdtProblemsTest
         scheduler.advance(LONG);
         assertFalse(broken.isWanted());
         assertEquals(0, scheduler.timers());
+        assertTrue("EDT keeps nothing of the plug-in", ((FakeStore)changed).listeners.isEmpty());
         broken.close(project);
+    }
+
+    @Test
+    public void aListenerIsRemovedLaterWhenEdtRefusesAtTheFailure() throws Exception
+    {
+        FakeStore refusing = new FakeStore(project)
+        {
+            @Override
+            public Map<String, List<EdtProblem>> read(IProject where)
+            {
+                failure = new IllegalStateException("EDT is busy");
+                throw new NoSuchMethodError("read");
+            }
+        };
+        SafeStore safe = new SafeStore(() -> refusing);
+        Consumer<IProject> listener = where ->
+        {
+        };
+        safe.addListener(listener);
+        safe.read(project);
+        assertFalse(safe.isSupported());
+        assertEquals("EDT has refused", 1, refusing.listeners.size());
+        refusing.failure = null;
+        safe.removeListener(listener);
+        assertTrue(refusing.listeners.isEmpty());
     }
 }

@@ -76,7 +76,7 @@ public final class UnsavedFiles
      * @param project the project, not {@code null}
      * @return a copy of its files with unsaved changes, never {@code null}
      */
-    public Set<IFile> of(IProject project)
+    Set<IFile> of(IProject project)
     {
         return files.stream().filter(file -> project.equals(file.getProject())).collect(Collectors.toSet());
     }

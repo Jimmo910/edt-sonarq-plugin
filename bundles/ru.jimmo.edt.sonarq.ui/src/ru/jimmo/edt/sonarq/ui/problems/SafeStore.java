@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.ui.problems;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -17,7 +18,8 @@ import org.eclipse.core.runtime.Platform;
 
 /**
  * Keeps the plug-in alive in a version of EDT whose classes are missing or different. The first {@link LinkageError} is
- * logged and ends the use of the store until a restart. Nothing of EDT is loaded before the first call.
+ * logged and ends the use of the store until a restart; only listeners are still removed. Nothing of EDT is loaded
+ * before the first call.
  */
 final class SafeStore implements EdtProblemStore
 {
@@ -30,6 +32,12 @@ final class SafeStore implements EdtProblemStore
     private EdtProblemStore store;
 
     private boolean failed;
+
+    /**
+     * Every listener EDT may hold, with the store that added it, so that it is removed also after a failure. Guarded by
+     * itself.
+     */
+    private final Map<Consumer<IProject>, EdtProblemStore> listeners = new HashMap<>();
 
     /**
      * @param factory creates the store, may fail with a {@link LinkageError}, not {@code null}
@@ -94,6 +102,7 @@ final class SafeStore implements EdtProblemStore
             catch (LinkageError e)
             {
                 fail(e);
+                removeListeners();
             }
         }
         return otherwise;
@@ -135,12 +144,61 @@ final class SafeStore implements EdtProblemStore
     @Override
     public void addListener(Consumer<IProject> listener)
     {
-        run(target -> target.addListener(listener));
+        run(target ->
+        {
+            // Before the call, because it can fail after EDT has got the listener.
+            synchronized (listeners)
+            {
+                listeners.put(listener, target);
+            }
+            target.addListener(listener);
+        });
     }
 
     @Override
     public void removeListener(Consumer<IProject> listener)
     {
-        run(target -> target.removeListener(listener));
+        EdtProblemStore target;
+        synchronized (listeners)
+        {
+            target = listeners.get(listener);
+        }
+        if (target == null)
+        {
+            return;
+        }
+        try
+        {
+            target.removeListener(listener);
+            synchronized (listeners)
+            {
+                listeners.remove(listener);
+            }
+        }
+        catch (LinkageError e)
+        {
+            fail(e);
+        }
+    }
+
+    /** Takes every listener back after a failure. One that EDT does not give back now stays for the next try. */
+    private void removeListeners()
+    {
+        List<Consumer<IProject>> added;
+        synchronized (listeners)
+        {
+            added = List.copyOf(listeners.keySet());
+        }
+        for (Consumer<IProject> listener : added)
+        {
+            try
+            {
+                removeListener(listener);
+            }
+            catch (RuntimeException e)
+            {
+                Platform.getLog(SafeStore.class).info(e.getMessage(), e);
+            }
+        }
     }
 }
