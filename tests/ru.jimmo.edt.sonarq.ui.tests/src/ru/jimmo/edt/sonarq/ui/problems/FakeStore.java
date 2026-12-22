@@ -38,6 +38,9 @@ class FakeStore implements EdtProblemStore
     /** The number of modules in every write. */
     final List<Integer> writes = new ArrayList<>();
 
+    /** Runs once when the store is asked for its state after a read, which is directly before a write. */
+    Runnable beforeWrite;
+
     int reads;
 
     int calls;
@@ -87,6 +90,12 @@ class FakeStore implements EdtProblemStore
     public State state(IProject where)
     {
         enter();
+        if (beforeWrite != null && reads > 0)
+        {
+            Runnable action = beforeWrite;
+            beforeWrite = null;
+            action.run();
+        }
         return state;
     }
 

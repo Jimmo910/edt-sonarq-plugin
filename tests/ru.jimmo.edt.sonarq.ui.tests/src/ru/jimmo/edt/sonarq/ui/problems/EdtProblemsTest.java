@@ -268,6 +268,62 @@ public class EdtProblemsTest
     }
 
     @Test
+    public void aModuleEditedDuringAStepIsNotWritten() throws Exception
+    {
+        IFile file = create("a.bsl");
+        create("b.bsl");
+        store.beforeWrite = () -> unsaved.update(file, true);
+        try
+        {
+            show(issues("a.bsl", "x"), issues("b.bsl", "z"));
+            assertEquals(Set.of("b.bsl"), store.read(project).keySet());
+        }
+        finally
+        {
+            unsaved.update(file, false);
+        }
+        scheduler.advance(LONG);
+        assertEquals(2, own());
+    }
+
+    @Test
+    public void aModuleSavedDuringAStepIsPreparedAgain() throws Exception
+    {
+        IFile file = create("a.bsl");
+        AtomicInteger saves = new AtomicInteger();
+        store.beforeWrite = () ->
+        {
+            try
+            {
+                String text = "// new\n" + TEXT;
+                file.setContents(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), true, false, null);
+                saves.incrementAndGet();
+            }
+            catch (CoreException e)
+            {
+                throw new IllegalStateException(e);
+            }
+        };
+        show(issues("a.bsl", "x"));
+        assertEquals(1, saves.get());
+        assertEquals("the issues belong to the text before", 0, own());
+        assertTrue(store.writes.isEmpty());
+    }
+
+    @Test
+    public void issuesReplacedDuringAStepAreNotWritten() throws Exception
+    {
+        create("a.bsl");
+        ProblemProjector projector = problems.open(project);
+        store.beforeWrite = () -> publish(projector, issues("a.bsl", "new", "newer"));
+        publish(projector, issues("a.bsl", "old"));
+        scheduler.advance(LONG);
+        assertEquals("one write, with the newer issues", List.of(1), store.writes);
+        assertEquals(2, own());
+        assertTrue(store.messages(MarkerStore.MARK).stream().noneMatch(message -> message.contains("old")));
+    }
+
+    @Test
     public void issuesThatAreGoneAreRemoved() throws Exception
     {
         create("a.bsl");

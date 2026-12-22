@@ -241,6 +241,7 @@ public final class ProblemProjector implements ProjectIssuesListener
         paths.addAll(present.keySet());
         prepared.keySet().retainAll(paths);
         Map<String, List<EdtProblem>> batch = new LinkedHashMap<>();
+        long again = NEVER;
         int size = 0;
         for (String path : paths)
         {
@@ -253,15 +254,51 @@ public final class ProblemProjector implements ProjectIssuesListener
             size += Math.max(1, wanted.size());
             if (size >= BATCH_SIZE)
             {
-                if (!write(batch))
+                long next = write(batch, issues);
+                if (next == WAIT)
                 {
                     return WAIT;
                 }
+                again = Math.max(again, next);
                 batch.clear();
                 size = 0;
             }
         }
-        return batch.isEmpty() || write(batch) ? NEVER : WAIT;
+        return batch.isEmpty() ? again : Math.max(again, write(batch, issues));
+    }
+
+    /**
+     * Takes modules out of a batch whose issues or text changed while the others were prepared.
+     *
+     * @return whether another step has to write some of them; an edited module waits for its save
+     */
+    private boolean dropOutdated(Map<String, List<EdtProblem>> batch, ProjectIssuesSnapshot issues)
+    {
+        ProjectIssuesSnapshot newest;
+        synchronized (lock)
+        {
+            newest = snapshot;
+        }
+        boolean again = false;
+        for (String path : List.copyOf(batch.keySet()))
+        {
+            boolean edited = isUnsaved(path);
+            if (edited || newest.files().get(path) != issues.files().get(path) || !hasPreparedText(path, batch))
+            {
+                batch.remove(path);
+                repeats.remove(path);
+                again |= !edited;
+            }
+        }
+        return again;
+    }
+
+    /** Tells whether the saved text is still the one the problems were made for. No problems fit every text. */
+    private boolean hasPreparedText(String path, Map<String, List<EdtProblem>> batch)
+    {
+        Prepared known = prepared.get(path);
+        return batch.get(path).isEmpty() || known != null
+            && known.stamp() == project.getFile(IPath.fromPortableString(path)).getModificationStamp();
     }
 
     /**
@@ -307,18 +344,23 @@ public final class ProblemProjector implements ProjectIssuesListener
     }
 
     /**
-     * @return {@code false} when EDT has begun to work or the projector was closed, and nothing was written
+     * @return {@link #WAIT} when EDT has begun to work or the projector was closed, and nothing was written;
+     *     {@link #PAUSE} when some modules have to be prepared again; otherwise {@link #NEVER}
      */
-    private boolean write(Map<String, List<EdtProblem>> batch)
+    private long write(Map<String, List<EdtProblem>> batch, ProjectIssuesSnapshot issues)
     {
         if (closed || store.state(project) != EdtProblemStore.State.READY)
         {
             batch.keySet().forEach(repeats::remove);
-            return false;
+            return WAIT;
         }
         journal.add(project);
-        store.write(project, Map.copyOf(batch));
-        return true;
+        boolean outdated = dropOutdated(batch, issues);
+        if (!batch.isEmpty())
+        {
+            store.write(project, Map.copyOf(batch));
+        }
+        return outdated ? PAUSE : NEVER;
     }
 
     /** Ends the work. A running step stops before its next write. */
