@@ -543,13 +543,15 @@ final class NetworkHttpClient extends HttpClient
             {
                 CompletableFuture<Void> timer =
                     new CompletableFuture<Void>().orTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS);
-                timer.whenCompleteAsync((_, expired) ->
+                timer.whenComplete((_, expired) ->
                 {
                     if (expired != null)
                     {
-                        completeExceptionally(timeoutFailure());
+                        // A thread of the system: blocked native calls may occupy all that carry the virtual ones.
+                        Thread.ofPlatform().daemon().name("sonarq-timeout") //$NON-NLS-1$
+                            .start(() -> completeExceptionally(timeoutFailure()));
                     }
-                }, Thread::startVirtualThread);
+                });
                 whenComplete((_, _) -> timer.complete(null));
             }
             prepare(request, null, 0);

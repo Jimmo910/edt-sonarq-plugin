@@ -112,10 +112,8 @@ made in the operating system are noticed within 30 seconds.
 
 - EDT reads native settings on Windows and Linux. On macOS enter the proxy manually.
 - SOCKS proxies are not supported: the plugin says so and does not connect past the proxy.
-- The password goes to the proxy only, and only with the Basic scheme. Proxies that accept nothing but NTLM, Kerberos or
-  Digest are not supported. If a proxy wants a password and offers such a scheme besides Basic, the plugin cannot
-  download sonar-scanner and the fixed version of the engine, because Java does not choose Basic then. Download them
-  yourself and specify the paths in the settings.
+- The password goes to the proxy only. SonarQube can be reached only through proxies that accept the Basic scheme; with a
+  proxy that accepts nothing but NTLM, Kerberos or Digest the connection fails.
 - By default Java does not send a Basic password to a proxy when the server address starts with https. The plugin does not
   change Java settings of the whole EDT but tells you about it. To allow it, add the line
   `-Djdk.http.auth.tunneling.disabledSchemes=` to the end of `1cedt.ini` and restart EDT. This applies to all of EDT.

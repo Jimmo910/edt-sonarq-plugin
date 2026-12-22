@@ -9,8 +9,10 @@ package ru.jimmo.edt.sonarq.ui.settings;
 import java.net.URI;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import org.eclipse.core.net.proxy.IProxyChangeListener;
@@ -37,6 +39,9 @@ public final class EclipseProxySettings implements ProxySettings
 
     private final IProxyChangeListener listener = _ -> forget();
 
+    /** Held while the service is asked. */
+    private final ReentrantLock asking = new ReentrantLock();
+
     /** Replaced as a whole by a change, so that an answer that is on its way does not get into the new one. */
     private volatile Map<String, Answer> answers = new ConcurrentHashMap<>();
 
@@ -61,7 +66,17 @@ public final class EclipseProxySettings implements ProxySettings
         {
             return known;
         }
-        synchronized (services)
+        try
+        {
+            // A cancelled request must not stay in the queue behind a slow answer.
+            asking.lockInterruptibly();
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new CancellationException();
+        }
+        try
         {
             // Parallel requests wait for the first one instead of asking for the master password once more.
             known = known(key);
@@ -77,6 +92,10 @@ public final class EclipseProxySettings implements ProxySettings
                 asked.put(key, new Answer(route, System.nanoTime()));
             }
             return route;
+        }
+        finally
+        {
+            asking.unlock();
         }
     }
 

@@ -9,10 +9,13 @@ package ru.jimmo.edt.sonarq.ui.settings;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -106,6 +109,39 @@ public class EclipseProxySettingsTest
         assertThrows(IllegalStateException.class, () -> settings.routeFor(SERVER));
         broken.set(false);
         assertEquals("a failure is not kept", ProxyRoute.DIRECT, settings.routeFor(SERVER));
+    }
+
+    @Test(timeout = 20_000)
+    public void aCancelledRequestDoesNotWaitForASlowAnswer() throws Exception
+    {
+        CountDownLatch asked = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        EclipseProxySettings settings = new EclipseProxySettings(() ->
+        {
+            asked.countDown();
+            try
+            {
+                answer.await();
+            }
+            catch (InterruptedException e)
+            {
+                throw new IllegalStateException(e);
+            }
+            return null;
+        });
+        Thread slow = Thread.ofVirtual().start(() -> settings.routeFor(SERVER));
+        try
+        {
+            asked.await();
+            Thread.currentThread().interrupt();
+            assertThrows(CancellationException.class, () -> settings.routeFor(SERVER));
+            assertTrue("the interruption is passed on", Thread.interrupted());
+        }
+        finally
+        {
+            answer.countDown();
+            slow.join();
+        }
     }
 
     private static void set(IProxyService service, String type, String host, int port) throws Exception
