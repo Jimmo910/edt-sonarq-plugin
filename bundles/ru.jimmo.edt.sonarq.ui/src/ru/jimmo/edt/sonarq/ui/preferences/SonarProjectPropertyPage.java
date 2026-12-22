@@ -39,6 +39,7 @@ import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.dialogs.PropertyPage;
 import org.osgi.service.prefs.BackingStoreException;
 
+import ru.jimmo.edt.sonarq.core.client.RequestCancellation;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
@@ -47,6 +48,7 @@ import ru.jimmo.edt.sonarq.core.scope.SubsystemNode;
 import ru.jimmo.edt.sonarq.core.scope.SubsystemTreeReader;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.Messages;
+import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
 import ru.jimmo.edt.sonarq.ui.settings.ProjectBindingStore;
 import ru.jimmo.edt.sonarq.ui.settings.SonarConnectionFactory;
@@ -308,12 +310,18 @@ public class SonarProjectPropertyPage extends PropertyPage
             // reclaim along with its selector thread (the shared client of a refresh is not disturbed).
             try (SonarHttpClient client = new SonarHttpClient(connection.get()))
             {
-                List<ComponentInfo> found = client.searchProjects(projectName);
+                List<ComponentInfo> found =
+                    RequestCancellation.callWith(monitor, () -> client.searchProjects(projectName));
                 key = found.isEmpty() ? null : found.get(0).key();
             }
             catch (SonarServerException e)
             {
-                error = e.getMessage();
+                error = ServerFailureMessages.headline(e);
+            }
+            catch (RuntimeException e)
+            {
+                SonarqPlugin.getInstance().getLog().error(e.toString(), e);
+                error = Messages.PreferencePage_TestUnexpected;
             }
             String foundKey = key;
             String failure = error;

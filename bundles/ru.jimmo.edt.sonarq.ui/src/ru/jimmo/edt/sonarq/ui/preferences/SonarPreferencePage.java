@@ -49,8 +49,6 @@ import org.osgi.service.prefs.BackingStoreException;
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchMode;
 import ru.jimmo.edt.sonarq.core.analysis.ProcessOutput;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
-import ru.jimmo.edt.sonarq.core.client.SonarHttpClient;
-import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
 import ru.jimmo.edt.sonarq.ui.Messages;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
@@ -769,26 +767,16 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         SonarConnection connection =
             SonarConnection.of(urlText.getText().trim(), tokenText.getText().trim(), timeoutSpinner.getSelection());
         testResultLabel.setText(Messages.RulePanel_Loading);
+        testResultLabel.setToolTipText(null);
         Job job = Job.create(Messages.PreferencePage_TestConnection, monitor ->
         {
-            String message;
-            // A one-shot probe of settings the user has not saved yet, so it gets a client of its own
-            // (rather than the shared one, which would be keyed to a half-typed URL) and closes it here
-            // instead of leaving its selector thread to the garbage collector.
-            try (SonarHttpClient client = new SonarHttpClient(connection))
-            {
-                message = NLS.bind(Messages.PreferencePage_TestSuccess, client.serverVersion());
-            }
-            catch (SonarServerException e)
-            {
-                message = NLS.bind(Messages.PreferencePage_TestFailure, e.getMessage());
-            }
-            String text = message;
+            ConnectionCheck.Outcome outcome = ConnectionCheck.run(connection, monitor);
             Display.getDefault().asyncExec(() ->
             {
                 if (!testResultLabel.isDisposed())
                 {
-                    testResultLabel.setText(text);
+                    testResultLabel.setText(outcome.text());
+                    testResultLabel.setToolTipText(outcome.details());
                     testResultLabel.getParent().layout();
                 }
             });
