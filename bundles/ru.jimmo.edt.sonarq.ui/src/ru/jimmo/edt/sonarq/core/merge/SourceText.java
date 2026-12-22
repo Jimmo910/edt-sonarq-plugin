@@ -133,7 +133,7 @@ public final class SourceText
      * @param line the 1-based line number
      * @return the MD5 of the line without spaces and tabs, {@link SonarIssue#NO_HASH} for a blank line
      */
-    String hash(int line)
+    public String hash(int line)
     {
         String compact = compact(line);
         if (compact.isEmpty())

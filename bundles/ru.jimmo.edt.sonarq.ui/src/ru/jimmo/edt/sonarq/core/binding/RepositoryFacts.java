@@ -139,6 +139,19 @@ public record RepositoryFacts(Path root, Path commonDir, String prefix, List<Str
         }
     }
 
+    /**
+     * Returns the git directory of the working tree itself. A linked worktree has its own one with HEAD and the
+     * index, apart from {@link #commonDir()}.
+     *
+     * @return the directory, never {@code null}
+     * @throws IOException when the link to it cannot be read
+     */
+    public Path gitDir() throws IOException
+    {
+        Path dotGit = root.resolve(Constants.DOT_GIT);
+        return Files.isRegularFile(dotGit) ? linkedGitDir(dotGit) : dotGit;
+    }
+
     /** Leaves out the remote addresses, which may contain credentials. */
     @Override
     public String toString()

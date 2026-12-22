@@ -38,7 +38,7 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
 {
     static LayerData of(ServerIssues issues, IssueMapping mapping)
     {
-        return group(issues, issues.issues(), Map.of(), mapping);
+        return group(issues, issues.issues(), issues.carriedOver(), mapping);
     }
 
     private static LayerData group(ServerIssues last, List<SonarIssue> all, Map<String, String> unconfirmed,
@@ -68,10 +68,10 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
         Map<String, String> own = new HashMap<>();
         for (SonarIssue issue : issues)
         {
-            String revision = unconfirmed.get(issue.key());
-            if (revision != null)
+            String analysisId = unconfirmed.get(issue.key());
+            if (analysisId != null)
             {
-                own.put(issue.key(), revision);
+                own.put(issue.key(), analysisId);
             }
         }
         return new ListedIssues(issues, own);
@@ -85,7 +85,8 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
     /**
      * Applies a newer result.
      *
-     * @param newer the newer result, not {@code null}
+     * @param newer the newer result with the hotspots of this one, see {@link ServerIssues#withHotspotsOf}, not
+     *     {@code null}
      * @param mapping the mapping this layer was built with, not {@code null}
      * @return a layer with the newer result, or this one marked as stale when it is of the same source and more
      *     complete, never {@code null}
@@ -104,16 +105,16 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
         Set<String> confirmed = new HashSet<>();
         newer.issues().forEach(issue -> confirmed.add(issue.key()));
         List<SonarIssue> all = new ArrayList<>(newer.issues());
-        Map<String, String> unconfirmed = new HashMap<>();
-        String revision = Objects.requireNonNullElse(issues.revision(), ""); //$NON-NLS-1$
+        Map<String, String> unconfirmed = new HashMap<>(newer.carriedOver());
+        String analysisId = Objects.requireNonNullElse(issues.analysisId(), ""); //$NON-NLS-1$
         Stream.concat(byPath.values().stream(), Stream.of(withoutFile)).forEach(listed ->
         {
             for (SonarIssue issue : listed.all())
             {
-                if (!confirmed.contains(issue.key()))
+                if (!ServerIssues.isHotspot(issue) && !confirmed.contains(issue.key()))
                 {
                     all.add(issue);
-                    unconfirmed.put(issue.key(), listed.unconfirmed().getOrDefault(issue.key(), revision));
+                    unconfirmed.put(issue.key(), listed.unconfirmed().getOrDefault(issue.key(), analysisId));
                 }
             }
         });
@@ -123,9 +124,9 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
     /** Tells whether an incomplete result of the same source may take the place of this one. */
     private boolean yieldsTo(ServerIssues newer)
     {
-        boolean newRevision = newer.revision() == null || !newer.revision().equals(issues.revision());
+        boolean newAnalysis = newer.analysisId() == null || !newer.analysisId().equals(issues.analysisId());
         return newer.completeness().compareTo(issues.completeness()) <= 0
-            || outgrown && newRevision && newer.completeness() == Completeness.TRUNCATED;
+            || outgrown && newAnalysis && newer.completeness() == Completeness.TRUNCATED;
     }
 
     ListedIssues at(String path)
@@ -140,8 +141,9 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
 
     LayerStatus status()
     {
-        return new LayerStatus(issues.source(), issues.revision(), issues.completeness(), stale,
-            issues.issues().size(), issues.serverTotal(), issues.loadedAt());
+        return new LayerStatus(issues.source(), issues.analysisId(), issues.revision(), issues.completeness(),
+            issues.hotspots(), stale, issues.issues().size() - issues.carriedOver().size(), issues.serverTotal(),
+            issues.loadedAt());
     }
 
     /**

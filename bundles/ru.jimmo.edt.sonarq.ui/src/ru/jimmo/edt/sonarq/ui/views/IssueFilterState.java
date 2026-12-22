@@ -6,7 +6,9 @@
 
 package ru.jimmo.edt.sonarq.ui.views;
 
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -96,6 +98,15 @@ public final class IssueFilterState
     public boolean isSeverityEnabled(SonarSeverity severity)
     {
         return enabledSeverities.contains(severity);
+    }
+
+    /**
+     * @return the issue types to offer in the filter: without security hotspots, which this view does not load
+     */
+    static List<SonarIssueType> offeredTypes()
+    {
+        return Arrays.stream(SonarIssueType.values()).filter(type -> type != SonarIssueType.SECURITY_HOTSPOT)
+            .toList();
     }
 
     /**

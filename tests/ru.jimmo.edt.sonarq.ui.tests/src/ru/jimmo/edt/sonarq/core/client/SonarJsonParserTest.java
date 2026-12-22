@@ -101,12 +101,15 @@ public class SonarJsonParserTest
     public void parsesBranches()
     {
         String json = """
-            { "branches": [ { "name": "main", "isMain": true }, { "name": "feature/x", "isMain": false } ] }""";
+            { "branches": [ { "name": "main", "isMain": true,
+              "analysisDate": "2026-01-02" }, { "name": "feature/x", "isMain": false } ] }""";
         List<BranchInfo> branches = SonarJsonParser.parseBranches(json);
         assertEquals(2, branches.size());
         assertTrue(branches.get(0).main());
         assertFalse(branches.get(1).main());
         assertEquals("feature/x", branches.get(1).name());
+        assertEquals("2026-01-02", branches.get(0).analysisDate());
+        assertEquals("", branches.get(1).analysisDate());
     }
 
     @Test

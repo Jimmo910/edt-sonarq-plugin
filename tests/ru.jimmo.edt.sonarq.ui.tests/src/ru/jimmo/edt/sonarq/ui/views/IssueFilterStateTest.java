@@ -34,6 +34,13 @@ public class IssueFilterStateTest
     }
 
     @Test
+    public void hotspotsAreNotOfferedAsAType()
+    {
+        assertEquals(List.of(SonarIssueType.BUG, SonarIssueType.VULNERABILITY, SonarIssueType.CODE_SMELL,
+            SonarIssueType.UNKNOWN), IssueFilterState.offeredTypes());
+    }
+
+    @Test
     public void disabledSeverityFiltersOut()
     {
         IssueFilterState state = new IssueFilterState();

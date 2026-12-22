@@ -1560,7 +1560,7 @@ public class SonarIssuesView extends ViewPart
 
         private void populate(Menu target)
         {
-            for (SonarIssueType type : SonarIssueType.values())
+            for (SonarIssueType type : IssueFilterState.offeredTypes())
             {
                 Action action = new Action(type.name(), IAction.AS_CHECK_BOX)
                 {
