@@ -163,10 +163,12 @@ public class BslServerInstallerTest
     public void tellsTheVersionOfItsLaunchersOnly()
     {
         Path state = Path.of("state");
-        Path binary = BslServerInstaller.binaryPath(state.resolve("bsl-ls"), "1.2.3", "nix");
+        Path binary = BslServerInstaller.binaryPath(state.resolve("bsl-ls"), "1.2.3", osClassifier());
         assertEquals(Optional.of("1.2.3"), BslServerInstaller.versionOf(state, binary));
         assertEquals(Optional.of("1.2.3"), BslServerInstaller.versionOf(state, binary.toAbsolutePath()));
         assertEquals(Optional.empty(), BslServerInstaller.versionOf(state, Path.of("elsewhere", "engine")));
+        assertEquals("a script of the user", Optional.empty(),
+            BslServerInstaller.versionOf(state, binary.resolveSibling("wrapper")));
     }
 
     @Test

@@ -135,14 +135,16 @@ final class WorkspaceHost implements SessionHost, ServerAccess
         CheckConditions before = knownConditions();
         ProjectBinding scope = bindings.loadExplicit(project);
         AtomicReference<String> used = new AtomicReference<>();
+        AtomicReference<CheckConditions> atStart = new AtomicReference<>();
         IssueSnapshot found = new LocalCheckFactory().create(name(), folder, scope, stateFolder())
             .fetchIssues(new IssueQuery(name(), null), executable ->
             {
                 used.set(knownEngine(executable));
                 starting.run();
+                atStart.set(knownConditions());
             }, monitor);
         return new ProjectCheck(found, !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty(),
-            CheckConditions.ofCheck(before, used.get(), knownConditions()));
+            CheckConditions.ofCheck(before, atStart.get(), used.get(), knownConditions()));
     }
 
     private static Path stateFolder()

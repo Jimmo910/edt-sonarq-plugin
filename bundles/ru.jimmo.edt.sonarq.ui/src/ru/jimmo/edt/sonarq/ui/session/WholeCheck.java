@@ -63,10 +63,13 @@ final class WholeCheck
     /** The running check, perhaps a cancelled one. */
     private Cancellation running;
 
-    /** The identity of the check whose result the store has, {@code null} when it has none. */
-    private String shown;
+    /** Whether the running check has ended and its result waits for {@link #restoring}. */
+    private boolean waiting;
 
-    /** The reading of the kept result whose outcome is wanted, or {@code null}. */
+    /** The texts behind the result the store has, {@code null} when it has none. */
+    private CheckedTexts texts;
+
+    /** The reading of the kept result, or the comparison after a checkout, whose outcome is wanted, or {@code null}. */
     private Cancellation restoring;
 
     /**
@@ -107,59 +110,75 @@ final class WholeCheck
     }
 
     /**
-     * Brings the kept result back: in a new session, and compared with the modules anew after a checkout. To be called
-     * when the project works without a server, after the store was bound. A check may run meanwhile: its result comes
-     * later and is measured against this one.
+     * Brings the result of an earlier session back. To be called when the project works without a server, after the
+     * store was bound. A check may run meanwhile: its result comes later and is measured against this one.
      */
     void restore()
     {
-        stopRestoring();
         Set<String> open = openModules.get();
+        prove(monitor -> RestoredCheck.read(context.host(), open, monitor).orElse(null), this::restored);
+    }
+
+    /** Finds out which modules the shown result still covers after a checkout. */
+    private void compareAgain()
+    {
+        Set<String> open = openModules.get();
+        Set<String> withIssues = context.issues().issuePaths(Layer.BASELINE);
+        CheckedTexts known = texts;
+        prove(monitor -> known.compareWithPresent(withIssues, open, List.of(), monitor), this::compared);
+    }
+
+    /** Runs such work instead of the one before it. */
+    private <T> void prove(Background.Work<T> work, Consumer<T> proved)
+    {
+        stopRestoring();
         Cancellation started = new Cancellation();
         restoring = started;
-        disk.run(started, monitor -> RestoredCheck.read(context.host(), open, monitor).orElse(null),
-            (result, failure) ->
+        disk.run(started, work, (result, failure) ->
+        {
+            if (restoring != started)
             {
-                if (restoring != started)
-                {
-                    return;
-                }
-                restoring = null;
-                if (failure != null && !started.isCanceled())
-                {
-                    warn("The kept check of the project cannot be used", failure); //$NON-NLS-1$
-                }
-                if (result != null)
-                {
-                    restored(result);
-                }
-            });
+                return;
+            }
+            restoring = null;
+            if (failure != null && !started.isCanceled())
+            {
+                warn("The modules cannot be compared with those of the check", failure); //$NON-NLS-1$
+            }
+            if (result != null)
+            {
+                proved.accept(result);
+            }
+        });
     }
 
     private void restored(RestoredCheck result)
     {
-        String id = result.texts().analysisId();
-        if (shown != null && !shown.equals(id))
-        {
-            // The shown result could not be kept, and this is an older one.
-            return;
-        }
         // The texts come first: some issues are at the places of a text that is an old one now.
         layers.accept(Map.of(Layer.BASELINE, result.texts()));
         RefreshTicket ticket = context.issues().startRefresh(Layer.BASELINE);
-        if (context.issues().replace(ticket, result.issues()) != Acceptance.ACCEPTED)
+        if (context.issues().acceptRefresh(ticket, result.issues()) != Acceptance.ACCEPTED)
         {
             layers.accept(Map.of());
             return;
         }
-        shown = id;
+        texts = result.texts();
         boolean stale = result.otherCheckout() || list.kind() == ListState.Kind.STALE;
         if (stale)
         {
             context.issues().failRefresh(context.issues().startRefresh(Layer.BASELINE));
         }
-        list = list.withKind(stale ? ListState.Kind.STALE : ListState.Kind.CACHED)
-            .withUncovered(result.texts().unchecked());
+        list = list.withKind(stale ? ListState.Kind.STALE : ListState.Kind.CACHED).withUncovered(texts.unchecked());
+        issuesReplaced.run();
+        context.stateChanged().run();
+    }
+
+    private void compared(CheckedTexts result)
+    {
+        texts = result;
+        layers.accept(Map.of(Layer.BASELINE, result));
+        context.issues().retain(Layer.BASELINE, result::knows);
+        list = list.withUncovered(result.unchecked());
         issuesReplaced.run();
         context.stateChanged().run();
     }
@@ -240,11 +259,28 @@ final class WholeCheck
         Collection<String> known = changed != null ? changed : List.of();
         Instant requestedAt = Instant.now();
         context.background().run(started, monitor -> check(known, requestedAt, monitor),
-            // Waits for the kept result: a complete one must not give way to an incomplete new one unnoticed.
-            (result, failure) -> disk.runToEnd(() ->
+            (result, failure) -> ended(started, result, failure));
+    }
+
+    private void ended(Cancellation ended, Result result, Exception failure)
+    {
+        if (restoring == null || failure != null || ended.isCanceled())
+        {
+            finished(ended, result, failure);
+            return;
+        }
+        // A complete kept result must not give way to an incomplete new one unnoticed.
+        waiting = true;
+        disk.runToEnd(() ->
+        {
+            // Only the order matters.
+        }, () ->
+        {
+            if (running == ended)
             {
-                // Only the order matters.
-            }, () -> finished(started, result, failure)));
+                finished(ended, result, null);
+            }
+        });
     }
 
     private Result check(Collection<String> changed, Instant requestedAt, Cancellation monitor) throws Exception
@@ -253,20 +289,20 @@ final class WholeCheck
         {
             showInstallation(monitor, true);
         }
-        AtomicReference<CheckedTexts> texts = new AtomicReference<>();
+        AtomicReference<CheckedTexts> seen = new AtomicReference<>();
         ProjectCheck check = context.host().checkWholeProject(() ->
         {
             showInstallation(monitor, false);
             try
             {
-                texts.set(CheckedTexts.start(context.host(), changed, requestedAt, monitor));
+                seen.set(CheckedTexts.start(context.host(), changed, requestedAt, monitor));
             }
             catch (IOException e)
             {
                 throw new UncheckedIOException(e);
             }
         }, monitor);
-        return new Result(texts.get().end(monitor), check);
+        return new Result(seen.get().end(monitor), check);
     }
 
     private void showInstallation(Cancellation check, boolean installing)
@@ -288,6 +324,10 @@ final class WholeCheck
         {
             running.cancel();
             list = list.stopped();
+            if (waiting)
+            {
+                finished(running, null, null);
+            }
             context.stateChanged().run();
         }
     }
@@ -297,7 +337,7 @@ final class WholeCheck
     {
         cancel();
         stopRestoring();
-        shown = null;
+        texts = null;
         list = running != null ? ListState.EMPTY.stopped() : ListState.EMPTY;
     }
 
@@ -309,9 +349,13 @@ final class WholeCheck
         {
             list = list.withKind(ListState.Kind.STALE);
         }
-        if (restoring != null || shown != null)
+        // The modules are other ones now, so the places of the issues have to be proved again.
+        if (texts != null)
         {
-            // The modules are other ones now, so the places of the issues have to be proved again.
+            compareAgain();
+        }
+        else if (restoring != null)
+        {
             restore();
         }
     }
@@ -319,6 +363,7 @@ final class WholeCheck
     private void finished(Cancellation ended, Result result, Exception failure)
     {
         running = null;
+        waiting = false;
         ServerIssues issues = result != null ? result.toIssues(context.host().name()) : null;
         if (ended.isCanceled())
         {
@@ -336,7 +381,7 @@ final class WholeCheck
         {
             list = ListState.finished(null, false, FailureNote.NONE).withUncovered(result.texts().uncovered());
             layers.accept(Map.of(Layer.BASELINE, result.texts()));
-            shown = result.texts().analysisId();
+            texts = result.texts();
             keep(result, issues);
         }
         else

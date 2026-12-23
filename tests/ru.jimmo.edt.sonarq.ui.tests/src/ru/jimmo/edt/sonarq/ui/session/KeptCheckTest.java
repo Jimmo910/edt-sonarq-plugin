@@ -185,27 +185,76 @@ public class KeptCheckTest
         assertEquals(1, kit.host.checks);
     }
 
+    /** Git keeps local changes when another branch is checked out. */
     @Test
-    public void afterACheckoutAnIncompleteResultLosesTheIssuesOfUnknownTexts() throws Exception
+    public void afterACheckoutATextGitNeverHadIsStillKnown() throws Exception
     {
-        kit.host.limited = true;
-        kit.repository.write(SessionKit.A, "// one\nMARK(); // not in git\n");
+        kit.host.setLive(false);
+        kit.save(SessionKit.A, SessionKit.TEXT + "// mine\n");
+        kit.scan();
         check();
+        kit.save(SessionKit.A, "// zero\n" + SessionKit.TEXT + "// mine\n");
+        kit.scan();
+        assertEquals(List.of("a@3"), kit.shown(SessionKit.A));
+        for (String branch : List.of("other", "third"))
+        {
+            checkout(branch);
+            assertEquals(branch, List.of("a@3"), kit.shown(SessionKit.A));
+            assertEquals(Set.of(SessionKit.A), list().uncovered());
+        }
+    }
+
+    @Test
+    public void afterACheckoutUnconfirmedIssuesOfIncompleteChecksStay() throws Exception
+    {
+        kit.host.whole = incomplete(issue("a", SessionKit.A), issue("b", SessionKit.B));
+        check();
+        kit.host.whole = incomplete(issue("b", SessionKit.B));
+        check();
+        assertEquals("not proved to be fixed", List.of("a@2"), kit.shown(SessionKit.A));
+        checkout("other");
         assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
-        checkoutWithAnotherText();
-        assertEquals("only what the live analysis found", List.of("live@3"), kit.shown(SessionKit.A));
         assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+        assertEquals(Completeness.TRUNCATED, kit.session.issues().baseline().completeness());
+    }
+
+    @Test
+    public void afterACheckoutTheIssuesOfAModuleTheBranchLacksAreGone() throws Exception
+    {
+        check();
+        kit.repository.branch("other");
+        Files.delete(module(SessionKit.A));
+        kit.repository.remoteBranch("main", kit.repository.commit());
+        noticeCheckout();
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+        assertEquals(ListState.Kind.STALE, list().kind());
+    }
+
+    private static IssueSnapshot incomplete(SonarIssue... issues)
+    {
+        return new IssueSnapshot(new IssueQuery("p", null), List.of(issues), 20_000, CHECKED);
+    }
+
+    private void checkout(String newBranch) throws Exception
+    {
+        kit.repository.branch(newBranch);
+        noticeCheckout();
+    }
+
+    private void noticeCheckout()
+    {
+        kit.session.headMayHaveChanged();
+        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+        kit.scan();
     }
 
     private void checkoutWithAnotherText() throws Exception
     {
-        kit.repository.write(SessionKit.A, SessionKit.TEXT);
         kit.repository.branch("other");
         kit.repository.write(SessionKit.A, "// zero\n" + SessionKit.TEXT);
         kit.repository.remoteBranch("main", kit.repository.commit());
-        kit.session.headMayHaveChanged();
-        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
-        kit.scan();
+        noticeCheckout();
     }
 
     /** The disk has an older result than the view. */
@@ -220,9 +269,7 @@ public class KeptCheckTest
         check();
         assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
         assertTrue(Files.exists(kept));
-        kit.repository.branch("other");
-        kit.session.headMayHaveChanged();
-        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+        checkout("other");
         assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
         assertEquals(List.of(), kit.shown(SessionKit.A));
         assertEquals(ListState.Kind.STALE, list().kind());
@@ -381,7 +428,9 @@ public class KeptCheckTest
     public void aResultOfUnknownConditionsIsNotKept()
     {
         check();
+        CheckConditions used = kit.host.conditions;
         kit.host.duringInstallation.set(() -> kit.host.conditions = new CheckConditions("1.0", "some"));
+        kit.host.duringCheck.set(() -> kit.host.conditions = used);
         check();
         restart();
         assertNothingCameBack();
@@ -456,8 +505,7 @@ public class KeptCheckTest
     public void anIncompleteCheckStartedMeanwhileDoesNotReplaceACompleteOne()
     {
         check();
-        kit.host.whole = new IssueSnapshot(new IssueQuery("p", null), List.of(issue("b2", SessionKit.B)), 20_000,
-            CHECKED.plusSeconds(60));
+        kit.host.whole = incomplete(issue("b2", SessionKit.B));
         kit.host.onConditions.set(() ->
         {
             kit.session.checkWholeProject();
@@ -470,6 +518,31 @@ public class KeptCheckTest
         restart();
         assertEquals("it is not kept either", List.of("a@2"), kit.shown(SessionKit.A));
         assertEquals(CHECKED, kit.session.issues().baseline().loadedAt());
+    }
+
+    /** The reading may take long. */
+    @Test
+    public void aCancelledOrFailedCheckDoesNotWaitForTheKeptResult()
+    {
+        check();
+        IssueSnapshot found = kit.host.whole;
+        kit.host.whole = null;
+        kit.host.onConditions.set(() ->
+        {
+            check();
+            assertEquals("failed", ListState.Kind.STALE, list().kind());
+            assertFalse(list().isLoading());
+            kit.host.whole = found;
+            check();
+            assertTrue("the result waits", list().isLoading());
+            kit.session.cancelRefresh();
+            kit.scheduler.run();
+            assertFalse("cancelled", list().isLoading());
+        });
+        restart();
+        assertEquals(3, kit.host.checks);
+        assertFalse(list().isLoading());
+        assertEquals("the kept one is shown", List.of("a@2"), kit.shown(SessionKit.A));
     }
 
     @Test

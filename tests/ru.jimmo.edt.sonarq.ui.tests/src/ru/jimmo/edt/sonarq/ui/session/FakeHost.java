@@ -200,13 +200,14 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         CheckConditions before = conditions;
         runOnce(duringInstallation);
         starting.run();
+        CheckConditions atStart = conditions;
         runOnce(duringCheck);
         if (whole == null)
         {
             throw new SonarServerException("The engine is broken\nline 2", new IOException());
         }
         return new ProjectCheck(whole, limited,
-            CheckConditions.ofCheck(before, before.engine(), conditions));
+            CheckConditions.ofCheck(before, atStart, before.engine(), conditions));
     }
 
     @Override

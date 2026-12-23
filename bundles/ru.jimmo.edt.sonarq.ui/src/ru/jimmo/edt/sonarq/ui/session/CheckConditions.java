@@ -30,13 +30,16 @@ public record CheckConditions(String engine, String rules)
      * knows which of them were used.
      *
      * @param before the conditions before the preparations, {@code null} when they are not known
+     * @param starting the conditions right before the analyzer started, {@code null} when they are not known
      * @param usedEngine identifies the engine that was really started, {@code null} when it is not known
      * @param after the conditions after the end, {@code null} when they are not known
      * @return the conditions, or {@code null} when they are not known for sure
      */
-    static CheckConditions ofCheck(CheckConditions before, String usedEngine, CheckConditions after)
+    static CheckConditions ofCheck(CheckConditions before, CheckConditions starting, String usedEngine,
+        CheckConditions after)
     {
-        boolean known = before != null && after != null && before.rules().equals(after.rules())
+        boolean known = before != null && starting != null && after != null
+            && before.rules().equals(starting.rules()) && starting.rules().equals(after.rules())
             && after.engine().equals(usedEngine) && !usedEngine.isEmpty();
         return known ? after : null;
     }

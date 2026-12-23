@@ -379,10 +379,28 @@ public final class BslServerInstaller
      */
     public static Optional<String> versionOf(Path stateDir, Path executable)
     {
-        Path installDir = stateDir.resolve(SERVER_DIR).toAbsolutePath().normalize();
-        Path launcher = executable.toAbsolutePath().normalize();
-        return launcher.startsWith(installDir) && !launcher.equals(installDir)
-            ? Optional.of(installDir.relativize(launcher).getName(0).toString()) : Optional.empty();
+        Path installDir = realPath(stateDir.resolve(SERVER_DIR));
+        Path launcher = realPath(executable);
+        if (!launcher.startsWith(installDir) || launcher.equals(installDir))
+        {
+            return Optional.empty();
+        }
+        String version = installDir.relativize(launcher).getName(0).toString();
+        return launcher.equals(binaryPath(installDir, version, osClassifier())) ? Optional.of(version)
+            : Optional.empty();
+    }
+
+    private static Path realPath(Path path)
+    {
+        try
+        {
+            return path.toRealPath();
+        }
+        catch (IOException e)
+        {
+            // There is no such file.
+            return path.toAbsolutePath().normalize();
+        }
     }
 
     /**

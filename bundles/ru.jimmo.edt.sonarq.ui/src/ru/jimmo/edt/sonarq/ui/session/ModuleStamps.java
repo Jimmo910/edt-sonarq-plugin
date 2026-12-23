@@ -133,13 +133,13 @@ final class ModuleStamps
     }
 
     /**
-     * @param wanted the paths of the wanted modules, not {@code null}
+     * @param wanted tells by the path which modules are wanted, not {@code null}
      * @return the stamps of these modules only, never {@code null}
      */
-    ModuleStamps only(Set<String> wanted)
+    ModuleStamps only(Predicate<String> wanted)
     {
         Map<String, Stamp> left = new HashMap<>(stamps);
-        left.keySet().retainAll(wanted);
+        left.keySet().removeIf(wanted.negate());
         return new ModuleStamps(folder, Map.copyOf(left));
     }
 

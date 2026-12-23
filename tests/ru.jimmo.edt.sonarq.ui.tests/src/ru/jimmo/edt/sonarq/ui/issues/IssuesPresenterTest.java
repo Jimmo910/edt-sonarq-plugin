@@ -1137,7 +1137,7 @@ public class IssuesPresenterTest
             .withUncovered(Set.of(Samples.GOODS));
         PageModel page = presenter.present(input, WHOLE).page();
         assertEquals("Проект проверен не полностью", page.title());
-        assertEquals(List.of("Модули, которые менялись во время проверки и в неё не попали: 1."), page.lines());
+        assertEquals(List.of("Модули, которые изменились после начала проверки и ещё не проверены: 1."), page.lines());
         ViewInput live = input.withSnapshot(Samples.snapshot(Samples.loaded(0), List.of(), List.of(
             Samples.file(Samples.GOODS, LiveState.COMPLETE, 0, List.of()))));
         assertEquals("checked live instead", "В проекте замечаний нет",

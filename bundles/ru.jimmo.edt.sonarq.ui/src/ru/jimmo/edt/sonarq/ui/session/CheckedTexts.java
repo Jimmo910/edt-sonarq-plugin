@@ -126,8 +126,7 @@ final class CheckedTexts implements OldTexts
     }
 
     /**
-     * Compares the modules with those of a check of an earlier session. A module that is another one now stays covered
-     * only if it has issues and git still has the checked text; of the rest the check knows nothing. Slow.
+     * Compares the modules with those of a check of an earlier session, see {@link #compareWithPresent}. Slow.
      *
      * @param host the project, not {@code null}
      * @param stored the check, not {@code null}
@@ -140,50 +139,69 @@ final class CheckedTexts implements OldTexts
     static CheckedTexts restore(SessionHost host, StoredCheck stored, Set<String> withIssues, Set<String> open,
         IProgressMonitor monitor) throws IOException
     {
-        ModuleStamps stamps = ModuleStamps.restore(host.folder(), stored.modules());
-        ModuleStamps.Present present = stamps.compareWithPresent(withIssues, monitor);
-        CheckedTexts checked = new CheckedTexts(host, stored.startedAt(), stamps, stored.head(), Map.of(), Set.of(),
-            Set.of(), Map.of(), Map.of());
+        return new CheckedTexts(host, stored.startedAt(), ModuleStamps.restore(host.folder(), stored.modules()),
+            stored.head(), Map.of(), Set.of(), Set.of(), Map.of(), Map.of())
+                .compareWithPresent(withIssues, open, stored.kept(), monitor);
+    }
+
+    /**
+     * Compares the modules with those the check saw. A module that is another one now stays covered only if it has
+     * issues and its checked text is still known; of the rest the check knows nothing. Slow.
+     *
+     * @param withIssues the project-relative paths of the files with issues, not {@code null}
+     * @param open the paths of the modules open in editors, not {@code null}
+     * @param notInGit the paths of the modules whose checked text only the present file has, not {@code null}
+     * @param monitor cancels the work, not {@code null}
+     * @return the texts of the modules the check still covers, never {@code null}
+     * @throws IOException if the project cannot be read
+     */
+    CheckedTexts compareWithPresent(Set<String> withIssues, Set<String> open, Collection<String> notInGit,
+        IProgressMonitor monitor) throws IOException
+    {
+        ModuleStamps seen = stamps.only(this::covers);
+        ModuleStamps.Present present = seen.compareWithPresent(withIssues, monitor);
+        Map<String, SourceText> texts = new HashMap<>(kept);
+        outdated.forEach((path, known) -> texts.put(path, known.old()));
         Comparator<String> openFirst =
             Comparator.comparing((String path) -> !open.contains(path)).thenComparing(Comparator.naturalOrder());
-        Map<String, Outdated> outdated = new HashMap<>();
+        Map<String, Outdated> changed = new HashMap<>();
         List<String> candidates = present.different().stream()
-            .filter(path -> stamps.has(path) && withIssues.contains(path)).sorted(openFirst)
+            .filter(path -> seen.has(path) && withIssues.contains(path)).sorted(openFirst)
             .limit(MAX_OUTDATED).toList();
         for (String path : candidates)
         {
             check(monitor);
-            SourceText old = checked.readFromGit(path);
+            SourceText old = texts.containsKey(path) ? texts.get(path) : readFromGit(path);
             SourceText now = old != null ? host.read(path).map(SourceText::of).orElse(null) : null;
             if (now != null)
             {
-                outdated.put(path, new Outdated(old, now));
+                changed.put(path, new Outdated(old, now));
             }
         }
-        Map<String, SourceText> texts = new HashMap<>();
         // They may change at any moment, and git does not have the texts of the kept ones.
-        List<String> soon = Stream.concat(open.stream(), stored.kept().stream()).distinct()
-            .filter(present.same()::contains)
+        List<String> soon = Stream.concat(open.stream(), notInGit.stream()).distinct()
+            .filter(path -> present.same().contains(path) && !texts.containsKey(path))
             .sorted(Comparator.comparing((String path) -> !open.contains(path))
                 .thenComparing(path -> !withIssues.contains(path)).thenComparing(Comparator.naturalOrder()))
             .limit(MAX_READ_AT_ONCE).toList();
         for (String path : soon)
         {
             check(monitor);
-            SourceText text = checked.readPresent(path);
+            SourceText text = readPresent(path);
             if (text != null)
             {
                 texts.put(path, text);
             }
         }
-        Set<String> uncovered = new HashSet<>(present.different());
-        uncovered.removeAll(outdated.keySet());
+        Set<String> missed = new HashSet<>(present.different());
+        missed.removeAll(changed.keySet());
         Set<String> covered = new HashSet<>(present.same());
-        covered.addAll(outdated.keySet());
+        covered.addAll(changed.keySet());
+        texts.keySet().retainAll(covered);
         Map<String, SourceText> ready = new HashMap<>(texts);
         ready.keySet().retainAll(open);
-        return new CheckedTexts(host, stored.startedAt(), stamps.only(covered), stored.head(), texts, uncovered,
-            uncovered, outdated, ready);
+        return new CheckedTexts(host, startedAt, seen.only(covered::contains), head, texts, missed, missed, changed,
+            ready);
     }
 
     private static void check(IProgressMonitor monitor)
