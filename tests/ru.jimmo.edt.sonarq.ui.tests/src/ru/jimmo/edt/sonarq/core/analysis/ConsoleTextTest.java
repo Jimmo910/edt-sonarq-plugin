@@ -8,8 +8,10 @@ package ru.jimmo.edt.sonarq.core.analysis;
 
 import static org.junit.Assert.assertEquals;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import org.junit.Test;
 
@@ -22,13 +24,33 @@ public class ConsoleTextTest
     @Test
     public void utf8OutputIsReadAsUtf8()
     {
-        assertEquals(RUSSIAN, ConsoleText.decode(RUSSIAN.getBytes(StandardCharsets.UTF_8), OEM));
+        assertEquals(RUSSIAN, ConsoleText.decode(RUSSIAN.getBytes(StandardCharsets.UTF_8), OEM, false));
     }
 
     @Test
     public void outputThatIsNotUtf8IsReadInTheConsoleEncoding()
     {
-        assertEquals(RUSSIAN, ConsoleText.decode(RUSSIAN.getBytes(OEM), OEM));
+        assertEquals(RUSSIAN, ConsoleText.decode(RUSSIAN.getBytes(OEM), OEM, false));
+    }
+
+    @Test
+    public void everyLineIsReadInItsOwnEncoding()
+    {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        output.writeBytes(RUSSIAN.getBytes(StandardCharsets.UTF_8));
+        output.writeBytes(RUSSIAN.getBytes(OEM));
+        output.writeBytes(RUSSIAN.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(RUSSIAN.repeat(3), ConsoleText.decode(output.toByteArray(), OEM, false));
+    }
+
+    @Test
+    public void aCharacterCutAtTheEndIsDroppedAndDoesNotChangeTheEncoding()
+    {
+        byte[] whole = "Первая\nВторая".getBytes(StandardCharsets.UTF_8); //$NON-NLS-1$
+        byte[] cut = Arrays.copyOf(whole, whole.length - 1);
+
+        assertEquals("Первая\nВтора", ConsoleText.decode(cut, OEM, true)); //$NON-NLS-1$
     }
 
     @Test

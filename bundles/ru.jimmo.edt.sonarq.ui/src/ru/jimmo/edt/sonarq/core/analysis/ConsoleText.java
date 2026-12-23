@@ -7,8 +7,9 @@
 package ru.jimmo.edt.sonarq.core.analysis;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
@@ -33,24 +34,46 @@ public final class ConsoleText
     }
 
     /**
-     * Decodes the output as UTF-8 when it is valid UTF-8, which text in a single-byte code page with non-Latin
-     * letters practically never is, and in the other encoding when it is not.
+     * Decodes the output line by line, because what a program printed and what its system added to it may be encoded
+     * differently. A line is read as UTF-8 when it is valid UTF-8, which text in a single-byte code page with
+     * non-Latin letters practically never is, and in the other encoding when it is not.
      *
      * @param output what the program printed, not {@code null}
-     * @param fallback the encoding of output that is not UTF-8, not {@code null}
+     * @param fallback the encoding of a line that is not UTF-8, not {@code null}
+     * @param cut whether the end of the output was not kept, so that its last character may be incomplete
      * @return the text, never {@code null}
      */
-    public static String decode(byte[] output, Charset fallback)
+    public static String decode(byte[] output, Charset fallback, boolean cut)
     {
-        try
+        StringBuilder text = new StringBuilder(output.length);
+        int start = 0;
+        while (start < output.length)
         {
-            // A new decoder reports malformed input instead of replacing it.
-            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(output)).toString();
+            int end = start;
+            while (end < output.length && output[end] != '\n')
+            {
+                end++;
+            }
+            boolean complete = end < output.length;
+            int next = complete ? end + 1 : end;
+            text.append(decodeLine(ByteBuffer.wrap(output, start, next - start), fallback, cut && !complete));
+            start = next;
         }
-        catch (CharacterCodingException e)
+        return text.toString();
+    }
+
+    private static CharSequence decodeLine(ByteBuffer line, Charset fallback, boolean cut)
+    {
+        // A new decoder reports malformed input instead of replacing it.
+        CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();
+        // UTF-8 never gives more characters than it has bytes.
+        CharBuffer text = CharBuffer.allocate(line.remaining());
+        // While more input is expected, the first bytes of a character at the end are left over and are no error.
+        if (utf8.decode(line.duplicate(), text, !cut).isError())
         {
-            return new String(output, fallback);
+            return fallback.decode(line);
         }
+        return text.flip();
     }
 
     /**

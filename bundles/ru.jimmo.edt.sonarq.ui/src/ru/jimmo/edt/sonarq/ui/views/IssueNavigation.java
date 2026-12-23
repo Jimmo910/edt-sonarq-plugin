@@ -71,7 +71,8 @@ final class IssueNavigation
 
     /**
      * Restores the layout when a maximized view hides the editor area: opening an editor does not do that by itself,
-     * and the module would open where nobody sees it. A maximized editor area and detached windows stay as they are.
+     * and the module would open where nobody sees it. A maximized editor area stays as it is. Detached windows are not
+     * told apart from the main one.
      *
      * @param page the page the editor is going to open in, not {@code null}
      */
@@ -87,7 +88,6 @@ final class IssueNavigation
         }
         for (IViewReference view : page.getViewReferences())
         {
-            // A detached view is never reported as maximized.
             if (page.getPartState(view) == IWorkbenchPage.STATE_MAXIMIZED)
             {
                 page.setPartState(view, IWorkbenchPage.STATE_RESTORED);

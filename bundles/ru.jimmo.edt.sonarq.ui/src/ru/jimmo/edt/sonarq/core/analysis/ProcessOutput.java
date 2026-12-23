@@ -51,7 +51,7 @@ public final class ProcessOutput
      *
      * @param process the running process, not {@code null}
      * @param timeout how long to wait for the process to exit, not {@code null}
-     * @param fallback the charset of the output when it is not UTF-8, see {@link ConsoleText}, not {@code null}
+     * @param fallback the charset of the lines that are not UTF-8, see {@link ConsoleText}, not {@code null}
      * @return the captured output, or empty when the process did not exit within {@code timeout}
      * @throws InterruptedException if the calling thread is interrupted while waiting; the process is
      *     terminated first, so it is never left running behind the thread that gave up on it
@@ -81,7 +81,7 @@ public final class ProcessOutput
             return Optional.empty();
         }
         join(pump);
-        return Optional.of(ConsoleText.decode(sink.toByteArray(), fallback));
+        return Optional.of(ConsoleText.decode(sink.toByteArray(), fallback, sink.size() >= MAX_CAPTURED_BYTES));
     }
 
     /**
