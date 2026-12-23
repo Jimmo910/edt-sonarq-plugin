@@ -22,13 +22,10 @@ import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.model.AnalysedScope;
 import ru.jimmo.edt.sonarq.core.model.AnalysisStamp;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
-import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
-import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
-import ru.jimmo.edt.sonarq.core.model.TextRange;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.ServerIssues;
 
-/** Writes a layer with all its issues as JSON and reads it back. An issue is an array, as there may be thousands. */
+/** Writes a layer with all its issues as JSON and reads it back. */
 final class LayerCodec
 {
     private static final String SOURCE = "source"; //$NON-NLS-1$
@@ -48,8 +45,6 @@ final class LayerCodec
     private static final String CARRIED_OVER = "carriedOver"; //$NON-NLS-1$
 
     private static final String ISSUES = "issues"; //$NON-NLS-1$
-
-    private static final int FIELDS = 8;
 
     private LayerCodec()
     {
@@ -76,7 +71,7 @@ final class LayerCodec
         issues.carriedOver().forEach(carriedOver::addProperty);
         root.add(CARRIED_OVER, carriedOver);
         JsonArray list = new JsonArray();
-        issues.issues().forEach(issue -> list.add(write(issue)));
+        issues.issues().forEach(issue -> list.add(IssueCodec.write(issue)));
         root.add(ISSUES, list);
         return root.toString();
     }
@@ -102,7 +97,7 @@ final class LayerCodec
             List<SonarIssue> list = new ArrayList<>();
             for (JsonElement issue : root.getAsJsonArray(ISSUES))
             {
-                list.add(readIssue(issue.getAsJsonArray()));
+                list.add(IssueCodec.read(issue.getAsJsonArray()));
             }
             ServerIssues issues = new ServerIssues(root.get(SOURCE).getAsString(), analysis.identity(scope),
                 revision, list, Completeness.COMPLETE, hotspots, carriedOver, root.get(TOTAL).getAsInt(),
@@ -114,38 +109,5 @@ final class LayerCodec
             // Gson and the parsers of the values have a different unchecked exception for each defect.
             return Optional.empty();
         }
-    }
-
-    private static JsonArray write(SonarIssue issue)
-    {
-        JsonArray values = new JsonArray();
-        values.add(issue.key());
-        values.add(issue.ruleKey());
-        values.add(issue.severity().name());
-        values.add(issue.type().name());
-        values.add(issue.componentKey());
-        values.add(issue.message());
-        values.add(Integer.valueOf(issue.line()));
-        values.add(issue.lineHash());
-        TextRange range = issue.range();
-        if (range != null)
-        {
-            values.add(Integer.valueOf(range.startLine()));
-            values.add(Integer.valueOf(range.startColumn()));
-            values.add(Integer.valueOf(range.endLine()));
-            values.add(Integer.valueOf(range.endColumn()));
-        }
-        return values;
-    }
-
-    private static SonarIssue readIssue(JsonArray values)
-    {
-        TextRange range = values.size() == FIELDS ? null
-            : new TextRange(values.get(8).getAsInt(), values.get(9).getAsInt(), values.get(10).getAsInt(),
-                values.get(11).getAsInt());
-        return new SonarIssue(values.get(0).getAsString(), values.get(1).getAsString(),
-            SonarSeverity.valueOf(values.get(2).getAsString()), SonarIssueType.valueOf(values.get(3).getAsString()),
-            values.get(4).getAsString(), values.get(5).getAsString(), values.get(6).getAsInt())
-                .withLocation(range, values.get(7).getAsString());
     }
 }

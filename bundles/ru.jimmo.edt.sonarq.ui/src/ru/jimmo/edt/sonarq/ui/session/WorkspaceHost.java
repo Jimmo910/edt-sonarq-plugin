@@ -6,12 +6,16 @@
 
 package ru.jimmo.edt.sonarq.ui.session;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -28,7 +32,10 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
+import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
+import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
@@ -51,18 +58,22 @@ final class WorkspaceHost implements SessionHost, ServerAccess
 
     private final ServerCaches caches;
 
+    private final CheckStore checks;
+
     private final ProjectBindingStore bindings = new ProjectBindingStore();
 
     /**
      * @param project the open project, not {@code null}
      * @param folder its folder, not {@code null}
      * @param caches the caches of all servers, not {@code null}
+     * @param checks the kept checks of all projects, not {@code null}
      */
-    WorkspaceHost(IProject project, Path folder, ServerCaches caches)
+    WorkspaceHost(IProject project, Path folder, ServerCaches caches, CheckStore checks)
     {
         this.project = project;
         this.folder = folder;
         this.caches = caches;
+        this.checks = checks;
     }
 
     @Override
@@ -121,11 +132,84 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     @Override
     public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
-        Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+        CheckConditions before = knownConditions();
         ProjectBinding scope = bindings.loadExplicit(project);
-        return new ProjectCheck(new LocalCheckFactory().create(name(), folder, scope, state)
-            .fetchIssues(new IssueQuery(name(), null), starting, monitor),
-            !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty());
+        AtomicReference<String> used = new AtomicReference<>();
+        AtomicReference<CheckConditions> atStart = new AtomicReference<>();
+        IssueSnapshot found = new LocalCheckFactory().create(name(), folder, scope, stateFolder())
+            .fetchIssues(new IssueQuery(name(), null), executable ->
+            {
+                used.set(knownEngine(executable));
+                starting.run();
+                atStart.set(knownConditions());
+            }, monitor);
+        return new ProjectCheck(found, !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty(),
+            CheckConditions.ofCheck(before, atStart.get(), used.get(), knownConditions()));
+    }
+
+    private static Path stateFolder()
+    {
+        return Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+    }
+
+    /** Gives {@code null} instead of a failure, which must not stop a check. */
+    private CheckConditions knownConditions()
+    {
+        try
+        {
+            return checkConditions();
+        }
+        catch (IOException e)
+        {
+            Platform.getLog(WorkspaceHost.class).warn("The result of the check will not be kept", e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    private static String knownEngine(Path executable)
+    {
+        try
+        {
+            return engine(executable);
+        }
+        catch (IOException e)
+        {
+            Platform.getLog(WorkspaceHost.class).warn("The result of the check will not be kept", e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    @Override
+    public CheckConditions checkConditions() throws IOException
+    {
+        SessionSettings settings = settings();
+        ProjectBinding scope = bindings.loadExplicit(project);
+        String rules = List.of(new TreeSet<>(settings.disabledRules()), new TreeSet<>(scope.subsystems()),
+            scope.baseBranch().trim(), LocalIssueProvider.projectConfiguration(folder)).toString();
+        Path executable = settings.executable();
+        String engine = executable != null ? engine(executable)
+            : BslServerInstaller.installedVersion(stateFolder()).orElse(""); //$NON-NLS-1$
+        return new CheckConditions(engine, rules);
+    }
+
+    /** Identifies an engine: a downloaded one by its version, empty when there is no such file. */
+    private static String engine(Path executable) throws IOException
+    {
+        Optional<String> version = BslServerInstaller.versionOf(stateFolder(), executable);
+        if (version.isPresent())
+        {
+            return version.get();
+        }
+        // It does not tell its version without being started.
+        return Files.isRegularFile(executable)
+            ? List.of(executable, Files.size(executable), Files.getLastModifiedTime(executable)).toString()
+            : ""; //$NON-NLS-1$
+    }
+
+    @Override
+    public CheckStore checks()
+    {
+        return checks;
     }
 
     @Override

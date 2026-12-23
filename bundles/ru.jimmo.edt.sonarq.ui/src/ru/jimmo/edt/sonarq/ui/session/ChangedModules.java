@@ -79,6 +79,9 @@ final class ChangedModules
 
     private final Map<Layer, OldTexts> layers = new EnumMap<>(Layer.class);
 
+    /** The present texts that came with a list, so that its issues are never at the places of the old ones. */
+    private final Map<String, SourceText> arrived = new HashMap<>();
+
     private long uses;
 
     /** What git told, {@code null} until it did. */
@@ -235,6 +238,9 @@ final class ChangedModules
     }
 
     /**
+     * Takes the texts behind the lists. When some of the modules are {@linkplain OldTexts#outdated() outdated}, it must
+     * be called before the store gets the list.
+     *
      * @param newLayers the lists in use, not {@code null}
      */
     void setLayers(Map<Layer, OldTexts> newLayers)
@@ -251,7 +257,38 @@ final class ChangedModules
                 }
             }
         }
+        layers.forEach((layer, texts) ->
+        {
+            texts.outdated().forEach((path, known) ->
+            {
+                putOld(modules.computeIfAbsent(path, TrackedModule::new), layer, texts, known.old());
+                arrived.put(path, known.present());
+            });
+            texts.ready().forEach((path, old) ->
+            {
+                if (modules.containsKey(path))
+                {
+                    putOld(modules.get(path), layer, texts, old);
+                }
+            });
+        });
         update();
+        arrived.clear();
+    }
+
+    private void putOld(TrackedModule module, Layer layer, OldTexts texts, SourceText old)
+    {
+        module.put(layer,
+            new TrackedModule.Old(texts, new OldText(module.path, AnalysedText.State.PRESENT, old)));
+        acceptOld(module, layer);
+    }
+
+    /**
+     * @return the paths of the modules open in editors, never {@code null}
+     */
+    Set<String> openPaths()
+    {
+        return Set.copyOf(open.keySet());
     }
 
     /**
@@ -551,7 +588,10 @@ final class ChangedModules
         }
         Map<String, LocalChange> changes = changes();
         Stream<String> changed = changes.values().stream().filter(change -> !isDeleted(change)).map(LocalChange::path);
-        Stream<String> uncovered = layers.values().stream().flatMap(texts -> texts.uncovered().stream())
+        Set<String> outdated = layers.values().stream().flatMap(texts -> texts.outdated().keySet().stream())
+            .collect(Collectors.toSet());
+        Stream<String> uncovered = Stream
+            .concat(outdated.stream(), layers.values().stream().flatMap(texts -> texts.uncovered().stream()))
             .filter(path -> !changes.containsKey(path));
         List<String> candidates = Stream.concat(changed, uncovered).filter(this::isModule).distinct()
             .sorted(byImportance()).toList();
@@ -562,6 +602,8 @@ final class ChangedModules
             open.keySet().stream().filter(this::isModule).forEach(analysed::add);
         }
         Set<String> wanted = new HashSet<>(analysed);
+        // Their issues have to be moved even if they are not analysed.
+        wanted.addAll(outdated);
         open.keySet().stream().filter(this::isModule).forEach(wanted::add);
         changes.values().stream().filter(change -> isModule(change.path()) && isDeleted(change))
             .forEach(change -> wanted.add(change.path()));
@@ -674,10 +716,11 @@ final class ChangedModules
         OpenText editor = open.get(module.path);
         module.textWanted = editor == null
             && (module.textWanted || module.text == null && !module.reading && !module.unreadable);
-        boolean edited = editor != null && (module.text == null || !module.text.sameLines(editor.text()));
+        SourceText newText = editor != null ? editor.text() : module.text == null ? arrived.get(module.path) : null;
+        boolean edited = newText != null && (module.text == null || !module.text.sameLines(newText));
         if (edited)
         {
-            module.setText(editor.text());
+            module.setText(newText);
         }
         if (edited || liveChanged && module.text != null)
         {

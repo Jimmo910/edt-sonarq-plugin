@@ -42,7 +42,8 @@ import ru.jimmo.edt.sonarq.ui.session.EngineStatus.OffReason;
  * on it, so none of them has locks.</li>
  * <li><b>Background work</b> ({@link Background}) reads files, git and the server on other threads and returns its
  * result to the lane. Per session there are at most: one load of the server, one search for the binding, one scan of
- * git, three reads of texts, one preparation of the engine or refresh of its mirror.</li>
+ * git, three reads of texts, one preparation of the engine or refresh of its mirror, one reading or writing of the kept
+ * check of the whole project.</li>
  * <li><b>The lane of the issues</b> merges the issues and passes the snapshots on to the markers and annotations.</li>
  * <li><b>The UI thread</b> is not used here at all. {@link EditorFeed} copies the texts of the editors in it.</li>
  * </ul>
@@ -163,7 +164,7 @@ public final class ProjectSession
         SessionContext context =
             new SessionContext(host, scheduler, lane, background, issues, this::stateChanged);
         this.lists = new ServerLists(context, new ServerResults());
-        this.check = new WholeCheck(context, engines, this::setLayers);
+        this.check = new WholeCheck(context, engines, this::setLayers, this::awaitIssues, this::openModules);
         this.scan = new ChangeScan(context, this::baseBranch, this::changesFound);
         this.modules = new ChangedModules(context, liveLimit, this::workChanged);
         this.engine = new EngineControl(context, engines, slot, modules);
@@ -544,7 +545,7 @@ public final class ProjectSession
     {
         search.cancel();
         lists.cancel();
-        check.cancel();
+        check.close();
         scan.stop();
         modules.cancelReads();
         refreshTimer.cancel();
@@ -784,6 +785,7 @@ public final class ProjectSession
             projectKey + ':' + directory);
         if (next.kind() == BindingState.Kind.BOUND)
         {
+            check.discardKept();
             lists.bind(server, next.binding(), surroundings.head().branch());
             if (active)
             {
@@ -797,6 +799,7 @@ public final class ProjectSession
         else if (next.kind() == BindingState.Kind.WITHOUT_SERVER)
         {
             engine.setRules(null);
+            check.restore();
         }
         if (active && next.isDecided())
         {
@@ -951,6 +954,11 @@ public final class ProjectSession
     {
         modules.setLayers(layers);
         awaitIssues();
+    }
+
+    private Set<String> openModules()
+    {
+        return modules.openPaths();
     }
 
     private void workChanged()

@@ -105,7 +105,8 @@ a server with branches.
 
 Choose "Check without a server" in the view or tick "Work without a server" in the settings. Changed and open
 modules are checked live, and the command "Check the whole project" in the view menu builds the full list. You can go on
-working meanwhile: modules that change during the check are left out of the list and checked live.
+working meanwhile: modules that change during the check are left out of the list and checked live. The last
+result is still there after a restart of EDT.
 
 On a large configuration the check of the whole project may take half an hour or more, and the default 4 GB of memory
 may not be enough. You can cancel the check and raise the memory in the settings, but a server is the better way for

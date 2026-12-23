@@ -371,6 +371,39 @@ public final class BslServerInstaller
     }
 
     /**
+     * Returns the version of a launcher this class installed.
+     *
+     * @param stateDir the plugin state directory the server is unpacked under, not {@code null}
+     * @param executable a launcher, not {@code null}
+     * @return the version, empty for a launcher from elsewhere
+     */
+    public static Optional<String> versionOf(Path stateDir, Path executable)
+    {
+        Path installDir = realPath(stateDir.resolve(SERVER_DIR));
+        Path launcher = realPath(executable);
+        if (!launcher.startsWith(installDir) || launcher.equals(installDir))
+        {
+            return Optional.empty();
+        }
+        String version = installDir.relativize(launcher).getName(0).toString();
+        return launcher.equals(binaryPath(installDir, version, osClassifier())) ? Optional.of(version)
+            : Optional.empty();
+    }
+
+    private static Path realPath(Path path)
+    {
+        try
+        {
+            return path.toRealPath();
+        }
+        catch (IOException e)
+        {
+            // There is no such file.
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
+    /**
      * Builds the launcher path of an installed version, in the layout the upstream downloader uses (and that
      * {@link #ensureFixedInstall} reproduces for the pinned floor).
      *

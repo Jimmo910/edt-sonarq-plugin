@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import ru.jimmo.edt.sonarq.core.merge.ListedIssues;
@@ -75,6 +76,23 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
             }
         }
         return new ListedIssues(issues, own);
+    }
+
+    /**
+     * @param covered tells by the path which files stay, not {@code null}
+     * @param mapping the mapping this layer was built with, not {@code null}
+     * @return this layer without the issues of other files; issues without a file stay, never {@code null}
+     */
+    LayerData only(Predicate<String> covered, IssueMapping mapping)
+    {
+        Map<String, ListedIssues> left = new HashMap<>(byPath);
+        left.keySet().removeIf(covered.negate());
+        List<SonarIssue> reported = issues.issues().stream()
+            .filter(issue -> mapping.pathOf(issue).map(covered::test).orElse(true)).toList();
+        int total = issues.completeness() == Completeness.TRUNCATED ? issues.serverTotal() : reported.size();
+        return new LayerData(new ServerIssues(issues.source(), issues.analysisId(), issues.revision(), reported,
+            issues.completeness(), issues.hotspots(), issues.carriedOver(), total, issues.loadedAt()), left,
+            withoutFile, stale, outgrown);
     }
 
     LayerData asStale()

@@ -21,6 +21,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Predicate;
 
 import ru.jimmo.edt.sonarq.core.merge.AnalysedFile;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
@@ -250,6 +251,39 @@ public final class ProjectIssues
         }
         publish();
         return Acceptance.KEPT_CURRENT;
+    }
+
+    /**
+     * @param layer the layer, not {@code null}
+     * @return the project-relative paths of the files it has issues for, never {@code null}
+     */
+    public Set<String> issuePaths(Layer layer)
+    {
+        synchronized (lock)
+        {
+            LayerData data = layers.get(layer);
+            return data != null ? Set.copyOf(data.byPath().keySet()) : Set.of();
+        }
+    }
+
+    /**
+     * Drops the issues of files a layer says nothing about any more. Everything else about the layer stays.
+     *
+     * @param layer the layer, not {@code null}
+     * @param covered tells by the project-relative path which files it still covers, not {@code null}
+     */
+    public void retain(Layer layer, Predicate<String> covered)
+    {
+        synchronized (lock)
+        {
+            LayerData data = layers.get(layer);
+            if (data == null)
+            {
+                return;
+            }
+            replaceLayer(layer, data.only(covered, mapping));
+        }
+        publish();
     }
 
     /** Drops the merge request issues: there is no merge request any more. Running refreshes of it are void. */

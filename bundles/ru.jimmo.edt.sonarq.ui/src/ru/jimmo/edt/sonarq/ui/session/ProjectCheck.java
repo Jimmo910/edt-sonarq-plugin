@@ -16,8 +16,9 @@ import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
  * @param found the found issues, not {@code null}
  * @param limited whether the settings of the project limit the check to some subsystems or to the changes since a
  *     branch, so that its silence proves nothing for the rest
+ * @param conditions what the result depends on besides the modules, {@code null} when it is not known for sure
  */
-public record ProjectCheck(IssueSnapshot found, boolean limited)
+public record ProjectCheck(IssueSnapshot found, boolean limited, CheckConditions conditions)
 {
     /** Requires the issues. */
     public ProjectCheck

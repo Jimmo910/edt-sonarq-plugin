@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.localanalysis;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -192,7 +194,7 @@ public final class LocalIssueProvider
      */
     public IssueSnapshot fetchIssues(IssueQuery query, IProgressMonitor monitor) throws SonarServerException
     {
-        return fetchIssues(query, () ->
+        return fetchIssues(query, executable ->
         {
             // Nobody has to know.
         }, monitor);
@@ -202,13 +204,13 @@ public final class LocalIssueProvider
      * Runs the analysis and reads its report.
      *
      * @param query names the project; passed on to the result, not {@code null}
-     * @param starting called when the engine is installed, right before it reads the sources; an
+     * @param starting gets the engine that is used, right before it reads the sources; an
      *     {@link UncheckedIOException} makes the analysis fail. Not {@code null}
      * @param monitor the progress monitor, may be {@code null}
      * @return the found issues, never {@code null}
      * @throws SonarServerException when the analysis fails; its message is meant for the user
      */
-    public IssueSnapshot fetchIssues(IssueQuery query, Runnable starting, IProgressMonitor monitor)
+    public IssueSnapshot fetchIssues(IssueQuery query, Consumer<Path> starting, IProgressMonitor monitor)
         throws SonarServerException
     {
         beginProgress(monitor);
@@ -223,7 +225,7 @@ public final class LocalIssueProvider
             Path projectConfig = findProjectConfigFile(srcDir);
             Path effectiveConfigPath = projectConfig != null ? projectConfig : configPath;
             reportProgress(monitor, Messages.LocalProgress_Analyzing);
-            starting.run();
+            starting.accept(executable);
             SarifReport report = analyze(executable, srcDir, effectiveConfigPath, monitor);
             saveDiagnosticsCatalog(report);
             List<SonarIssue> issues = report.issues();
@@ -386,6 +388,11 @@ public final class LocalIssueProvider
      */
     private Path findProjectConfigFile(Path srcDir)
     {
+        return findProjectConfigFile(projectRoot, srcDir);
+    }
+
+    private static Path findProjectConfigFile(Path projectRoot, Path srcDir)
+    {
         Path atProjectRoot = projectRoot.resolve(PROJECT_CONFIG_FILE_NAME);
         if (Files.exists(atProjectRoot))
         {
@@ -393,6 +400,19 @@ public final class LocalIssueProvider
         }
         Path atSrcDir = srcDir.resolve(PROJECT_CONFIG_FILE_NAME);
         return Files.exists(atSrcDir) ? atSrcDir : null;
+    }
+
+    /**
+     * Returns the content of the configuration file the project itself has for the language server.
+     *
+     * @param projectRoot the EDT project location, not {@code null}
+     * @return the text, empty when there is no such file, never {@code null}
+     * @throws IOException if the file cannot be read
+     */
+    public static String projectConfiguration(Path projectRoot) throws IOException
+    {
+        Path file = findProjectConfigFile(projectRoot, sourceDirectory(projectRoot));
+        return file != null ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8) : ""; //$NON-NLS-1$
     }
 
     /**
@@ -445,6 +465,11 @@ public final class LocalIssueProvider
      * @return the source directory to pass to the analyzer, never {@code null}
      */
     private Path sourceDirectory()
+    {
+        return sourceDirectory(projectRoot);
+    }
+
+    private static Path sourceDirectory(Path projectRoot)
     {
         Path src = projectRoot.resolve(SRC_DIR_NAME);
         return Files.isDirectory(src) ? src : projectRoot;

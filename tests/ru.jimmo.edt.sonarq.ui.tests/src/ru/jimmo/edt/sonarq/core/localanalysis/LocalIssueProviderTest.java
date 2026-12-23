@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.localanalysis;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -805,6 +806,20 @@ public class LocalIssueProviderTest
         String content = Files.readString(cfg, StandardCharsets.UTF_8);
         assertTrue("expected the heap to be rewritten to 9g, got: " + content, content.contains("-Xmx9g"));
         assertFalse("expected the old 4g default to be gone, got: " + content, content.contains("-Xmx4g"));
+    }
+
+    @Test
+    public void tellsWhichEngineIsUsedBeforeItStarts() throws Exception
+    {
+        FakeRunner runner = new FakeRunner();
+        List<Path> told = new ArrayList<>();
+        new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "", 4, BslUpdateChannel.STABLE,
+            runner).fetchIssues(new IssueQuery(PROJECT_KEY, null), executable ->
+            {
+                assertNull(runner.capturedExecutable);
+                told.add(executable);
+            }, new NullProgressMonitor());
+        assertEquals(List.of(runner.capturedExecutable), told);
     }
 
     @Test

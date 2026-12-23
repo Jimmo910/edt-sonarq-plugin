@@ -39,6 +39,8 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
 
     private final ServerCaches caches;
 
+    private final CheckStore checkStore;
+
     private final Map<SonarConnection, SonarHttpClient> clients = new ConcurrentHashMap<>();
 
     /** How often each file was read. */
@@ -85,6 +87,11 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
 
     volatile int checks;
 
+    volatile CheckConditions conditions = new CheckConditions("1.0", "all");
+
+    /** Run once when the conditions of a check are read, for example at the beginning of the search for a kept one. */
+    final AtomicReference<Runnable> onConditions = new AtomicReference<>();
+
     /** Run once during a check: while the engine is installed, and while the analyzer works. */
     final AtomicReference<Runnable> duringInstallation = new AtomicReference<>();
 
@@ -95,6 +102,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         this.name = name;
         this.folder = folder;
         this.caches = new ServerCaches(cache);
+        this.checkStore = new CheckStore(cache.resolve("checks"));
         this.settings = new SessionSettings(serverUrl, false, true, 0, BslUpdateChannel.FIXED, null, Set.of());
     }
 
@@ -189,14 +197,31 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
         checks++;
+        CheckConditions before = conditions;
         runOnce(duringInstallation);
         starting.run();
+        CheckConditions atStart = conditions;
         runOnce(duringCheck);
         if (whole == null)
         {
             throw new SonarServerException("The engine is broken\nline 2", new IOException());
         }
-        return new ProjectCheck(whole, limited);
+        return new ProjectCheck(whole, limited,
+            CheckConditions.ofCheck(before, atStart, before.engine(), conditions));
+    }
+
+    @Override
+    public CheckConditions checkConditions()
+    {
+        CheckConditions read = conditions;
+        runOnce(onConditions);
+        return read;
+    }
+
+    @Override
+    public CheckStore checks()
+    {
+        return checkStore;
     }
 
     @Override
