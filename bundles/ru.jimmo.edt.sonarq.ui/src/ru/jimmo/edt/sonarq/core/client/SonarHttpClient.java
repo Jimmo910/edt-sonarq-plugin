@@ -285,6 +285,25 @@ public final class SonarHttpClient implements ISonarServerClient, IBindingClient
     }
 
     @Override
+    public boolean hasBranchPlugin(String projectKey) throws SonarServerException
+    {
+        try
+        {
+            getJson("/api/project_pull_requests/list?project=" + encode(projectKey), //$NON-NLS-1$
+                ServerDataParser::parseMergeRequests);
+            return true;
+        }
+        catch (SonarServerException e)
+        {
+            if (e.getStatusCode() == 404)
+            {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    @Override
     public ResultPage<ComponentInfo> searchProjectsPage(String name, int page) throws SonarServerException
     {
         return getJson("/api/components/search?qualifiers=TRK&ps=" + PAGE_SIZE //$NON-NLS-1$

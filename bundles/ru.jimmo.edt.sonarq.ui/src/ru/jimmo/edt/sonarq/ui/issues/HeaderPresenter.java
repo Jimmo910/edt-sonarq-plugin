@@ -207,7 +207,7 @@ final class HeaderPresenter
         String problem = PagePresenter.sentence(connection.problem());
         return switch (connection.kind())
         {
-            case UNREACHABLE -> new BannerModel(IssuesMessages.Banner_Unreachable, shown,
+            case UNREACHABLE -> new BannerModel(IssuesMessages.Banner_Unreachable, (problem + SPACE + shown).strip(),
                 PagePresenter.failure(connection));
             case DENIED -> new BannerModel(IssuesMessages.Banner_Denied,
                 IssuesMessages.Banner_Denied_Text + SPACE + shown, PagePresenter.failure(connection));

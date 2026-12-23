@@ -80,7 +80,7 @@ public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> bra
         }
         if (COMMUNITY.equals(edition))
         {
-            return new ServerCapabilities(false, mainBranchOnly(client, projectKey), List.of(), null, null);
+            return community(client, projectKey);
         }
         if (!EDITIONS_WITH_BRANCHES.contains(edition))
         {
@@ -105,7 +105,35 @@ public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> bra
         }
     }
 
-    /** The name of the only branch decides nothing on this edition, so it may stay unknown. */
+    /** A plugin may give branches to this edition. Without it the server does not know the request at all. */
+    private static ServerCapabilities community(IServerDataClient client, String projectKey)
+        throws SonarServerException
+    {
+        List<MergeRequestInfo> mergeRequests;
+        try
+        {
+            mergeRequests = client.mergeRequests(projectKey);
+        }
+        catch (SonarServerException e)
+        {
+            List<BranchInfo> branches =
+                e.getKind() == FailureKind.NOT_FOUND ? mainBranchOnly(client, projectKey) : List.of();
+            // Several branches come only from the plugin: then something else has refused the request.
+            return e.getKind() == FailureKind.NOT_FOUND && branches.size() <= 1
+                ? new ServerCapabilities(false, branches, List.of(), null, null)
+                : unknown(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, e);
+        }
+        try
+        {
+            return new ServerCapabilities(true, client.branches(projectKey), mergeRequests, null, null);
+        }
+        catch (SonarServerException e)
+        {
+            return unknown(UnknownScopeReason.BRANCHES_UNAVAILABLE, e);
+        }
+    }
+
+    /** The name of the only branch decides nothing without other branches, so it may stay unknown. */
     private static List<BranchInfo> mainBranchOnly(IServerDataClient client, String projectKey)
         throws SonarServerException
     {

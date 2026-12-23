@@ -141,6 +141,12 @@ public class AnalysisJobTest
         }
 
         @Override
+        public boolean hasBranchPlugin(String projectKey)
+        {
+            return false;
+        }
+
+        @Override
         public List<BranchInfo> listBranches(String projectKey) throws SonarServerException
         {
             listedProjects.add(projectKey);

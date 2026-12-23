@@ -43,8 +43,13 @@ public class ServerCapabilitiesTest
 
     private void answer(String edition, int branches, int requests)
     {
+        answer(edition, branches, BRANCHES, requests);
+    }
+
+    private void answer(String edition, int branches, String names, int requests)
+    {
         project.server.respond("/api/navigation/global", 200, edition);
-        project.server.respond("/api/project_branches/list", branches, BRANCHES);
+        project.server.respond("/api/project_branches/list", branches, names);
         project.server.respond("/api/project_pull_requests/list", requests, "{\"pullRequests\":[{\"key\":\"17\"}]}");
     }
 
@@ -54,14 +59,39 @@ public class ServerCapabilitiesTest
     }
 
     @Test
-    public void communityIsNotAskedForMergeRequests() throws Exception
+    public void communityWithoutThePluginHasOneBranch() throws Exception
     {
         answer("{\"edition\":\"community\"}", 200, 404);
         ServerCapabilities server = read();
         assertNull(server.problem());
         assertFalse(server.branchesSupported());
         assertEquals(List.of(new BranchInfo("main", true)), server.branches());
-        assertEquals(0, project.requests("/api/project_pull_requests/list"));
+    }
+
+    @Test
+    public void communityMayGetItsBranchesFromAPlugin() throws Exception
+    {
+        answer("{\"edition\":\"community\"}", 200, 200);
+        ServerCapabilities server = read();
+        assertTrue(server.branchesSupported());
+        assertNull(server.problem());
+        assertEquals(List.of(new BranchInfo("main", true)), server.branches());
+        assertEquals("17", server.mergeRequests().get(0).key());
+    }
+
+    @Test
+    public void aCommunityThatFailsIsNotTakenForOneWithoutBranches() throws Exception
+    {
+        answer("{\"edition\":\"community\"}", 200, 500);
+        assertEquals(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, read().problem());
+    }
+
+    @Test
+    public void severalBranchesContradictACommunityWithoutThePlugin() throws Exception
+    {
+        answer("{\"edition\":\"community\"}", 200,
+            "{\"branches\":[{\"name\":\"main\",\"isMain\":true},{\"name\":\"develop\",\"isMain\":false}]}", 404);
+        assertEquals(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, read().problem());
     }
 
     @Test

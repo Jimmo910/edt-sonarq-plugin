@@ -53,12 +53,13 @@ public final class AnalysisTargetResolver
         checkName(projectKey);
         checkName(local);
         String edition = client.serverEdition();
-        if (COMMUNITY.equals(edition))
+        boolean community = COMMUNITY.equals(edition);
+        if (community && !client.hasBranchPlugin(projectKey))
         {
             return new AnalysisTarget(AnalysisTarget.Kind.ONLY_ANALYSIS, null, local,
                 mainBranchOrNull(client, projectKey));
         }
-        if (edition == null || !EDITIONS_WITH_BRANCHES.contains(edition))
+        if (!community && (edition == null || !EDITIONS_WITH_BRANCHES.contains(edition)))
         {
             throw new AnalysisTargetException(AnalysisTargetException.Reason.EDITION_UNKNOWN);
         }

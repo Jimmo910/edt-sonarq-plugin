@@ -449,6 +449,7 @@ public class ProjectSessionServerTest
     public void aMissingProjectDoesNotReplaceAGoodList()
     {
         kit.sonar.edition = "community";
+        kit.sonar.statuses.put("/api/project_pull_requests/list", 404);
         kit.activate();
         assertEquals(List.of("a2@2"), kit.shown(SessionKit.A));
 

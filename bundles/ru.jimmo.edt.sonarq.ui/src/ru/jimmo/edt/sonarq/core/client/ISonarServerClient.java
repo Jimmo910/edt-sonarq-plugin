@@ -42,6 +42,16 @@ public interface ISonarServerClient
     List<BranchInfo> listBranches(String projectKey) throws SonarServerException;
 
     /**
+     * Tells whether a server of the community edition has got branches from a plugin. Only then it knows the request
+     * for merge requests.
+     *
+     * @param projectKey the SonarQube project key, not {@code null}
+     * @return whether it analyses branches; {@code false} if the server responds with 404
+     * @throws SonarServerException if the call fails for any other reason
+     */
+    boolean hasBranchPlugin(String projectKey) throws SonarServerException;
+
+    /**
      * Returns the language keys configured on the server.
      *
      * @return the language keys, never {@code null}
