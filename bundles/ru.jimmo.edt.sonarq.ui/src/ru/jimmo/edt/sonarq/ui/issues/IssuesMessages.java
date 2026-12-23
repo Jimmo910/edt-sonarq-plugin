@@ -148,6 +148,7 @@ public final class IssuesMessages extends NLS
     public static String Live_LocalRules;
     public static String Live_OtherProject;
     public static String Live_Restarting;
+    public static String Number_Separator;
     public static String Origin_Check;
     public static String Origin_Live;
     public static String Origin_Server;
@@ -156,6 +157,7 @@ public final class IssuesMessages extends NLS
     public static String Page_Calculating;
     public static String Page_Calculating_Text;
     public static String Page_CheckClean;
+    public static String Page_CheckNotListed;
     public static String Page_Checked;
     public static String Page_CheckedOf;
     public static String Page_Checking;
@@ -278,6 +280,7 @@ public final class IssuesMessages extends NLS
     public static String Severity_One_Major;
     public static String Severity_One_Minor;
     public static String Severity_Other;
+    public static String Severity_Partial;
     public static String Severity_Show;
     public static String State_CheckOutdated;
     public static String State_Checked;
@@ -313,7 +316,7 @@ public final class IssuesMessages extends NLS
     public static String State_Stopping;
     public static String State_WithoutServer;
     public static String Status_CheckLimited;
-    public static String Status_CheckTruncated;
+    public static String Status_CheckMostSevere;
     public static String Status_CheckUncovered;
     public static String Status_EditedOnly;
     public static String Status_Fixed;
@@ -366,6 +369,17 @@ public final class IssuesMessages extends NLS
             texts[i] = String.valueOf(values[i]);
         }
         return MessageFormat.format(pattern, texts);
+    }
+
+    /**
+     * Writes a big number in groups of three digits.
+     *
+     * @param number the number, not negative
+     * @return the number, never {@code null}
+     */
+    static String grouped(int number)
+    {
+        return String.valueOf(number).replaceAll("(?<=\\d)(?=(\\d{3})+$)", Number_Separator); //$NON-NLS-1$
     }
 
     /**

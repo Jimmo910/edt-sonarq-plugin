@@ -72,8 +72,10 @@ public final class IssuesPresenter
         }
         IssueProjection projection = projection(input, choices.tab());
         IssueList list = grouper.group(projection, choices);
+        boolean partial = mayLackIssues(input, choices.tab());
         List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
-            severity.in(projection.counts()), !choices.hidden().contains(severity))).toList();
+            severity.in(projection.counts()), partial && severity.isCutIn(input.issues().baseline()),
+            !choices.hidden().contains(severity))).toList();
         String status = status(input, choices, projection, list, false);
         String brief = status(input, choices, projection, list, true);
         // A visible line is never blank: the long text is cut when there is no short one.
@@ -191,9 +193,23 @@ public final class IssuesPresenter
             IssueProjection projection = projection(input, tab);
             boolean known = projection.known() && (projection.counts().total() > 0 || isResult(input, tab));
             tabs.add(new TabModel(tab, title(tab), shortTitle(tab),
-                known ? projection.counts().total() : TabModel.UNKNOWN, tab == selected));
+                known ? projection.counts().total() : TabModel.UNKNOWN, mayLackIssues(input, tab), tab == selected));
         }
         return tabs;
+    }
+
+    /**
+     * Tells whether the check of the whole project may have found issues for a tab that did not fit into its list. A
+     * live check does not find all of them, because it leaves out some rules.
+     */
+    private static boolean mayLackIssues(ViewInput input, IssuesTab tab)
+    {
+        return input.isCheckCut() && switch (tab)
+        {
+            case OPEN_MODULE -> input.openFile() != null;
+            case MY_CHANGES -> input.hasChanges();
+            case WHOLE_PROJECT -> true;
+        };
     }
 
     /** Tells whether zero issues in a tab are a result, and not the lack of one. */
@@ -297,6 +313,10 @@ public final class IssuesPresenter
         }
         if (total == 0)
         {
+            if (input.isCheckCut())
+            {
+                return ""; //$NON-NLS-1$
+            }
             if (PagePresenter.isChecked(input, mine))
             {
                 return IssuesMessages.Status_MineClean;

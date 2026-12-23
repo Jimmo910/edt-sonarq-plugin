@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -292,6 +293,15 @@ public record ViewInput(String project, List<ProjectOption> projects, ScopeOptio
             return file != null && file.liveState() != LiveState.NOT_ANALYSED;
         });
         return unread;
+    }
+
+    /**
+     * @return whether the check of the whole project found more issues than its list has
+     */
+    boolean isCheckCut()
+    {
+        return listSource() == ListSource.CHECK
+            && Arrays.stream(SeverityGroup.values()).anyMatch(severity -> severity.isCutIn(issues().baseline()));
     }
 
     /**

@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -45,7 +46,7 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * <p>{@code projectRoot} is the EDT project location. If it has a {@code src} subdirectory (the
  * conventional layout of a 1C configuration) that subdirectory is analyzed; otherwise the project root
  * itself is analyzed. Either way {@code projectRoot} is passed as the {@code uriBasePrefix} argument to
- * {@link SarifParser#parse(Path, String, String, int)}: the language server reports absolute
+ * {@link SarifParser#parse(Path, String, String, int, Predicate)}: the language server reports absolute
  * {@code file:///} artifact locations, and relativizing them against the project root turns them into
  * {@code src/...} paths, so component keys come out as {@code <projectKey>:src/...} — matching the
  * mapping server-backed issues use for markers and navigation.
@@ -57,8 +58,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * resulting report and removes the directory. Only the log of a failed run is kept, one for each project.
  *
  * <p>The report is streamed off disk rather than read into memory, and at most {@link #MAX_ISSUES} issues
- * are kept; a report that holds more yields a snapshot the view renders as truncated, the same way an
- * over-large server response does.
+ * are kept, the most severe ones; a report that holds more yields a truncated snapshot that tells how many are
+ * missing.
  *
  * <p>A generated checks configuration ({@code configPath}) is passed to the language server, but a
  * project-local {@code .bsl-language-server.json} always takes priority — looked up first under
@@ -74,8 +75,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * diagnostic key/name without re-running an analysis, but a failure to write that cache must never fail the
  * fetch itself, so any {@link IOException} from the write is swallowed.
  *
- * <p>When {@code baseBranch} is non-blank, the parsed issues are additionally filtered down to those on
- * lines changed relative to that branch (see {@link ChangedLinesIssueFilter}). This post-filter degrades to
+ * <p>When {@code baseBranch} is non-blank, only the issues on lines changed relative to that branch are taken
+ * from the report (see {@link ChangedLinesIssueFilter}); the others do not count. This filter degrades to
  * keeping every issue when the base cannot be resolved (no repository, unknown ref) and, unlike the
  * generated checks configuration, always applies - even when the project ships its own
  * {@code .bsl-language-server.json}. The subsystem filter, by contrast, is applied upstream: it is baked
@@ -85,19 +86,15 @@ import ru.jimmo.edt.sonarq.ui.Messages;
 public final class LocalIssueProvider
 {
     /**
-     * The most issues one local analysis snapshot carries, the same number a server gives out.
+     * The most issues one local analysis snapshot carries.
      *
-     * <p>A local run has no server-side paging limit of its own: a full-checks analysis of an ERP-class 1C
-     * configuration can report hundreds of thousands of findings, and materializing all of them - in this
-     * list, in the issue tree, and as Problems-view markers - happens inside the EDT JVM shared with the
-     * modeling core, where the failure mode is an {@link OutOfMemoryError} rather than a slow view. The same
-     * 10 000 the server path is capped at is the defensible ceiling here: it is the volume the view, the
-     * marker synchronizer and the status line are already known to cope with, it keeps the two modes
-     * consistent, and it is far beyond what anyone reviews by hand. Beyond it the snapshot degrades exactly
-     * like an over-large server response - visibly truncated (see {@link IssueSnapshot#truncated()}), with
-     * the true total still reported - instead of taking the IDE down.
+     * <p>A full-checks analysis of a very large 1C configuration can report hundreds of thousands of findings, and
+     * all that are kept live in the EDT JVM shared with the modeling core: in the store, in the issue tree and as
+     * Problems-view markers, together about 1.5 KB each. The work of the UI thread grows with the number too: the
+     * list is grouped and searched there. So many issues are still handled in a fraction of a second, and they are
+     * far beyond what anyone reviews by hand. The rest is counted, see {@link IssueSnapshot#leftOut()}.
      */
-    public static final int MAX_ISSUES = 10_000;
+    public static final int MAX_ISSUES = 50_000;
 
     private static final String BSL_REPORT_DIR = "bsl-report"; //$NON-NLS-1$
     private static final String RUN_PREFIX = "run-"; //$NON-NLS-1$
@@ -228,13 +225,7 @@ public final class LocalIssueProvider
             starting.accept(executable);
             SarifReport report = analyze(executable, srcDir, effectiveConfigPath, monitor);
             saveDiagnosticsCatalog(report);
-            List<SonarIssue> issues = report.issues();
-            if (baseBranch != null && !baseBranch.isBlank())
-            {
-                ChangedLines changed = changedLinesSource.apply(projectRoot.toFile(), baseBranch.trim());
-                issues = ChangedLinesIssueFilter.keepChanged(issues, projectKey, projectRoot, changed);
-            }
-            return new IssueSnapshot(query, issues, totalFor(report, issues), Instant.now());
+            return new IssueSnapshot(query, report.issues(), report.totalResults(), Instant.now(), report.leftOut());
         }
         catch (JsonParseException e)
         {
@@ -264,24 +255,6 @@ public final class LocalIssueProvider
                 monitor.done();
             }
         }
-    }
-
-    /**
-     * The total to report in the snapshot, which decides whether the view shows it as truncated.
-     *
-     * <p>When {@link #MAX_ISSUES} dropped part of the report, the report's own result count is the honest
-     * total and the snapshot must read as truncated - exactly as an over-large server response does.
-     * Otherwise the total is simply what is being shown: the base-branch post-filter legitimately removes
-     * issues from a complete report, and reporting the pre-filter count there would make every filtered
-     * refresh claim to be truncated.
-     *
-     * @param report the parsed report, not {@code null}
-     * @param issues the issues left after any post-filtering, not {@code null}
-     * @return the total to store in the snapshot
-     */
-    private static int totalFor(SarifReport report, List<SonarIssue> issues)
-    {
-        return report.truncated() ? report.totalResults() : issues.size();
     }
 
     /**
@@ -497,7 +470,7 @@ public final class LocalIssueProvider
         try
         {
             Path sarif = runner.analyze(executable, srcDir, outputDir, config, monitor);
-            return SarifParser.parse(sarif, projectKey, projectRoot.toString(), MAX_ISSUES);
+            return SarifParser.parse(sarif, projectKey, projectRoot.toString(), MAX_ISSUES, wantedIssues());
         }
         catch (IOException e)
         {
@@ -508,6 +481,16 @@ public final class LocalIssueProvider
         {
             deleteTree(outputDir);
         }
+    }
+
+    private Predicate<SonarIssue> wantedIssues()
+    {
+        if (baseBranch == null || baseBranch.isBlank())
+        {
+            return issue -> true;
+        }
+        return ChangedLinesIssueFilter.onChanged(projectKey, projectRoot,
+            changedLinesSource.apply(projectRoot.toFile(), baseBranch.trim()));
     }
 
     /** Saves the log the message of a failure names from being removed with the report directory. */

@@ -187,13 +187,10 @@ final class FilterBar extends Composite
         for (ChipModel chip : model.chips())
         {
             FlatButton button = chips.get(chip.severity());
-            String title = chip.severity().title();
-            button.setTexts(title + ' ' + chip.count(), String.valueOf(chip.count()));
-            button.setAccessibleName(title + ' ' + chip.count());
+            button.setTexts(chip.label(), chip.number());
+            button.setAccessibleName(chip.label());
             button.setChosen(chip.enabled());
-            button.setToolTipText(IssuesMessages.format(
-                chip.enabled() ? IssuesMessages.Severity_Hide : IssuesMessages.Severity_Show,
-                title + ' ' + chip.count()));
+            button.setToolTipText(chip.hint());
         }
         grouping = newGrouping;
         groupings.setTexts(title(grouping), ""); //$NON-NLS-1$

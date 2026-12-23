@@ -77,4 +77,16 @@ public class IssuesMessagesTest
     {
         assertEquals("4560", IssuesMessages.format("{0}", 4560));
     }
+
+    @Test
+    public void bigNumbersAreWrittenInGroups()
+    {
+        try (RussianTexts _ = new RussianTexts())
+        {
+            assertEquals("0", IssuesMessages.grouped(0));
+            assertEquals("999", IssuesMessages.grouped(999));
+            assertEquals("72\u00a0203", IssuesMessages.grouped(72_203));
+            assertEquals("1\u00a0234\u00a0567", IssuesMessages.grouped(1_234_567));
+        }
+    }
 }

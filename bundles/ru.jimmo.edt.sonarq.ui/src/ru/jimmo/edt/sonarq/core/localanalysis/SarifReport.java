@@ -11,16 +11,17 @@ import java.util.Map;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarRule;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 
 /**
  * The result of parsing a SARIF report produced by a local BSL Language Server analysis run.
  *
- * @param issues the issues found by the analysis and kept within the parser's issue limit, not {@code null}
+ * @param issues the issues found by the analysis and kept within the parser's issue limit, in the order of the
+ *     report, not {@code null}
  * @param rules the rule descriptions reported by the tool driver, keyed by rule id, not {@code null}
- * @param totalResults the number of results the report contained, counting the ones the issue limit
- *     dropped; never less than {@code issues.size()}
+ * @param leftOut how many issues the limit left out, only for the severities that lack some, not {@code null}
  */
-public record SarifReport(List<SonarIssue> issues, Map<String, SonarRule> rules, int totalResults)
+public record SarifReport(List<SonarIssue> issues, Map<String, SonarRule> rules, Map<SonarSeverity, Integer> leftOut)
 {
     /**
      * Creates a report of an unlimited parse, where every result became an issue.
@@ -30,7 +31,15 @@ public record SarifReport(List<SonarIssue> issues, Map<String, SonarRule> rules,
      */
     public SarifReport(List<SonarIssue> issues, Map<String, SonarRule> rules)
     {
-        this(issues, rules, issues.size());
+        this(issues, rules, Map.of());
+    }
+
+    /**
+     * @return the number of issues found, with those the limit left out
+     */
+    public int totalResults()
+    {
+        return issues.size() + leftOut.values().stream().mapToInt(Integer::intValue).sum();
     }
 
     /**
@@ -40,6 +49,6 @@ public record SarifReport(List<SonarIssue> issues, Map<String, SonarRule> rules,
      */
     public boolean truncated()
     {
-        return totalResults > issues.size();
+        return !leftOut.isEmpty();
     }
 }

@@ -15,6 +15,7 @@ import static org.junit.Assert.assertTrue;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -1174,6 +1175,68 @@ public class IssuesPresenterTest
         LayerStatus limited = new LayerStatus("check", "1", null, Completeness.PARTIAL, Completeness.COMPLETE, false,
             4, 4, Samples.LOADED);
         assertEquals("Этот модуль не проверен", module(unchanged(limited)).title());
+    }
+
+    /** A check that found more critical, major and other issues than fit. */
+    private static LayerStatus cut(Completeness completeness, Map<SonarSeverity, Integer> leftOut)
+    {
+        return new LayerStatus("check", "1", null, completeness, Completeness.COMPLETE, false, 50_000, 72_203,
+            Samples.LOADED, leftOut);
+    }
+
+    @Test
+    public void aListWithTheMostSevereIssuesTellsHowManyThereAre()
+    {
+        LayerStatus check = cut(Completeness.TRUNCATED, Map.of(SonarSeverity.MAJOR, 3, SonarSeverity.INFO, 22_200));
+        ViewModel model = presenter.present(unchanged(check), WHOLE);
+        String sentence = "Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203.";
+        assertTrue(model.status(), model.status().startsWith(sentence));
+        assertEquals(List.of("0", "1", "2+", "1+"), model.chips().stream().map(ChipModel::number).toList());
+        assertEquals("Скрыть: Важные 2+\nВ списке могут быть не все замечания этой критичности.",
+            model.chips().get(2).hint());
+        assertEquals("Скрыть: Критичные 1", model.chips().get(1).hint());
+        assertEquals(List.of("Открытый модуль 0+", "Мои изменения 4+", "Весь проект 4+"),
+            model.tabs().stream().map(TabModel::label).toList());
+
+        assertTrue(presenter.present(unchanged(cut(Completeness.PARTIAL, check.leftOut())), WHOLE).status()
+            .startsWith("Проверка была ограничена: в настройках проекта заданы подсистемы или базовая ветка. "
+                + sentence));
+    }
+
+    /** Live checks leave out some rules, so their silence does not prove that the check found nothing. */
+    @Test
+    public void aLiveCheckDoesNotMakeUpForWhatWasLeftOut()
+    {
+        LayerStatus check = cut(Completeness.TRUNCATED, Map.of(SonarSeverity.MAJOR, 22_203));
+        ViewModel some = mine(unchanged(check).withChanges(ChangeScope.of(Set.of(Samples.ORDERS))));
+        assertEquals(List.of("0", "1", "2+", "1"), some.chips().stream().map(ChipModel::number).toList());
+
+        FileIssues clean =
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        ViewInput input = unchanged(check, clean);
+        assertEquals("В списке проверки замечаний здесь нет", module(input).title());
+        for (ViewInput changed : List.of(input.withChanges(ChangeScope.of(Set.of(Samples.GOODS))),
+            input.withEditedOnly(Set.of(Samples.GOODS), ChangesProblem.NO_GIT)))
+        {
+            ViewModel model = mine(changed);
+            assertEquals("В списке проверки замечаний здесь нет", model.page().title());
+            assertEquals("Мои изменения 0+", model.tabs().get(1).label());
+            assertFalse(model.status(), model.status().contains("замечаний нет"));
+        }
+        assertEquals("nothing is changed", "Мои изменения 0",
+            mine(input.withChanges(ChangeScope.of(Set.of()))).tabs().get(1).label());
+    }
+
+    @Test
+    public void aModuleTheListOfTheCheckLacksIsNotCalledClean()
+    {
+        ViewInput input = unchanged(cut(Completeness.TRUNCATED, Map.of(SonarSeverity.INFO, 22_203)));
+        PageModel page = module(input);
+        assertEquals("В списке проверки замечаний здесь нет", page.title());
+        assertEquals(List.of("Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203."), page.lines());
+        ViewInput changed = input.withChanges(ChangeScope.of(Set.of(Samples.GOODS)))
+            .withLive(LiveStatus.DISABLED);
+        assertEquals("В списке проверки замечаний здесь нет", module(changed).title());
     }
 
     @Test

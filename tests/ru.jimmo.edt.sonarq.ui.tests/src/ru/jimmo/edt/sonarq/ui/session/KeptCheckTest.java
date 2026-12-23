@@ -257,7 +257,7 @@ public class KeptCheckTest
         noticeCheckout();
     }
 
-    /** The disk has an older result than the view. */
+    /** The last result could not be written. */
     @Test
     public void afterACheckoutAnOlderResultDoesNotComeBack() throws Exception
     {
@@ -268,11 +268,13 @@ public class KeptCheckTest
         kit.host.whole = found(issue("b2", SessionKit.B));
         check();
         assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
-        assertTrue(Files.exists(kept));
+        assertFalse("it is not the last one any more", Files.exists(kept));
         checkout("other");
         assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
         assertEquals(List.of(), kit.shown(SessionKit.A));
         assertEquals(ListState.Kind.STALE, list().kind());
+        restart();
+        assertNothingCameBack();
     }
 
     @Test

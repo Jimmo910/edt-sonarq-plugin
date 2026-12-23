@@ -17,6 +17,7 @@ import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 
 /**
  * The result of one server refresh.
@@ -36,10 +37,12 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssueType;
  *     all, with the analysis that reported them last, empty when it is not known. Not {@code null}
  * @param serverTotal the number of issues and hotspots the server reported
  * @param loadedAt when the list was loaded, not {@code null}
+ * @param leftOut how many issues a limit left out because others are more severe, only for the severities that lack
+ *     some; {@code null} when it is not known which ones an incomplete list lacks
  */
 public record ServerIssues(String source, String analysisId, String revision, List<SonarIssue> issues,
     Completeness completeness, Completeness hotspots, Map<String, String> carriedOver, int serverTotal,
-    Instant loadedAt)
+    Instant loadedAt, Map<SonarSeverity, Integer> leftOut)
 {
     /** Copies the collections. */
     public ServerIssues
@@ -48,6 +51,42 @@ public record ServerIssues(String source, String analysisId, String revision, Li
         Objects.requireNonNull(completeness);
         issues = List.copyOf(issues);
         carriedOver = Map.copyOf(carriedOver);
+        leftOut = leftOut != null ? Map.copyOf(leftOut) : null;
+    }
+
+    /**
+     * Creates a result that does not know which issues it lacks, if any.
+     *
+     * @param source names the analysed branch or the merge request, not {@code null}
+     * @param analysisId identifies the analysis, or {@code null}
+     * @param revision the analysed commit, or {@code null}
+     * @param issues the unresolved issues and the hotspots, not {@code null}
+     * @param completeness how much of the list of issues was read, not {@code null}
+     * @param hotspots how much of the list of hotspots was read, or {@code null}
+     * @param carriedOver the keys of the hotspots taken over from an earlier result, not {@code null}
+     * @param serverTotal the number of issues and hotspots the server reported
+     * @param loadedAt when the list was loaded, not {@code null}
+     */
+    public ServerIssues(String source, String analysisId, String revision, List<SonarIssue> issues,
+        Completeness completeness, Completeness hotspots, Map<String, String> carriedOver, int serverTotal,
+        Instant loadedAt)
+    {
+        this(source, analysisId, revision, issues, completeness, hotspots, carriedOver, serverTotal, loadedAt, null);
+    }
+
+    /**
+     * Leaves only some of the issues, because the others are of files the result says nothing about any more. What
+     * a limit left out still counts.
+     *
+     * @param remaining the issues that stay, not {@code null}
+     * @param newAnalysisId identifies the analysis from now on, or {@code null}
+     * @return the reduced result, never {@code null}
+     */
+    public ServerIssues reducedTo(List<SonarIssue> remaining, String newAnalysisId)
+    {
+        boolean cut = completeness == Completeness.TRUNCATED || leftOut != null && !leftOut.isEmpty();
+        return new ServerIssues(source, newAnalysisId, revision, remaining, completeness, hotspots, carriedOver,
+            cut ? serverTotal : remaining.size(), loadedAt, leftOut);
     }
 
     static boolean isHotspot(SonarIssue issue)
@@ -86,6 +125,6 @@ public record ServerIssues(String source, String analysisId, String revision, Li
             return this;
         }
         return new ServerIssues(source, analysisId, revision, all, completeness,
-            hotspots != null ? hotspots : Completeness.PARTIAL, carried, serverTotal, loadedAt);
+            hotspots != null ? hotspots : Completeness.PARTIAL, carried, serverTotal, loadedAt, leftOut);
     }
 }

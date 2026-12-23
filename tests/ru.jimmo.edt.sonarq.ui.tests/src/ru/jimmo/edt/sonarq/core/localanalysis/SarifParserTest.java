@@ -15,6 +15,8 @@ import static org.junit.Assert.fail;
 import java.io.IOException;
 import java.io.Reader;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -809,7 +811,7 @@ public class SarifParserTest
         SarifReport report;
         try (Reader reader = new ChunkedReader(sarifChunks(generated)))
         {
-            report = SarifParser.parse(reader, PROJECT_KEY, "", limit); //$NON-NLS-1$
+            report = SarifParser.parse(reader, PROJECT_KEY, "", limit, issue -> true); //$NON-NLS-1$
         }
 
         assertEquals(limit, report.issues().size());
@@ -829,7 +831,7 @@ public class SarifParserTest
         SarifReport report;
         try (Reader reader = new ChunkedReader(sarifChunks(5)))
         {
-            report = SarifParser.parse(reader, PROJECT_KEY, "", 100); //$NON-NLS-1$
+            report = SarifParser.parse(reader, PROJECT_KEY, "", 100, issue -> true); //$NON-NLS-1$
         }
 
         assertEquals(5, report.issues().size());
@@ -935,6 +937,80 @@ public class SarifParserTest
         }
     }
 
+    /** A big report, where the severe issues come late. Everything but the kept issues has to be garbage. */
+    @Test
+    public void theMostSevereIssuesOfABigReportAreKeptInLittleMemory() throws IOException
+    {
+        int generated = 400_000;
+        int limit = 1_000;
+        long[] used = new long[2];
+        used[0] = usedMemory();
+        Stream<String> results = IntStream.rangeClosed(1, generated).mapToObj(line ->
+        {
+            if (line == generated)
+            {
+                used[1] = usedMemory();
+            }
+            String lessSevere = line % 2 == 0 ? "note" : "warning"; //$NON-NLS-1$ //$NON-NLS-2$
+            return separated(line, line % 1000 == 0 ? "error" : lessSevere); //$NON-NLS-1$
+        });
+
+        SarifReport report;
+        try (Reader reader = new ChunkedReader(document(results)))
+        {
+            report = SarifParser.parse(reader, PROJECT_KEY, "", limit, issue -> true); //$NON-NLS-1$
+        }
+
+        assertEquals(generated, report.totalResults());
+        List<Integer> critical = report.issues().stream().filter(issue -> issue.severity() == SonarSeverity.CRITICAL)
+            .map(SonarIssue::line).toList();
+        assertEquals(IntStream.rangeClosed(1, 400).mapToObj(i -> i * 1000).toList(), critical);
+        List<Integer> major = report.issues().stream().filter(issue -> issue.severity() == SonarSeverity.MAJOR)
+            .map(SonarIssue::line).toList();
+        assertEquals("the first ones", IntStream.range(0, 600).mapToObj(i -> 2 * i + 1).toList(), major); //$NON-NLS-1$
+        assertEquals(Map.of(SonarSeverity.MAJOR, 199_400, SonarSeverity.MINOR, 199_600), report.leftOut());
+        assertTrue("used " + (used[1] - used[0]), used[1] - used[0] < 32 << 20); //$NON-NLS-1$
+    }
+
+    private static long usedMemory()
+    {
+        System.gc();
+        return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+    }
+
+    /** The key of an issue that gave way is free again, and those of the others stay unique. */
+    @Test
+    public void keysStayUniqueWhenIssuesGiveWay() throws IOException
+    {
+        String note = generatedResult(1, "note"); //$NON-NLS-1$
+        String error = generatedResult(1, "error"); //$NON-NLS-1$
+        String results = String.join(",", note, note, error, error); //$NON-NLS-1$
+
+        SarifReport report;
+        try (Reader reader = new ChunkedReader(document(Stream.of(results))))
+        {
+            report = SarifParser.parse(reader, PROJECT_KEY, "", 3, issue -> true); //$NON-NLS-1$
+        }
+
+        assertEquals(3, report.issues().size());
+        assertEquals(3, report.issues().stream().map(SonarIssue::key).distinct().count());
+        assertEquals(Map.of(SonarSeverity.MINOR, 1), report.leftOut());
+    }
+
+    @Test
+    public void unwantedIssuesNeitherCountNorTakeRoom() throws IOException
+    {
+        SarifReport report;
+        try (Reader reader = new ChunkedReader(sarifChunks(50)))
+        {
+            report = SarifParser.parse(reader, PROJECT_KEY, "", 10, issue -> issue.line() > 40); //$NON-NLS-1$
+        }
+
+        assertEquals(10, report.totalResults());
+        assertEquals(41, report.issues().getFirst().line());
+        assertFalse(report.truncated());
+    }
+
     /**
      * Produces one SARIF document as a lazy sequence of chunks: a prefix carrying the rule catalog, one
      * chunk per result, then the closing brackets. Nothing ever holds the whole document.
@@ -944,16 +1020,26 @@ public class SarifParserTest
      */
     private static Iterator<String> sarifChunks(int resultCount)
     {
+        return document(IntStream.rangeClosed(1, resultCount)
+            .mapToObj(line -> separated(line, "warning"))); //$NON-NLS-1$
+    }
+
+    private static String separated(int line, String level)
+    {
+        return (line == 1 ? "" : ",") + generatedResult(line, level); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static Iterator<String> document(Stream<String> results)
+    {
         String prefix = "{\"runs\":[{\"tool\":{\"driver\":{\"rules\":[" //$NON-NLS-1$
             + "{\"id\":\"MethodSize\",\"name\":\"Method size\"}]}},\"results\":["; //$NON-NLS-1$
-        Stream<String> results = IntStream.rangeClosed(1, resultCount)
-            .mapToObj(line -> (line == 1 ? "" : ",") + generatedResult(line)); //$NON-NLS-1$ //$NON-NLS-2$
         return Stream.concat(Stream.of(prefix), Stream.concat(results, Stream.of("]}]}"))).iterator(); //$NON-NLS-1$
     }
 
-    private static String generatedResult(int line)
+    private static String generatedResult(int line, String level)
     {
-        return "{\"ruleId\":\"MethodSize\",\"level\":\"warning\",\"message\":{\"text\":\"Too long\"}," //$NON-NLS-1$
+        return "{\"ruleId\":\"MethodSize\",\"level\":\"" + level //$NON-NLS-1$
+            + "\",\"message\":{\"text\":\"Too long\"}," //$NON-NLS-1$
             + "\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/M.bsl\"}," //$NON-NLS-1$
             + "\"region\":{\"startLine\":" + line + ",\"startColumn\":1}}}]}"; //$NON-NLS-1$
     }

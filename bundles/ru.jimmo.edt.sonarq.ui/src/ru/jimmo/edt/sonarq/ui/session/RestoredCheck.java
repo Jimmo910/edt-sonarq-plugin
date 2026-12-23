@@ -16,7 +16,6 @@ import org.eclipse.core.runtime.IProgressMonitor;
 
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.scope.GitHead;
-import ru.jimmo.edt.sonarq.core.state.Completeness;
 import ru.jimmo.edt.sonarq.core.state.ServerIssues;
 
 /**
@@ -62,9 +61,7 @@ record RestoredCheck(CheckedTexts texts, ServerIssues issues, boolean otherCheck
             String path = pathOf(issue, project);
             return path.isEmpty() || texts.knows(path);
         }).toList();
-        int total = all.completeness() == Completeness.TRUNCATED ? all.serverTotal() : issues.size();
-        return new ServerIssues(all.source(), texts.analysisId(), null, issues, all.completeness(), all.hotspots(),
-            all.carriedOver(), total, all.loadedAt());
+        return all.reducedTo(issues, texts.analysisId());
     }
 
     /**

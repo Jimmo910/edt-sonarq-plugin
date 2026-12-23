@@ -6,8 +6,11 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.Arrays;
+
 import ru.jimmo.edt.sonarq.core.merge.SeverityCounts;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
+import ru.jimmo.edt.sonarq.core.state.LayerStatus;
 
 /** The severities as the view distinguishes them, the most severe first. */
 public enum SeverityGroup
@@ -48,6 +51,15 @@ public enum SeverityGroup
             case MAJOR -> IssuesMessages.Severity_Major;
             case OTHER -> IssuesMessages.Severity_Other;
         };
+    }
+
+    /**
+     * @param list the status of a list, not {@code null}
+     * @return whether a limit left out issues of this group
+     */
+    boolean isCutIn(LayerStatus list)
+    {
+        return Arrays.stream(SonarSeverity.values()).anyMatch(severity -> of(severity) == this && list.lacks(severity));
     }
 
     /**

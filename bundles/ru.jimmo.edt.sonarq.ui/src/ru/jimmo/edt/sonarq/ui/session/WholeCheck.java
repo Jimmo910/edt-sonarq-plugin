@@ -205,8 +205,8 @@ final class WholeCheck
             return;
         }
         SessionHost host = context.host();
-        onDisk("The result of the check cannot be kept", () -> host.checks().write(host.name(), //$NON-NLS-1$
-            host.folder(), result.texts().toStored(conditions, issues)));
+        onDisk("The result of the check cannot be kept, nor is the earlier one", //$NON-NLS-1$
+            () -> host.checks().write(host.name(), host.folder(), result.texts().toStored(conditions, issues)));
     }
 
     /** Forgets the kept result, for example because the project gets its issues from a server. */
@@ -436,7 +436,7 @@ final class WholeCheck
             // A limited list neither gives way to an unlimited one nor completes it: each stands for itself.
             String source = check.limited() ? SOURCE + ' ' + texts.analysisId() : SOURCE;
             return new ServerIssues(source, texts.analysisId(), null, issues, completeness, Completeness.COMPLETE,
-                Map.of(), found.truncated() ? found.serverTotal() : issues.size(), found.loadedAt());
+                Map.of(), found.truncated() ? found.serverTotal() : issues.size(), found.loadedAt(), found.leftOut());
         }
 
         /** The report names the rules without the repository, the live engine with it. */
