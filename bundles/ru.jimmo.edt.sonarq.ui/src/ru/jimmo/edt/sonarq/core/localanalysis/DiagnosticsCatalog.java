@@ -65,6 +65,11 @@ public final class DiagnosticsCatalog
      */
     public record Entry(String key, String name, String description)
     {
+        /** The engine writes operators in a name between Markdown backticks; every place shows a name as plain text. */
+        public Entry
+        {
+            name = name.replace("`", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     /**
