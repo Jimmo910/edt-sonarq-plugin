@@ -14,6 +14,10 @@
       %license
    </license>
 
+   <url>
+      <update label="SonarQ in EDT" url="https://jimmo910.github.io/edt-sonarq-plugin/"/>
+   </url>
+
    <plugin
          id="ru.jimmo.edt.sonarq.ui"
          download-size="0"

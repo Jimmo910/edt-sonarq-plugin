@@ -82,6 +82,43 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # A dry run of what update-site.yml publishes: the releases' own p2 repositories, not the build of this commit.
+  update-site:
+    name: Update site can be assembled
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Assemble the site from the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/update_site.py "$RUNNER_TEMP/site"
+
+      # Outside the checkout, so that Maven runs the director once and not in every module.
+      - name: List the site with the p2 director
+        run: |
+          set -euo pipefail
+          tycho=$(sed -n 's:.*<tycho\.version>\(.*\)</tycho\.version>.*:\1:p' bom/pom.xml)
+          cd "$RUNNER_TEMP"
+          mvn --batch-mode --no-transfer-progress "org.eclipse.tycho:tycho-p2-director-plugin:${tycho}:director" \
+            -Ddestination="$RUNNER_TEMP/director" -Drepositories="file:$RUNNER_TEMP/site/" -Dlist=true |
+            tee director.log
+          for release in site/releases/*/; do
+            version=$(basename "$release")
+            if ! grep -F "ru.jimmo.edt.sonarq.feature.feature.group=${version}." director.log; then
+              echo "::error::The director does not list the feature $version"
+              exit 1
+            fi
+          done
+
   version:
     name: Version is the same in all files
     runs-on: ubuntu-latest
