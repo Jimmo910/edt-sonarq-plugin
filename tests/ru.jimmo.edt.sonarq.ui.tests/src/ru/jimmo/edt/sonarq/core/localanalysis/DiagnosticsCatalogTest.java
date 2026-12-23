@@ -115,6 +115,17 @@ public class DiagnosticsCatalogTest
     }
 
     @Test
+    public void aNameHasNoMarkdownMarks() throws IOException
+    {
+        tempDir = Files.createTempDirectory("diagnostics-catalog-test");
+        Path file = tempDir.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME);
+        Files.writeString(file, "[{\"key\":\"Typo\",\"name\":\"Spaces around `+ - * /`\",\"description\":\"\"}]",
+            StandardCharsets.UTF_8);
+
+        assertEquals("a kept catalogue too", "Spaces around + - * /", DiagnosticsCatalog.load(file).get(0).name());
+    }
+
+    @Test
     public void loadOfMissingFileYieldsEmptyList()
     {
         Path missing = Path.of("this-file-does-not-exist-" + System.nanoTime() + ".json");
