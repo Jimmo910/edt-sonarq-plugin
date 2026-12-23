@@ -670,6 +670,37 @@ public class IssuesPanelTest
         assertFalse(window.panel.model().header().refreshing());
     }
 
+    /** A click on the cross must not hit the settings because the text of the progress got shorter. */
+    @Test
+    public void theButtonsOfTheHeaderStayThroughoutACheck()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        List<ViewInput> stages = Stream.of(new RefreshProgress(37, 2184, false, null, null, CheckStage.analyzing(5)),
+            new RefreshProgress(1445, 2184, false, null, null, CheckStage.analyzing(1)),
+            new RefreshProgress(2091, 2184, false, null, null, CheckStage.LAST_FILES),
+            new RefreshProgress(0, 0, false, null, null, CheckStage.LISTING), RefreshProgress.STOPPING,
+            new RefreshProgress(0, 0)).map(input::withProgress).toList();
+        open(700, 400, input.withProgress(new RefreshProgress(0, 0)));
+        HeaderBar header = find(window.panel, HeaderBar.class).getFirst();
+        for (int width = 700; width >= 270; width -= 10)
+        {
+            window.shell.setSize(width, 400);
+            window.settle();
+            List<Rectangle> places = runButtons(header);
+            for (ViewInput stage : stages)
+            {
+                window.panel.setInput(stage);
+                assertEquals(width + " " + stage.progress(), places, runButtons(header));
+            }
+        }
+    }
+
+    /** The places of the button that cancels and of the settings, after the selectors of the header. */
+    private static List<Rectangle> runButtons(HeaderBar header)
+    {
+        return buttons(header).stream().skip(2).map(Control::getBounds).toList();
+    }
+
     /** The catalogue may be read while a check runs, and the view hears of both at once. */
     @Test
     public void rulesThatBecameKnownAreShownWithTheNextProgress()

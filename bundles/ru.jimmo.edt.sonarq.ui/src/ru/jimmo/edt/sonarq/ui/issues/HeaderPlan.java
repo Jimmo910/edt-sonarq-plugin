@@ -6,9 +6,13 @@
 
 package ru.jimmo.edt.sonarq.ui.issues;
 
+import java.util.function.ToIntFunction;
+import java.util.stream.Stream;
+
 /**
  * The layout of the header. When the space runs out, the state gets shorter first, then the buttons become icons,
- * then the names are cut, and at last only the dot remains of the state.
+ * then the names are cut, and at last only the dot remains of the state. While a load or a check runs, the buttons do
+ * not move with the progress, see {@link #running}.
  *
  * @param project the width of the project selector
  * @param scope the width of the branch selector
@@ -20,6 +24,9 @@ public record HeaderPlan(int project, int scope, StateForm state, boolean button
     private static final int MIN_PROJECT = 90;
 
     private static final int MIN_SCOPE = 130;
+
+    /** A number as wide as a count of modules or of issues gets. */
+    private static final int LARGE_COUNT = 88_888;
 
     /** The forms of the state. */
     public enum StateForm
@@ -70,6 +77,45 @@ public record HeaderPlan(int project, int scope, StateForm state, boolean button
             return cut(forNames, needs, StateForm.SHORT);
         }
         return cut(width - needs.dot() - needs.icons(), needs, StateForm.DOT);
+    }
+
+    /**
+     * The layout while a load or a check runs. Its text changes all the time, so it has no say in the form of the
+     * buttons and in the widths of the names: they follow from the widest short state the run can show. Only the choice
+     * between the full and the short state follows the text.
+     *
+     * @param width the width of the header without its margins
+     * @param needs the widths the texts need now, not {@code null}
+     * @param widest the width of the widest short state, with the gap after it
+     * @return the layout, never {@code null}
+     */
+    public static HeaderPlan running(int width, Needs needs, int widest)
+    {
+        HeaderPlan steady = compute(width, new Needs(needs.project(), needs.scope(), widest, widest, needs.dot(),
+            needs.buttons(), needs.icons()));
+        if (steady.state() == StateForm.DOT)
+        {
+            return steady;
+        }
+        int buttons = steady.buttonsAsIcons() ? needs.icons() : needs.buttons();
+        boolean full = steady.project() + steady.scope() + needs.longState() + buttons <= width;
+        return new HeaderPlan(steady.project(), steady.scope(), full ? StateForm.LONG : StateForm.SHORT,
+            steady.buttonsAsIcons());
+    }
+
+    /**
+     * @param measure the width of a text, not {@code null}
+     * @return the width of the widest short state a load or a check can show
+     */
+    public static int widestRunningState(ToIntFunction<String> measure)
+    {
+        return Stream.of(IssuesMessages.State_Checking, IssuesMessages.State_ListingShort,
+            IssuesMessages.State_Stopping, IssuesMessages.State_Loading, IssuesMessages.State_LoadingBranchShort,
+            IssuesMessages.format(IssuesMessages.State_LoadingRequest, LARGE_COUNT),
+            IssuesMessages.format(IssuesMessages.State_LoadingShort, LARGE_COUNT, LARGE_COUNT))
+            .mapToInt(measure)
+            .max()
+            .orElse(0);
     }
 
     /** The longer name is cut first. */
