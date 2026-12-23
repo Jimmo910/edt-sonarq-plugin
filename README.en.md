@@ -98,6 +98,8 @@ plugin asks you to choose one.
 *The merge request is found by the git branch, another one can be chosen from the list.*
 
 **Community Build** has no branches: the plugin shows the only analysis of the project and checks your edits live.
+With the [sonarqube-community-branch-plugin](https://github.com/mc1arke/sonarqube-community-branch-plugin) it works like
+a server with branches.
 
 ## Working without a server
 

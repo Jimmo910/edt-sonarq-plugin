@@ -31,11 +31,17 @@ public class AnalysisTargetResolverTest
 
     private static ISonarServerClient client(String edition, List<BranchInfo> branches)
     {
+        return client(edition, branches, false);
+    }
+
+    private static ISonarServerClient client(String edition, List<BranchInfo> branches, boolean plugin)
+    {
         return (ISonarServerClient)Proxy.newProxyInstance(AnalysisTargetResolverTest.class.getClassLoader(),
             new Class<?>[] { ISonarServerClient.class }, (proxy, method, args) -> switch (method.getName())
             {
                 case "serverEdition" -> edition;
                 case "listBranches" -> branches;
+                case "hasBranchPlugin" -> plugin;
                 default -> throw new UnsupportedOperationException(method.getName());
             });
     }
@@ -112,6 +118,13 @@ public class AnalysisTargetResolverTest
         assertEquals("feature/x", target.ciBranch());
     }
 
+    @Test
+    public void communityWithABranchPluginKeepsTheBranchName() throws Exception
+    {
+        assertEquals(new AnalysisTarget(AnalysisTarget.Kind.NEW_BRANCH, "feature/new", "feature/new", "trunk"),
+            AnalysisTargetResolver.resolve(client("community", BRANCHES, true), "proj", "feature/new"));
+    }
+
     /** Older servers without branches may not answer the branch request. */
     @Test
     public void communityWithoutAMainBranchNameStillAsks() throws Exception
@@ -142,6 +155,10 @@ public class AnalysisTargetResolverTest
                 if ("serverEdition".equals(method.getName()))
                 {
                     return "community";
+                }
+                if ("hasBranchPlugin".equals(method.getName()))
+                {
+                    return Boolean.FALSE;
                 }
                 throw failure;
             });

@@ -245,8 +245,10 @@ final class FlatButton extends Canvas
         GC gc = new GC(this);
         try
         {
+            // Smooth drawing makes a text wider on Windows, so it is measured the way it is painted.
+            gc.setAntialias(SWT.ON);
             gc.setFont(kind == Kind.TAB ? Fonts.bold(this) : getFont());
-            int width = shown.isEmpty() ? 0 : gc.textExtent(shown).x;
+            int width = shown.isEmpty() ? 0 : gc.textExtent(shown).x + 1;
             width += withIcon ? ICON + (shown.isEmpty() ? 0 : GAP) : 0;
             width += kind == Kind.SELECTOR && !passive ? ARROW + GAP : 0;
             return width + 2 * padding(shown);

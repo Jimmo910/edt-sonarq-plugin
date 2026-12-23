@@ -726,8 +726,8 @@ public class IssuesPresenterTest
             mine(Samples.input().withConnection(ConnectionStatus.failed(Kind.UNREACHABLE, "Нет соединения")));
         assertNull(model.page());
         assertEquals("Сервер не отвечает.", model.banner().title());
-        assertEquals("Показываем замечания, загруженные в 17:12. Изменённые модули проверяются на лету.",
-            model.banner().text());
+        assertEquals("Нет соединения. Показываем замечания, загруженные в 17:12. "
+            + "Изменённые модули проверяются на лету.", model.banner().text());
         assertEquals(List.of(UserCommand.RETRY_SERVER, UserCommand.SERVER_DETAILS), commands(model.banner().actions()));
         assertEquals("Список от 17:12", model.header().state());
         ViewModel denied = mine(Samples.input().withConnection(ConnectionStatus.failed(Kind.DENIED, null)));

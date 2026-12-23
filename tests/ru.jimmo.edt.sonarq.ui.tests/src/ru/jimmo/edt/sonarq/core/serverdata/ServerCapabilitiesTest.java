@@ -54,14 +54,27 @@ public class ServerCapabilitiesTest
     }
 
     @Test
-    public void communityIsNotAskedForMergeRequests() throws Exception
+    public void communityWithoutThePluginHasOneBranch() throws Exception
     {
         answer("{\"edition\":\"community\"}", 200, 404);
         ServerCapabilities server = read();
         assertNull(server.problem());
         assertFalse(server.branchesSupported());
         assertEquals(List.of(new BranchInfo("main", true)), server.branches());
-        assertEquals(0, project.requests("/api/project_pull_requests/list"));
+    }
+
+    @Test
+    public void communityMayGetItsBranchesFromAPlugin() throws Exception
+    {
+        answer("{\"edition\":\"community\"}", 200, 200);
+        ServerCapabilities server = read();
+        assertTrue(server.branchesSupported());
+        assertNull(server.problem());
+        assertEquals(List.of(new BranchInfo("main", true)), server.branches());
+        assertEquals("17", server.mergeRequests().get(0).key());
+        answer("{\"edition\":\"community\"}", 200, 500);
+        assertEquals("not taken for a server without branches", UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE,
+            read().problem());
     }
 
     @Test

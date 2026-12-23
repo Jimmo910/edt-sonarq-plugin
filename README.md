@@ -98,6 +98,9 @@ SonarQube.
 *Merge request подбирается по ветке git, другой можно выбрать в списке.*
 
 В **Community Build** веток нет: плагин показывает единственный анализ проекта, а ваши правки проверяет на лету.
+Если ветки добавляет
+[sonarqube-community-branch-plugin](https://github.com/mc1arke/sonarqube-community-branch-plugin), всё работает как на
+сервере с ветками.
 
 ## Работа без сервера
 
