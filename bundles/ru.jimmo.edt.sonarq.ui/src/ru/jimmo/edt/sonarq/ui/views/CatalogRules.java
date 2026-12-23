@@ -48,7 +48,17 @@ final class CatalogRules implements RuleTexts
     /** Whether the language server was asked in vain; that would only repeat itself. */
     private volatile boolean fetchFailed;
 
+    /** The last job, {@code null} before the first one. Guarded by this object, like all fields below. */
     private Job job;
+
+    /** Whether the job has not finished reading. */
+    private boolean reading;
+
+    /** Whether something happened during the reading that needs another one. */
+    private boolean again;
+
+    /** Whether the language server can be asked by the next reading. */
+    private boolean engineToAsk;
 
     /** Whether the engine that works now was taken into account. */
     private boolean engineSeen;
@@ -94,41 +104,84 @@ final class CatalogRules implements RuleTexts
     }
 
     /**
-     * Reads the catalogue in the background, unless it is known, being read, or nothing has happened since the last
-     * time that could have brought it. Cheap enough to be called at every change. Must be called in the UI thread.
+     * Reads the catalogue in the background, unless it is known or nothing has happened since the last time that could
+     * have brought it. Cheap enough to be called at every change. What happens during a reading leads to one more in
+     * the same job.
      *
      * @param engineWorks whether the language server is installed and works, so that it can be asked
      * @param checkedAt when the last check of the whole project ended, which stores the catalogue, or {@code null}
      * @param changed called in the job when there are texts now, not {@code null}
-     * @return the job, or {@code null} when there is nothing to do
+     * @return the started job, or {@code null} when none was needed
      */
-    Job load(boolean engineWorks, Instant checkedAt, Runnable changed)
+    synchronized Job load(boolean engineWorks, Instant checkedAt, Runnable changed)
     {
         engineSeen &= engineWorks;
-        if (known || job != null && job.getState() != Job.NONE)
-        {
-            return null;
-        }
         boolean newEngine = engineWorks && !engineSeen && !fetchFailed;
         boolean newCheck = checkedAt != null && (lastCheck == null || checkedAt.isAfter(lastCheck));
-        if (job != null && !newEngine && !newCheck)
+        if (known || job != null && !newEngine && !newCheck)
         {
             return null;
         }
         engineSeen = engineWorks;
+        engineToAsk = engineWorks;
         if (newCheck)
         {
             lastCheck = checkedAt;
         }
+        if (reading)
+        {
+            again = true;
+            return null;
+        }
+        reading = true;
         // A block, so that the compiler can tell which of the two kinds of job this is.
         job = Job.create(Messages.BslChecksPage_FetchJob_Name, monitor ->
         {
-            read(engineWorks, monitor, changed);
+            readAll(monitor, changed);
         });
         job.setSystem(true);
         job.setPriority(Job.DECORATE);
         job.schedule();
         return job;
+    }
+
+    private void readAll(IProgressMonitor monitor, Runnable changed)
+    {
+        boolean finished = false;
+        try
+        {
+            do
+            {
+                read(canAskEngine(), monitor, changed);
+                finished = isFinished(monitor);
+            }
+            while (!finished);
+        }
+        finally
+        {
+            if (!finished)
+            {
+                stopReading();
+            }
+        }
+    }
+
+    private synchronized boolean canAskEngine()
+    {
+        return engineToAsk;
+    }
+
+    private synchronized boolean isFinished(IProgressMonitor monitor)
+    {
+        reading = again && !known && !monitor.isCanceled();
+        again = false;
+        return !reading;
+    }
+
+    private synchronized void stopReading()
+    {
+        reading = false;
+        again = false;
     }
 
     /**
@@ -141,10 +194,9 @@ final class CatalogRules implements RuleTexts
      */
     void read(boolean engineWorks, IProgressMonitor monitor, Runnable changed)
     {
-        List<DiagnosticsCatalog.Entry> kept = RuleCatalog.load(stateFolder);
-        boolean current = RuleCatalog.isCurrent(stateFolder);
-        show(kept, changed);
-        if (current)
+        DiagnosticsCatalog.Kept kept = RuleCatalog.read(stateFolder);
+        show(kept.entries(), changed);
+        if (kept.current())
         {
             known = true;
         }
@@ -187,7 +239,7 @@ final class CatalogRules implements RuleTexts
     }
 
     /** Stops reading. */
-    void dispose()
+    synchronized void dispose()
     {
         if (job != null)
         {

@@ -8,9 +8,11 @@ package ru.jimmo.edt.sonarq.ui.views;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +49,12 @@ public class CatalogRulesTest
     /** What the language server tells. */
     private List<DiagnosticsCatalog.Entry> answer = FRESH;
 
+    /** What happens while the language server is being asked. */
+    private Runnable meanwhile = () ->
+    {
+        // Nothing in most tests.
+    };
+
     private Path folder;
 
     private CatalogRules rules;
@@ -58,6 +66,7 @@ public class CatalogRulesTest
         rules = new CatalogRules(folder, installed::get, _ ->
         {
             fetched.incrementAndGet();
+            meanwhile.run();
             return answer;
         });
     }
@@ -150,6 +159,29 @@ public class CatalogRulesTest
         keepFreshCatalogue();
         assertTrue("a check may still bring it", load(true, CHECKED));
         assertEquals("new", description());
+        assertEquals(1, fetched.get());
+    }
+
+    /** Nothing else has to happen in the view to see what the check has brought. */
+    @Test
+    public void aCheckThatEndsDuringAReadingIsNotMissed() throws Exception
+    {
+        answer = List.of();
+        meanwhile = () ->
+        {
+            try
+            {
+                keepFreshCatalogue();
+            }
+            catch (IOException e)
+            {
+                throw new UncheckedIOException(e);
+            }
+            assertNull("the job runs already", rules.load(true, CHECKED, changed::incrementAndGet));
+        };
+        assertTrue(load(true, null));
+        assertEquals("new", description());
+        assertEquals(1, changed.get());
         assertEquals(1, fetched.get());
     }
 

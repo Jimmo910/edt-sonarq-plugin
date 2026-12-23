@@ -48,11 +48,12 @@ public final class RuleCatalog
 
     /**
      * @param stateFolder the folder for the state of the plug-in, not {@code null}
-     * @return whether the catalogue fetched last was written by this version of the plug-in or one like it
+     * @return the catalogue fetched last and whether this version of the plug-in or one like it wrote it, never
+     *     {@code null}
      */
-    public static boolean isCurrent(Path stateFolder)
+    public static DiagnosticsCatalog.Kept read(Path stateFolder)
     {
-        return DiagnosticsCatalog.isCurrent(stateFolder.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME));
+        return DiagnosticsCatalog.read(stateFolder.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME));
     }
 
     /**

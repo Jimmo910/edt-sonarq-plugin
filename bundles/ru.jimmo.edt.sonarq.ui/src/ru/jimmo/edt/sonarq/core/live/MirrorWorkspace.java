@@ -39,8 +39,8 @@ import java.util.stream.Stream;
  * project of 1C:EDT only from {@code src/Configuration/Configuration.mdo}. Without the metadata it does not know what
  * kind of module it analyses, and then reports the variables and handlers of a form as unused.
  *
- * <p>The descriptions of the forms ({@code *.form}) are left out. Version 1.0.7 of the server only looks for broken data
- * paths in them, and they are many times larger than all the metadata. The prereleases of 1.1.0 also look for the
+ * <p>The descriptions of the forms ({@code *.form}) are left out. Version 1.0.7 of the server only looks for broken
+ * data paths in them, and they are many times larger than all the metadata. The prereleases of 1.1.0 also look for the
  * handlers of a form in them, so with those a handler with a name of its own may be reported as unused.
  */
 public final class MirrorWorkspace
