@@ -621,6 +621,35 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void nothingIsCalledFixedInAModuleTheUserDidNotChange()
+    {
+        FileIssues hidden = Samples.file(Samples.GOODS, LiveState.COMPLETE, 2, List.of());
+        ViewInput input = Samples.input().withOpenFile(Samples.GOODS)
+            .withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(), List.of(Samples.orders(), hidden)))
+            .withChanges(ChangeScope.of(Set.of(Samples.ORDER)));
+        for (IssuesTab tab : List.of(IssuesTab.OPEN_MODULE, IssuesTab.WHOLE_PROJECT))
+        {
+            ViewModel model = presenter.present(input, ViewChoices.DEFAULT.withTab(tab));
+            assertFalse(model.status(), model.status().contains("Исправлено"));
+            assertFalse(model.shortStatus(), model.shortStatus().contains("Исправлено"));
+        }
+    }
+
+    @Test
+    public void aNarrowPanelWithNothingShortToSayShowsTheLongText()
+    {
+        ViewInput input = changed(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()),
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, 0, List.of()))
+                .withScopeNote("Показаны замечания ветки main");
+        for (IssuesTab tab : List.of(IssuesTab.OPEN_MODULE, IssuesTab.WHOLE_PROJECT))
+        {
+            ViewModel model = presenter.present(input, ViewChoices.DEFAULT.withTab(tab));
+            assertEquals("Показаны замечания ветки main.", model.status());
+            assertEquals("Показаны замечания ветки main.", model.shortStatus());
+        }
+    }
+
+    @Test
     public void nothingFixedIsNotMentioned()
     {
         ViewModel model = mine(changed(Samples.order()));

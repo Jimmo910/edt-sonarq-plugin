@@ -72,8 +72,10 @@ public final class IssuesPresenter
         List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
             severity.in(projection.counts()), !choices.hidden().contains(severity))).toList();
         String status = status(input, choices, projection, list, false);
+        String brief = status(input, choices, projection, list, true);
+        // A visible line is never blank: the long text is cut when there is no short one.
         return new ViewModel(header, headers.banner(input), tabs(input, choices.tab()), chips, list, status,
-            status(input, choices, projection, list, true), (status + '\n' + coverage(input).hint()).strip(),
+            brief.isEmpty() ? status : brief, (status + '\n' + coverage(input).hint()).strip(),
             pages.tabPage(input, choices, projection, list.shown()));
     }
 
@@ -280,10 +282,15 @@ public final class IssuesPresenter
                 IssuesMessages.count(fresh, IssuesMessages.Plural_New));
     }
 
-    /** Counts only what a current result confirms: an outdated one may be wrong about the present text. */
+    /**
+     * Counts only what a current result confirms: an outdated one may be wrong about the present text, and in a module
+     * the user did not change the local copy may be older than the analysed one.
+     */
     private static String fixedInWords(ViewInput input, IssueProjection shown, boolean brief)
     {
-        int fixed = shown.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
+        int fixed = shown.files().stream()
+            .filter(file -> !file.stale() && input.changes().paths().contains(file.path()))
+            .mapToInt(file -> file.hidden().size()).sum();
         return !input.hasList() || fixed == 0 ? "" //$NON-NLS-1$
             : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }
