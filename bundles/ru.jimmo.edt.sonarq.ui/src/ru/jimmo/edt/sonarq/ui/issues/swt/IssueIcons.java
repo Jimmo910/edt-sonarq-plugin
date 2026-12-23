@@ -71,15 +71,25 @@ final class IssueIcons
         return get(name(severity), dark);
     }
 
-    Image get(OriginKind origin, boolean dark)
+    /**
+     * @param origin where an issue comes from, not {@code null}
+     * @return the name of its icon, never {@code null}
+     */
+    static String name(OriginKind origin)
     {
-        return get(switch (origin)
+        return switch (origin)
         {
-            case SERVER, CHECK -> "server"; //$NON-NLS-1$
+            case SERVER -> "server"; //$NON-NLS-1$
+            case CHECK -> "check"; //$NON-NLS-1$
             case LIVE -> "live"; //$NON-NLS-1$
             case UNVERIFIED -> "unverified"; //$NON-NLS-1$
             case STALE -> "stale"; //$NON-NLS-1$
-        }, dark);
+        };
+    }
+
+    Image get(OriginKind origin, boolean dark)
+    {
+        return get(name(origin), dark);
     }
 
     private static ImageDescriptor descriptor(String name, boolean dark)

@@ -200,7 +200,10 @@ public final class IssuesPresenter
         };
     }
 
-    /** What is missing comes first: the end of the line may be cut in a narrow panel. */
+    /**
+     * What is missing comes first: the end of the line may be cut in a narrow panel. The changed modules are summed
+     * up only on their own tab.
+     */
     private static String status(ViewInput input, ViewChoices choices, IssueProjection projection, IssueList list,
         boolean brief)
     {
@@ -216,9 +219,10 @@ public final class IssuesPresenter
         if (mine.known())
         {
             boolean clean = coverage.full() && !input.lacksList();
-            parts.add(mine.counts().total() > 0 || clean ? mineInWords(input, mine) : ""); //$NON-NLS-1$
-            // In a narrow panel there is room for only one of the two.
-            parts.add(brief && !coverage.full() ? "" : fixedInWords(input, mine, brief)); //$NON-NLS-1$
+            boolean summed = choices.tab() == IssuesTab.MY_CHANGES && (mine.counts().total() > 0 || clean);
+            parts.add(summed ? mineInWords(input, mine) : ""); //$NON-NLS-1$
+            // In a narrow panel there is no room for both the removed issues and a restriction.
+            parts.add(brief && !coverage.full() ? "" : fixedInWords(input, projection, brief)); //$NON-NLS-1$
         }
         else if (parts.getFirst().isEmpty() && input.listSource() != ListSource.UNCHECKED)
         {
@@ -277,9 +281,9 @@ public final class IssuesPresenter
     }
 
     /** Counts only what a current result confirms: an outdated one may be wrong about the present text. */
-    private static String fixedInWords(ViewInput input, IssueProjection mine, boolean brief)
+    private static String fixedInWords(ViewInput input, IssueProjection shown, boolean brief)
     {
-        int fixed = mine.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
+        int fixed = shown.files().stream().filter(file -> !file.stale()).mapToInt(file -> file.hidden().size()).sum();
         return !input.hasList() || fixed == 0 ? "" //$NON-NLS-1$
             : IssuesMessages.format(brief ? IssuesMessages.Status_FixedShort : IssuesMessages.Status_Fixed, fixed);
     }

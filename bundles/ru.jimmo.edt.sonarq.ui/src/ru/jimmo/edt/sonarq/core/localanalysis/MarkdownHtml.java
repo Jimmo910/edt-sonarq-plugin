@@ -37,6 +37,8 @@ public final class MarkdownHtml
 
     private static final String LIST_MARKER_STAR = "* "; //$NON-NLS-1$
 
+    private static final String LIST_MARKER_PLUS = "+ "; //$NON-NLS-1$
+
     private static final char HASH = '#';
 
     private static final int MAX_HEADING_HASHES = 4;
@@ -345,7 +347,8 @@ public final class MarkdownHtml
 
     private static boolean isListItem(String trimmed)
     {
-        return trimmed.startsWith(LIST_MARKER_DASH) || trimmed.startsWith(LIST_MARKER_STAR);
+        return trimmed.startsWith(LIST_MARKER_DASH) || trimmed.startsWith(LIST_MARKER_STAR)
+            || trimmed.startsWith(LIST_MARKER_PLUS);
     }
 
     /**

@@ -13,7 +13,7 @@ TARGET = "bundles/ru.jimmo.edt.sonarq.ui/icons/issues"
 SAMPLES = 8
 HALO = 1.0
 # These icons lie in the rows of the list.
-IN_ROWS = ("blocking", "critical", "major", "other", "server", "live", "unverified", "stale")
+IN_ROWS = ("blocking", "critical", "major", "other", "server", "check", "live", "unverified", "stale")
 
 
 def rect(x0, y0, x1, y1, r=0.0):
@@ -78,6 +78,10 @@ ICONS = {
     "other": ("#6f7a86", "#a4aeb9", [ring(8, 8, 5, 1.7)]),
     "server": (*GLYPH, [minus(rect(2.5, 3, 13.5, 7.4, 1), rect(4, 4.5, 5.6, 5.9)),
                         minus(rect(2.5, 8.6, 13.5, 13, 1), rect(4, 10.1, 5.6, 11.5))]),
+    # A computer screen with a tick: checked on this computer.
+    "check": (*GLYPH, [minus(rect(1.8, 2.2, 14.2, 11.6, 1.2), rect(3.2, 3.6, 12.8, 10.2)),
+                       line(5.4, 6.8, 7.2, 8.6, W), line(7.2, 8.6, 10.6, 5.2, W),
+                       rect(7.1, 11, 8.9, 13), rect(4.8, 12.6, 11.2, 14, 0.5)]),
     "live": (*TEAL, [polygon((9.6, 1.5), (3.6, 9.2), (7.4, 9.2), (6.4, 14.5), (12.4, 6.8), (8.6, 6.8))]),
     "unverified": (*TEAL, [ring(8, 8, 6.2, 1.4), arc(8, 6.7, 2.4, W, 180, 360), arc(8, 6.7, 2.4, W, 0, 60),
                            line(8.4, 8.6, 8, 9.5, W), circle(8, 11.5, 0.95)]),

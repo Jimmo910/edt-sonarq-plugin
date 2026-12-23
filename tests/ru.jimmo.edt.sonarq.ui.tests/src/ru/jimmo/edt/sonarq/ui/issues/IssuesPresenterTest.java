@@ -594,6 +594,33 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void onlyTheTabOfMyChangesSumsThemUp()
+    {
+        ViewInput clean = changed(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, List.of()),
+            Samples.file(Samples.ORDER, LiveState.COMPLETE, 0, List.of()));
+        assertEquals("В изменённых модулях замечаний нет.", mine(clean).status());
+        for (IssuesTab tab : List.of(IssuesTab.OPEN_MODULE, IssuesTab.WHOLE_PROJECT))
+        {
+            ViewChoices choices = ViewChoices.DEFAULT.withTab(tab);
+            ViewModel silent = presenter.present(clean, choices);
+            assertEquals("", silent.status());
+            assertEquals("", silent.shortStatus());
+            assertEquals("", silent.statusHint());
+            assertEquals("Исправлено с последнего анализа: 3.",
+                presenter.present(Samples.input(), choices).status());
+        }
+    }
+
+    @Test
+    public void theOtherTabsKeepTheRestrictions()
+    {
+        FileIssues broken = Samples.file(Samples.ORDER, LiveState.FAILED, LiveMode.COMPARED, true, 1, List.of());
+        ViewModel model = presenter.present(changed(broken), WHOLE);
+        assertEquals("Проверка 1 модуля не закончена.", model.status());
+        assertEquals("Проверка 1 модуля не закончена.", model.shortStatus());
+    }
+
+    @Test
     public void nothingFixedIsNotMentioned()
     {
         ViewModel model = mine(changed(Samples.order()));
