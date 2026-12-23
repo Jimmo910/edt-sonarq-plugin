@@ -46,6 +46,11 @@ public final class DiagnosticsCatalog
 
     private static final String EMPTY = ""; //$NON-NLS-1$
 
+    private static final String FORMAT_MEMBER = "format"; //$NON-NLS-1$
+
+    /** Raised when the descriptions are made differently, so that a kept catalogue is fetched anew. */
+    private static final int FORMAT = 2;
+
     private DiagnosticsCatalog()
     {
     }
@@ -81,8 +86,8 @@ public final class DiagnosticsCatalog
     }
 
     /**
-     * Writes the catalog entries as a JSON array ({@code [{"key":..,"name":..,"description":..},...]}) to
-     * the given file.
+     * Writes the catalog entries as a JSON array
+     * ({@code [{"key":..,"name":..,"description":..,"format":..},...]}) to the given file.
      *
      * @param file the file to write, not {@code null}
      * @param entries the entries to persist, not {@code null}
@@ -97,6 +102,7 @@ public final class DiagnosticsCatalog
             object.addProperty(KEY_MEMBER, entry.key());
             object.addProperty(NAME_MEMBER, entry.name());
             object.addProperty(DESCRIPTION_MEMBER, entry.description());
+            object.addProperty(FORMAT_MEMBER, FORMAT);
             array.add(object);
         }
         Files.writeString(file, array.toString(), StandardCharsets.UTF_8);
@@ -131,6 +137,28 @@ public final class DiagnosticsCatalog
         catch (IOException | RuntimeException e)
         {
             return List.of();
+        }
+    }
+
+    /**
+     * Tells whether the file holds a catalogue whose descriptions were made the way they are made now. An older one can
+     * still be loaded and shown.
+     *
+     * @param file the file to read, not {@code null}
+     * @return {@code false} also when the file is absent, unreadable or holds no entry
+     */
+    public static boolean isCurrent(Path file)
+    {
+        try
+        {
+            String json = Files.readString(file, StandardCharsets.UTF_8);
+            JsonElement format =
+                JsonParser.parseString(json).getAsJsonArray().get(0).getAsJsonObject().get(FORMAT_MEMBER);
+            return format != null && format.getAsInt() == FORMAT;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return false;
         }
     }
 
