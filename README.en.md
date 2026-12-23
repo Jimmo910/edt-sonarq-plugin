@@ -17,7 +17,9 @@ A plugin for **1C:Enterprise Development Tools (EDT)** that shows **SonarQube** 
 a view of its own, in the editor and in the Problems view. The issues of the whole project come from the server, and
 the modules you change are checked on your computer at once.
 
-![The SonarQube Issues view](docs/images/01-main-wide.png)
+![The SonarQube Issues view below the editor, a new issue is marked as live](docs/images/01-live.png)
+
+*A mistake is seen at once: the live issue came up a few seconds after the edit, before any analysis on the server.*
 
 ## What you see
 
@@ -31,11 +33,21 @@ Every issue tells where it comes from: the server or the live check. You can sea
 group by module, rule or severity. A double click opens the code, and the description of the rule is shown beside the
 list. The view shows the project of the module you work in and loads the list by itself.
 
+![The whole project in the dark theme](docs/images/05-dark.png)
+
+*The whole project and the description of a rule in the dark theme.*
+
 ![The narrow view](docs/images/02-main-narrow.png)
+
+*A narrow view keeps what matters most.*
 
 **In the editor** SonarQube issues have a teal underline and a hover titled "SonarQube", so they are not mistaken for
 checks of EDT. **In the Problems view** they are warnings and infos, never errors, and do not count as errors of the
 project. The Configuration Problems view of EDT does not show them.
+
+![The SonarQube hover in the editor](docs/images/03-hover.png)
+
+*The hover in the editor: the description of the rule, suppression and the way to the list.*
 
 To suppress a false positive, choose Suppress in the context menu or in the hover. The plugin puts the comments
 `// BSLLS:<Rule>-off` and `// BSLLS:<Rule>-on` around the code. Both BSL Language Server and the BSL plugin for
@@ -49,6 +61,10 @@ SonarQube understand them.
    **Security**. EDT keeps it in its secure storage.
 3. Open any module. The plugin looks for the project on the server by the git repository. When it is not sure, it asks
    whether this is the right project or lets you choose.
+
+<img src="docs/images/06-settings.png" width="640" alt="The SonarQube settings">
+
+*The address of the server and a token are all it takes to connect.*
 
 The project must have been analysed on the server, for example in CI with
 [sonar-bsl-plugin-community](https://github.com/1c-syntax/sonar-bsl-plugin-community).
@@ -76,6 +92,10 @@ If the server supports branches, the plugin chooses what to show by the current 
 
 Another branch or merge request can be chosen at the top of the view. If your branch has several merge requests, the
 plugin asks you to choose one.
+
+![Choosing a branch or a merge request](docs/images/04-branches.png)
+
+*The merge request is found by the git branch, another one can be chosen from the list.*
 
 **Community Build** has no branches: the plugin shows the only analysis of the project and checks your edits live.
 
