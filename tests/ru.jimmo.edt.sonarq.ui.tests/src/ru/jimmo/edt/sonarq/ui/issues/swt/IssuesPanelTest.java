@@ -231,16 +231,41 @@ public class IssuesPanelTest
             {
                 window.shell.setSize(width, 400);
                 window.settle();
-                int sum = 0;
-                for (TreeColumn column : tree().getColumns())
-                {
-                    assertTrue(grouping + " " + width, column.getWidth() > 0);
-                    sum += column.getWidth();
-                }
-                assertEquals(grouping + " " + width, tree().getClientArea().width, sum);
+                checkColumns(grouping + " " + width);
                 assertEquals("Запрос выполняется в цикле", window.panel.getSelectedIssue().issue().message());
             }
         }
+    }
+
+    private void checkColumns(String message)
+    {
+        int sum = 0;
+        for (TreeColumn column : tree().getColumns())
+        {
+            assertTrue(message, column.getWidth() > 0);
+            sum += column.getWidth();
+        }
+        assertEquals(message, tree().getClientArea().width, sum);
+    }
+
+    /** A scroll bar comes and goes with the rows, and the size of the list stays the same. */
+    @Test
+    public void theColumnsFollowTheScrollBar()
+    {
+        open(1000, 400, Samples.input());
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        window.panel.setInput(Samples.input().withSnapshot(Samples.large(400)));
+        window.settle();
+        checkColumns("many rows");
+        window.panel.setInput(Samples.input().withSnapshot(Samples.large(20)));
+        window.settle();
+        checkColumns("few rows");
+        for (TreeItem group : tree().getItems())
+        {
+            send(tree(), SWT.DefaultSelection, group);
+        }
+        window.settle();
+        checkColumns("folded groups");
     }
 
     @Test
@@ -379,6 +404,25 @@ public class IssuesPanelTest
         assertEquals(53, window.panel.getSelectedIssue().issue().line());
     }
 
+    /** On macOS the event of a row that was selected while the rows were replaced comes after the update. */
+    @Test
+    public void aLateEventAboutAnotherRowDoesNotMoveTheSelection()
+    {
+        open(1200, 400, Samples.input());
+        List<MergedIssue> rest = Samples.orders().issues().subList(1, 4);
+        window.panel.setInput(Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(),
+            List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 3, rest), Samples.order()))));
+        MergedIssue neighbour = window.panel.getSelectedIssue();
+        assertEquals(53, neighbour.issue().line());
+
+        send(tree(), SWT.Selection, tree().getItem(0).getItem(2));
+        assertEquals(neighbour, window.panel.getSelectedIssue());
+        send(tree(), SWT.Selection, null);
+        assertEquals(neighbour, window.panel.getSelectedIssue());
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        assertEquals(neighbour, window.panel.getSelectedIssue());
+    }
+
     @Test
     public void theSelectedIssueIsScrolledIntoViewAfterRegrouping()
     {
@@ -398,6 +442,26 @@ public class IssuesPanelTest
         assertTrue(window.panel.reveal(IssueKey.of(issue)));
         assertEquals(issue, window.panel.getSelectedIssue());
         assertEquals(IssuesTab.WHOLE_PROJECT, window.panel.getChoices().tab());
+    }
+
+    @Test
+    public void aRevealedIssueIsNotHiddenByTheDetails()
+    {
+        open(590, 380, Samples.input());
+        button("Подробности замечания").press();
+        assertFalse(tree().isVisible());
+        MergedIssue issue = Samples.orders().issues().get(1);
+        assertTrue(window.panel.reveal(IssueKey.of(issue)));
+        assertTrue(tree().isVisible());
+        assertEquals(issue, window.panel.getSelectedIssue());
+    }
+
+    @Test
+    public void theTooltipOfTheBranchTellsWhyItIsShown()
+    {
+        open(330, 400, Samples.input().withScopeNote("Показаны замечания ветки main"));
+        assertTrue(buttons(window.panel).stream().map(Control::getToolTipText).filter(Objects::nonNull)
+            .anyMatch(text -> text.endsWith("Остатки по складам\nПоказаны замечания ветки main.")));
     }
 
     @Test

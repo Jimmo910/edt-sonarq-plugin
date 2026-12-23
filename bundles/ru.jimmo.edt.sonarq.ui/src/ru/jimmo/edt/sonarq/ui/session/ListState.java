@@ -11,6 +11,7 @@ import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.FailureNote;
+import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 
 /**
  * The state of the list of issues of the server. How complete it is and when it was loaded tells
@@ -50,8 +51,10 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
      * @param loaded the number of issues loaded so far
      * @param total the number of issues the server has, {@code 0} as long as it is not known
      * @param installing whether the check of the whole project still waits for the download of the engine
+     * @param scope the branch or the merge request being loaded when the shown list is that of another one, or
+     *     {@code null}
      */
-    public record Progress(int loaded, int total, boolean installing)
+    public record Progress(int loaded, int total, boolean installing, ScopeChoice scope)
     {
         /**
          * The progress of a load, or of a check that has its engine.
@@ -61,7 +64,7 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
          */
         public Progress(int loaded, int total)
         {
-            this(loaded, total, false);
+            this(loaded, total, false, null);
         }
     }
 
@@ -99,12 +102,18 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
 
     ListState loading(int loaded, int total)
     {
-        return new ListState(kind, new Progress(loaded, total), failure, subject, detail, false, uncovered);
+        return loading(loaded, total, null);
+    }
+
+    ListState loading(int loaded, int total, ScopeChoice scope)
+    {
+        return new ListState(kind, new Progress(loaded, total, false, scope), failure, subject, detail, false,
+            uncovered);
     }
 
     ListState installing()
     {
-        return new ListState(kind, new Progress(0, 0, true), failure, subject, detail, false, uncovered);
+        return new ListState(kind, new Progress(0, 0, true, null), failure, subject, detail, false, uncovered);
     }
 
     ListState idle()

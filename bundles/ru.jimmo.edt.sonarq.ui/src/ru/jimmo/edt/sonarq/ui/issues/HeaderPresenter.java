@@ -42,8 +42,9 @@ final class HeaderPresenter
         String action = input.progress() != null ? IssuesMessages.Action_Cancel
             : input.withoutServer() ? IssuesMessages.Action_CheckProject : IssuesMessages.Action_Refresh;
         return new HeaderModel(input.project() != null ? input.project() : EMPTY,
-            scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null, state.dot,
-            state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
+            scope != null ? scope.label() : null, scope != null ? scope.shortLabel() : null,
+            scope != null ? (scope.label() + '\n' + PagePresenter.sentence(input.scopeNote())).strip() : EMPTY,
+            state.dot, state.text, state.brief, hint.replaceAll("\n+", "\n").strip(), //$NON-NLS-1$ //$NON-NLS-2$
             action, input.progress() != null, input.progress() != null && input.progress().stopping());
     }
 
@@ -115,11 +116,26 @@ final class HeaderPresenter
 
     private static State loading(RefreshProgress progress)
     {
+        if (progress.scope() != null)
+        {
+            return loadingOther(progress.scope(), progress);
+        }
         return progress.total() <= 0
             ? new State(Dot.BUSY, IssuesMessages.State_Loading, IssuesMessages.State_Loading)
             : new State(Dot.BUSY,
                 IssuesMessages.format(IssuesMessages.State_LoadingOf, progress.loaded(), progress.total()),
                 IssuesMessages.format(IssuesMessages.State_LoadingShort, progress.loaded(), progress.total()));
+    }
+
+    /** Another branch or merge request than the shown one is being loaded. */
+    private static State loadingOther(ScopeOption scope, RefreshProgress progress)
+    {
+        boolean request = scope.mergeRequest() != null;
+        String text = request ? IssuesMessages.format(IssuesMessages.State_LoadingRequest, scope.mergeRequest())
+            : IssuesMessages.format(IssuesMessages.State_LoadingBranch, scope.name());
+        return new State(Dot.BUSY, progress.total() <= 0 ? text
+            : IssuesMessages.format(IssuesMessages.State_LoadingScopeOf, text, progress.loaded(), progress.total()),
+            request ? text : IssuesMessages.State_LoadingBranchShort);
     }
 
     private State withoutServer(ViewInput input)

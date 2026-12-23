@@ -108,6 +108,12 @@ final class IssueTable
     /** One object, so that starting its timer again replaces the earlier start. */
     private final Runnable resizeSettled = this::fitColumns;
 
+    /**
+     * Whether the columns have to be fitted once more when the changed rows are painted. A vertical scroll bar that
+     * comes or goes with the rows takes its room from them, and on macOS nobody tells it: there is no resize event.
+     */
+    private boolean fitWanted;
+
     /** The plan the texts of the rows were cut for at last, {@code null} before the first one. */
     private ColumnPlan filledPlan;
 
@@ -143,8 +149,9 @@ final class IssueTable
         tree.addListener(SWT.MeasureItem, event -> event.height = Math.max(event.height, rowHeight(event.gc)));
         tree.addListener(SWT.EraseItem, this::erase);
         tree.addListener(SWT.PaintItem, this::paint);
+        tree.addListener(SWT.Paint, _ -> fitAfterPaint());
         tree.addListener(SWT.Resize, _ -> resized());
-        tree.addListener(SWT.Selection, event -> userSelected((TreeItem)event.item));
+        tree.addListener(SWT.Selection, event -> selectionReported((TreeItem)event.item));
         tree.addListener(SWT.DefaultSelection, event -> activate((TreeItem)event.item));
         tree.addListener(SWT.Expand, event -> expansionChanged((TreeItem)event.item, true));
         tree.addListener(SWT.Collapse, event -> expansionChanged((TreeItem)event.item, false));
@@ -202,6 +209,7 @@ final class IssueTable
         boolean firstRows = list.groups().isEmpty();
         boolean columnsChanged = newList.grouping() != list.grouping();
         list = newList;
+        fitWanted = true;
         tree.setRedraw(false);
         try
         {
@@ -651,6 +659,16 @@ final class IssueTable
         }
     }
 
+    /** Only now the toolkit has placed the scroll bars. One change of the rows leads to one fit, so this ends. */
+    private void fitAfterPaint()
+    {
+        if (fitWanted)
+        {
+            fitWanted = false;
+            tree.getDisplay().asyncExec(this::fitColumns);
+        }
+    }
+
     private void fitColumns()
     {
         if (tree.isDisposed())
@@ -720,6 +738,19 @@ final class IssueTable
             RULE_COLUMN);
     }
 
+    /**
+     * On macOS the tree also reports rows that were selected for a moment while {@link #show} replaced them, and the
+     * event comes only after that. So it counts only when its row is still the selected one.
+     */
+    private void selectionReported(TreeItem item)
+    {
+        TreeItem[] selection = tree.getSelection();
+        if (item == (selection.length > 0 ? selection[0] : null))
+        {
+            userSelected(item);
+        }
+    }
+
     private void userSelected(TreeItem item)
     {
         selected = item != null ? issue(item) : null;
@@ -752,6 +783,7 @@ final class IssueTable
         {
             int index = tree.indexOf(item);
             list = list.withExpansion(index, expanded);
+            fitWanted = true;
             handler.expansionChanged(group.key(), expanded);
             if (!expanded && selectedPosition != null && selectedPosition.group() == index)
             {

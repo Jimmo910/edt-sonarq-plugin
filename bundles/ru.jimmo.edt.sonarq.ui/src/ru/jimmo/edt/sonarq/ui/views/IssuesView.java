@@ -562,8 +562,18 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
             if (issue.id().value().equals(reveal.key()) && panel.reveal(IssueKey.of(issue)))
             {
                 reveal = null;
+                focusList();
                 return;
             }
+        }
+    }
+
+    /** The view got the focus before it had the list, but the user may be typing somewhere else by now. */
+    private void focusList()
+    {
+        if (getSite().getPage().getActivePart() == this)
+        {
+            panel.setFocus();
         }
     }
 

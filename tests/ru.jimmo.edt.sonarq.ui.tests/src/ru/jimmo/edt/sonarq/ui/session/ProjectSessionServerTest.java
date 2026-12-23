@@ -14,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.After;
 import org.junit.Before;
@@ -367,6 +368,28 @@ public class ProjectSessionServerTest
             published.stream().distinct().filter(text -> !text.equals("main a2")).toList());
         assertEquals("next n3", published.getLast());
         assertEquals("next", kit.session.state().scope().choice().value());
+    }
+
+    @Test
+    public void theLoadingOfAnotherBranchNamesIt()
+    {
+        chooseNext();
+        List<ScopeChoice> loading = new ArrayList<>();
+        kit.session.addListener((state, issues) ->
+        {
+            if (state.list().isLoading())
+            {
+                loading.add(state.list().progress().scope());
+            }
+        });
+        kit.scheduler.run();
+        assertEquals(List.of(new ScopeChoice(ScopeChoice.Kind.BRANCH, "next")), loading.stream().distinct().toList());
+
+        loading.clear();
+        kit.session.refresh();
+        kit.scheduler.run();
+        assertFalse(loading.isEmpty());
+        assertTrue("a refresh of the shown branch", loading.stream().allMatch(Objects::isNull));
     }
 
     @Test

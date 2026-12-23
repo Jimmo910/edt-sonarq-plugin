@@ -103,7 +103,19 @@ public final class SessionViewMapper
             return RefreshProgress.preparing(installing(engine));
         }
         return list.stopping() ? RefreshProgress.STOPPING
-            : new RefreshProgress(list.progress().loaded(), list.progress().total());
+            : new RefreshProgress(list.progress().loaded(), list.progress().total(), false, null,
+                option(list.progress().scope()));
+    }
+
+    private static ScopeOption option(ScopeChoice choice)
+    {
+        if (choice == null)
+        {
+            return null;
+        }
+        String name = choice.value();
+        return choice.kind() == ScopeChoice.Kind.BRANCH ? ScopeOption.branch(BRANCH + name, name)
+            : ScopeOption.mergeRequest(MERGE_REQUEST + name, name, name);
     }
 
     private static ViewInput withChanges(ViewInput input, ChangesState changes)
@@ -141,6 +153,12 @@ public final class SessionViewMapper
 
     private static ConnectionStatus notFound(BindingState binding)
     {
+        if (binding.failure() == FailureKind.NOT_FOUND && binding.proposal() != null)
+        {
+            // The search got its answer from this address, so it is the key the user chose that is wrong.
+            return ConnectionStatus.failed(ConnectionStatus.Kind.MISSING,
+                ServerFailureMessages.headline(FailureKind.NOT_FOUND, binding.subject()));
+        }
         if (binding.failure() != null)
         {
             return failed(binding.failure(), binding.subject());
