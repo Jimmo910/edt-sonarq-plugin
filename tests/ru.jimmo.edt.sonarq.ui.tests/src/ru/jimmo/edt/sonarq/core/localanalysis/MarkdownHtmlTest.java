@@ -136,6 +136,26 @@ public class MarkdownHtmlTest
     }
 
     @Test
+    public void plusMarkerListItemsAreRendered()
+    {
+        assertEquals("<ul><li>first</li><li>second</li></ul>", MarkdownHtml.toHtml("+ first\n+ second"));
+    }
+
+    @Test
+    public void nestedPlusMarkerListItemsAreRendered()
+    {
+        assertEquals("<ul><li>first</li><li>inner</li><li>second</li></ul>",
+            MarkdownHtml.toHtml("+ first\n  + inner\n+ second"));
+    }
+
+    @Test
+    public void plusInsideTextAndCodeStays()
+    {
+        assertEquals("<p>a + b, <code>+ c</code> and +1</p>", MarkdownHtml.toHtml("a + b, `+ c` and +1"));
+        assertEquals("<pre><code>+ d</code></pre>", MarkdownHtml.toHtml("```\n+ d\n```"));
+    }
+
+    @Test
     public void nullInputYieldsEmptyString()
     {
         assertEquals("", MarkdownHtml.toHtml(null));
