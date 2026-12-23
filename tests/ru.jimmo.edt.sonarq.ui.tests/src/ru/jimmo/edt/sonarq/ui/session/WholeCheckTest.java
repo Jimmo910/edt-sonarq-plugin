@@ -348,7 +348,7 @@ public class WholeCheckTest
             told.add(progress());
         });
         check();
-        assertEquals(List.of(new ListState.Progress(0, 0), checking(665, CheckStage.analyzing(0)),
+        assertEquals(List.of(new ListState.Progress(0, 0), checking(665, CheckStage.analyzing(1)),
             checking(2180, CheckStage.LAST_FILES), new ListState.Progress(0, 0, false, null, CheckStage.LISTING)),
             told);
         assertNull(kit.session.state().list().progress());
@@ -412,7 +412,7 @@ public class WholeCheckTest
         kit.host.duringCheck.set(() ->
         {
             tell(665, 25, 57);
-            assertEquals(checking(665, CheckStage.analyzing(0)), progress());
+            assertEquals(checking(665, CheckStage.analyzing(1)), progress());
             assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
         });
         check();

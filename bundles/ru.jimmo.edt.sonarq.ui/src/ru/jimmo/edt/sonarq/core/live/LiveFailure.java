@@ -6,7 +6,6 @@
 
 package ru.jimmo.edt.sonarq.core.live;
 
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
@@ -51,13 +50,6 @@ public record LiveFailure(Reason reason, Integer exitCode, String detail)
     private static final int HEAD_CHARS = 1000;
     private static final int TAIL_CHARS = 3000;
 
-    /**
-     * What a Java process prints about the options it takes from its environment, normally "Picked up NAME: VALUE".
-     * They may hold a proxy password. The first name also matches as the end of JDK_JAVA_OPTIONS.
-     */
-    private static final Pattern OPTIONS_ECHO =
-        Pattern.compile("^Picked up |_JAVA_OPTIONS|JAVA_TOOL_OPTIONS"); //$NON-NLS-1$
-
     /** Cleans the detail. */
     public LiveFailure
     {
@@ -74,7 +66,7 @@ public record LiveFailure(Reason reason, Integer exitCode, String detail)
     {
         // Shortened at the ends of lines first: a value without its name would not be recognised as a secret.
         String lines = text.substring(0, Math.min(text.length(), MAX_INPUT_CHARS)).lines()
-            .filter(line -> !OPTIONS_ECHO.matcher(line).find())
+            .filter(line -> !SecretScrubber.isOptionsEcho(line))
             .map(line -> line.substring(0, Math.min(line.length(), MAX_LINE_CHARS)))
             .collect(Collectors.joining("\n")); //$NON-NLS-1$
         String scrubbed = SecretScrubber.scrub(lines);

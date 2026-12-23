@@ -12,8 +12,8 @@ import java.util.Objects;
  * What a check of the whole project does, once its engine told about the files.
  *
  * @param kind the stage, not {@code null}
- * @param minutes the rounded remaining time while the files are analysed: {@code 0} for less than a minute,
- *     {@link #OVER_AN_HOUR}, or {@link #UNKNOWN} when it cannot be told
+ * @param minutes the rounded remaining time while the files are analysed, {@link #OVER_AN_HOUR}, or
+ *     {@link #UNKNOWN} when it cannot be told
  */
 public record CheckStage(Kind kind, int minutes)
 {

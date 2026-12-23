@@ -1094,8 +1094,7 @@ public class IssuesPresenterTest
         String checked = "Проверено 665 из 2184 модулей";
         String brief = "665 из 2184";
         assertProgress(checked, brief, 665, CheckStage.analyzing(CheckStage.UNKNOWN));
-        assertProgress(checked + ", осталось меньше минуты", brief, 665, CheckStage.analyzing(0));
-        assertProgress(checked + ", осталось около 1 минуты", brief, 665, CheckStage.analyzing(1));
+        assertProgress(checked + ", осталось около минуты", brief, 665, CheckStage.analyzing(1));
         assertProgress(checked + ", осталось около 5 минут", brief, 665, CheckStage.analyzing(5));
         assertProgress(checked + ", осталось больше часа", brief, 665, CheckStage.analyzing(CheckStage.OVER_AN_HOUR));
         assertProgress("Проверяем последние модули, готово 2180 из 2184", "2180 из 2184", 2180,
@@ -1119,7 +1118,7 @@ public class IssuesPresenterTest
     {
         for (ViewInput input : List.of(Samples.input(), empty()))
         {
-            ViewModel first = mine(checking(input, 665, CheckStage.analyzing(0)));
+            ViewModel first = mine(checking(input, 665, CheckStage.analyzing(1)));
             ViewInput later = checking(input, 2180, CheckStage.LAST_FILES);
             assertEquals(mine(later), presenter.withProgress(first, later));
         }

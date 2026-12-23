@@ -56,6 +56,10 @@ public final class StageEstimate
         {
             follow(progress);
         }
+        else
+        {
+            shown = CheckStage.UNKNOWN;
+        }
         return CheckStage.analyzing(shown);
     }
 
@@ -64,7 +68,7 @@ public final class StageEstimate
     {
         int minutes = rounded(progress.remaining());
         boolean less = minutes < shown && progress.elapsed() - shownAt >= HOLD;
-        boolean more = minutes > shown && progress.remaining() > Math.max(1, shown) * 75L + 30;
+        boolean more = minutes > shown && progress.remaining() > shown * 75L + 20;
         if (shown == CheckStage.UNKNOWN || less || more)
         {
             shown = minutes;
@@ -72,14 +76,13 @@ public final class StageEstimate
         }
     }
 
-    /** Up to ten minutes exact to the minute, then to five minutes. */
+    /**
+     * Up to ten minutes exact to the minute, then to five minutes. Never less than a minute: single files decide about
+     * the end.
+     */
     private static int rounded(long seconds)
     {
-        if (seconds < 60)
-        {
-            return 0;
-        }
-        long minutes = Math.round(seconds / 60.0);
+        long minutes = Math.max(1, Math.round(seconds / 60.0));
         long steps = minutes <= 10 ? minutes : Math.round(seconds / 300.0) * 5;
         return steps > 60 ? CheckStage.OVER_AN_HOUR : (int)steps;
     }

@@ -50,14 +50,13 @@ public class EngineOutputTest
     }
 
     @Test
-    public void onlyTheLastProgressGoesToTheLogHoweverTheOutputIsCut() throws IOException
+    public void theProgressIsTakenOutHoweverTheOutputIsCut() throws IOException
     {
         String output = "Читаем метаданные\r\n\n" + FIRST + '\r' + SECOND + "\r2026 INFO Отчёт сохранён\n" + LAST
             + "\r\n\r" + LAST + "\r\n";
         for (int size = 1; size <= 200; size++)
         {
-            assertEquals("Читаем метаданные\r\n\n2026 INFO Отчёт сохранён\n\n\r\n\n" + LAST.strip() + '\n',
-                logOf(output, size));
+            assertEquals("Читаем метаданные\r\n\n2026 INFO Отчёт сохранён\n\n\r\n", logOf(output, size));
             assertEquals(List.of(3, 665, 2184, 2184), seen);
         }
     }
@@ -84,7 +83,7 @@ public class EngineOutputTest
     @Test
     public void aProgressWithoutItsEndIsReadWhenTheOutputEnds() throws IOException
     {
-        assertEquals('\n' + SECOND.strip() + '\n', logOf(SECOND, 8));
+        assertEquals("", logOf(SECOND, 8));
         assertEquals(List.of(665), seen);
     }
 

@@ -32,6 +32,8 @@ public final class IssuesPresenter
 {
     private static final String SPACE = " "; //$NON-NLS-1$
 
+    private final RuleTexts rules;
+
     private final IssueFormatter formatter;
 
     private final IssueGrouper grouper;
@@ -46,6 +48,7 @@ public final class IssuesPresenter
      */
     public IssuesPresenter(RuleTexts rules, Clock clock)
     {
+        this.rules = rules;
         formatter = new IssueFormatter(rules);
         grouper = new IssueGrouper(formatter);
         headers = new HeaderPresenter(new LoadTime(clock));
@@ -77,6 +80,14 @@ public final class IssuesPresenter
         return new ViewModel(header, headers.banner(input), tabs(input, choices.tab()), chips, list, status,
             brief.isEmpty() ? status : brief, (status + '\n' + coverage(input).hint()).strip(),
             pages.tabPage(input, choices, projection, list.shown()));
+    }
+
+    /**
+     * @return another object as soon as the names and descriptions of the rules have changed, never {@code null}
+     */
+    public Object rulesRevision()
+    {
+        return rules.revision();
     }
 
     /**

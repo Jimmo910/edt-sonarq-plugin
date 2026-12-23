@@ -45,7 +45,7 @@ final class CheckTexts
         return switch (minutes)
         {
             case CheckStage.UNKNOWN -> checked;
-            case 0 -> IssuesMessages.format(IssuesMessages.State_CheckedSoon, checked);
+            case 1 -> IssuesMessages.format(IssuesMessages.State_CheckedMinute, checked);
             case CheckStage.OVER_AN_HOUR -> IssuesMessages.format(IssuesMessages.State_CheckedLong, checked);
             default -> IssuesMessages.format(IssuesMessages.State_CheckedLeft, checked,
                 IssuesMessages.count(minutes, IssuesMessages.Plural_MinutesOf));

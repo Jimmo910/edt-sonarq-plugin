@@ -83,6 +83,9 @@ public final class IssuesPanel extends Composite
 
     private ViewModel model;
 
+    /** The rules the list was built with. */
+    private Object rules;
+
     private Consumer<ViewChoices> choicesListener = _ ->
     {
         // Nobody keeps them yet.
@@ -142,7 +145,7 @@ public final class IssuesPanel extends Composite
     {
         checkWidget();
         boolean otherProject = input.project() != null && !input.project().equals(newInput.project());
-        boolean onlyProgress = isOnlyProgress(input, newInput);
+        boolean onlyProgress = isOnlyProgress(input, newInput) && presenter.rulesRevision() == rules;
         input = newInput;
         if (onlyProgress)
         {
@@ -317,6 +320,7 @@ public final class IssuesPanel extends Composite
 
     private void render(IssueTable.Change change)
     {
+        rules = presenter.rulesRevision();
         model = presenter.present(input, choices);
         header.show(model.header(), input);
         header.setVisible(model.page() == null || model.page().withHeader());

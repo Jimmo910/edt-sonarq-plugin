@@ -284,8 +284,8 @@ public final class IssuesMessages extends NLS
     public static String State_CheckedLast;
     public static String State_CheckedLeft;
     public static String State_CheckedLong;
+    public static String State_CheckedMinute;
     public static String State_CheckedOf;
-    public static String State_CheckedSoon;
     public static String State_Checking;
     public static String State_From;
     public static String State_HotspotsPartial;

@@ -31,9 +31,6 @@ final class EngineOutput
     /** Whether the beginning of the present line is in the log already. */
     private boolean longLine;
 
-    /** The last line with the progress, or {@code null}. */
-    private String last;
-
     /**
      * @param log gets the output without the progress, not {@code null}
      * @param listener gets the progress, not {@code null}
@@ -71,7 +68,7 @@ final class EngineOutput
     }
 
     /**
-     * Writes what is left. The last progress goes to the log too: it tells how far a failed analysis came.
+     * Writes what is left.
      *
      * @throws IOException if the log cannot be written
      */
@@ -80,10 +77,6 @@ final class EngineOutput
         if (!takeProgress())
         {
             flushLine();
-        }
-        if (last != null)
-        {
-            log.write(('\n' + last + '\n').getBytes(StandardCharsets.UTF_8));
         }
         log.flush();
     }
@@ -100,14 +93,12 @@ final class EngineOutput
         {
             return false;
         }
-        String text = line.toString(StandardCharsets.UTF_8);
-        EngineProgress progress = EngineProgress.parse(text);
+        EngineProgress progress = EngineProgress.parse(line.toString(StandardCharsets.UTF_8));
         if (progress == null)
         {
             return false;
         }
         line.reset();
-        last = text.strip();
         try
         {
             listener.accept(progress);

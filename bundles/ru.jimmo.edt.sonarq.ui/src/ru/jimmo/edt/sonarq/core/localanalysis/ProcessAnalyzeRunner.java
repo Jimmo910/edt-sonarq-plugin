@@ -20,6 +20,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -28,6 +29,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.osgi.util.NLS;
 
 import ru.jimmo.edt.sonarq.core.analysis.Processes;
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 // Layering compromise, as in LocalIssueProvider: this "core" package has no NLS facility of its own, but the
 // whole analysis-failure message below (its out-of-memory hint, its exit-code headline and the pointer to the
 // full log) is shown to the user on the view's status line and in the details dialog, so it borrows the UI
@@ -139,7 +141,16 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
 
         Process process = start(builder, serverExecutable);
         RunningEngines.add(serverExecutable, process);
-        Thread pump = new Thread(() -> pumpToFile(process, logFile, listenerOf(monitor)), PUMP_THREAD_NAME);
+        AtomicReference<EngineProgress> last = new AtomicReference<>();
+        Consumer<EngineProgress> listener = progress ->
+        {
+            last.set(progress);
+            if (monitor instanceof AnalysisProgress follower)
+            {
+                follower.analyzed(progress);
+            }
+        };
+        Thread pump = new Thread(() -> pumpToFile(process, logFile, listener), PUMP_THREAD_NAME);
         pump.setDaemon(true);
         pump.start();
 
@@ -167,7 +178,7 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
         int exit = process.exitValue();
         if (exit != 0)
         {
-            throw new IOException(failureMessage(exit, logFile, logContainsOutOfMemory(logFile)));
+            throw new IOException(failureMessage(exit, logFile, logContainsOutOfMemory(logFile), last.get()));
         }
         return outputDir.resolve(SARIF_FILE_NAME);
     }
@@ -202,13 +213,16 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
      * @param logFile the merged output log file, not {@code null}
      * @param outOfMemory {@code true} when the log mentions an {@code OutOfMemoryError}, which prepends the
      *     actionable heap hint
+     * @param last the last progress, which is not in the log, or {@code null} when there was none
      * @return the failure message, never {@code null}
      */
-    static String failureMessage(int exit, Path logFile, boolean outOfMemory)
+    static String failureMessage(int exit, Path logFile, boolean outOfMemory, EngineProgress last)
     {
         String hint = outOfMemory ? Messages.LocalAnalysis_OutOfMemory + System.lineSeparator() : EMPTY;
+        String checked = last == null ? EMPTY : NLS.bind(Messages.LocalAnalysis_Checked, Integer.valueOf(last.done()),
+            Integer.valueOf(last.total())) + System.lineSeparator();
         return hint + NLS.bind(Messages.LocalAnalysis_ExitCode, Integer.valueOf(exit)) + System.lineSeparator()
-            + NLS.bind(Messages.LocalAnalysis_FullLog, logFile.toAbsolutePath()) + System.lineSeparator()
+            + checked + NLS.bind(Messages.LocalAnalysis_FullLog, logFile.toAbsolutePath()) + System.lineSeparator()
             + tailLog(logFile);
     }
 
@@ -236,14 +250,6 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
             return xmxFlag;
         }
         return existing.strip() + ' ' + xmxFlag;
-    }
-
-    private static Consumer<EngineProgress> listenerOf(IProgressMonitor monitor)
-    {
-        return monitor instanceof AnalysisProgress listener ? listener::analyzed : _ ->
-        {
-            // Nobody has to know.
-        };
     }
 
     /**
@@ -352,17 +358,18 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
     }
 
     /**
-     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window. The progress says nothing about a
-     * failure and is left out.
+     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window that are not blank, without credentials:
+     * the text gets into messages and into the error log.
      *
      * @param tail the decoded tail window, not {@code null}
      * @return the last lines, joined with the platform line separator, never {@code null}
      */
     private static String lastLines(String tail)
     {
-        List<String> lines = tail.lines().filter(line -> EngineProgress.parse(line) == null).toList();
+        List<String> lines = tail.lines()
+            .filter(line -> !line.isBlank() && !SecretScrubber.isOptionsEcho(line)).toList();
         int from = Math.max(0, lines.size() - LOG_TAIL_LINES);
-        return String.join(System.lineSeparator(), lines.subList(from, lines.size()));
+        return SecretScrubber.scrub(String.join(System.lineSeparator(), lines.subList(from, lines.size())));
     }
 
     /**
