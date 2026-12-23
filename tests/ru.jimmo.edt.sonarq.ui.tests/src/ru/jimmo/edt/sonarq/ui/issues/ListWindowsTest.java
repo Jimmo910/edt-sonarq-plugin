@@ -120,33 +120,121 @@ public class ListWindowsTest
     public void aFarIssueGetsAWindowAroundIt()
     {
         ListWindows windows = new ListWindows(flat(50_000));
-        windows.reveal(new Position(0, 30_000));
+        windows.reveal(new Position(0, 30_000), null);
         assertEquals(new RowWindow(29_500, 30_500, 50_000), windows.root());
-        windows.reveal(new Position(0, 49_999));
+        windows.reveal(new Position(0, 49_999), null);
         assertEquals(new RowWindow(49_000, 50_000, 50_000), windows.root());
-        windows.reveal(new Position(0, 48_950));
+        windows.reveal(new Position(0, 48_950), null);
         assertEquals("a near one makes the window longer", new RowWindow(48_850, 50_000, 50_000), windows.root());
+    }
+
+    /** The most rows there can be: the groups, two rows for their rest, and everything below the groups. */
+    private static void checkRows(ListWindows windows)
+    {
+        assertTrue("" + windows.rows(), windows.rows() <= RowWindow.PAGE + 2 + ListWindows.ROWS);
     }
 
     @Test
     public void theRowsOfManyLargeGroupsStayFew()
     {
-        IssueList list = grouped(sizes(100, 700));
-        ListWindows windows = new ListWindows(list);
+        ListWindows windows = new ListWindows(grouped(sizes(100, -700)));
         assertFalse(windows.complete());
-        assertNull("a folded group", windows.group(0));
-        for (int i = 0; i < 5; i++)
+        assertNull("not open yet", windows.group(0));
+        for (int i = 0; i < 100; i++)
         {
             windows.open(i);
         }
+        checkRows(windows);
         assertEquals(700, windows.group(0).rows());
         assertEquals(700, windows.group(1).rows());
-        assertEquals(500, windows.group(2).size());
-        assertEquals(ListWindows.LEAST, windows.group(3).size());
-        windows.close(0);
-        assertNull(windows.group(0));
-        windows.open(5);
-        assertEquals("the room of a folded group is free again", 500, windows.group(5).size());
+        assertEquals(RowWindow.none(700), windows.group(50));
+        assertEquals("only the row that shows more", RowWindow.LATER, windows.group(50).at(0));
+
+        assertEquals(0, windows.page(50, true));
+        assertTrue("" + windows.group(50), windows.group(50).size() >= 500);
+        assertEquals("the farthest group lost its rows", RowWindow.none(700), windows.group(0));
+        checkRows(windows);
+
+        int[] sizes = sizes(100, -700);
+        sizes[50] = 700;
+        windows.closeFolded(grouped(sizes));
+        assertNull(windows.group(50));
+    }
+
+    @Test
+    public void fiveHundredExpandedGroupsStayWithinTheLimit()
+    {
+        IssueList list = grouped(sizes(500, -100));
+        ListWindows windows = new ListWindows(list);
+        for (int i = 0; i < 500; i++)
+        {
+            windows.open(i);
+        }
+        checkRows(windows);
+        for (int i = 0; i < 500; i += 7)
+        {
+            windows.page(i, true);
+            checkRows(windows);
+            windows.reveal(new Position(i, 99), new Position(499 - i, 50));
+            checkRows(windows);
+            assertTrue(windows.contains(new Position(i, 99)));
+            assertTrue(windows.contains(new Position(499 - i, 50)));
+            windows = windows.following(list);
+            checkRows(windows);
+            assertTrue(windows.contains(new Position(i, 99)));
+        }
+    }
+
+    @Test
+    public void aThousandExpandedGroupsLeaveRoomForAWantedIssue()
+    {
+        ListWindows windows = new ListWindows(grouped(sizes(3000, -3)));
+        for (int i = 0; i < 1000; i++)
+        {
+            windows.open(i);
+        }
+        checkRows(windows);
+        windows.reveal(new Position(999, 2), new Position(2, 1));
+        assertTrue(windows.contains(new Position(999, 2)));
+        assertTrue(windows.contains(new Position(2, 1)));
+        checkRows(windows);
+    }
+
+    @Test
+    public void theTopRowAndTheSelectionShareAWindowWhenTheyFit()
+    {
+        ListWindows windows = new ListWindows(flat(50_000));
+        windows.page(-1, true);
+        assertEquals(new RowWindow(0, 2000, 50_000), windows.root());
+        ListWindows next = windows.following(flat(50_060));
+        next.reveal(new Position(0, 2010), new Position(0, 60));
+        assertTrue(next.contains(new Position(0, 2010)));
+        assertTrue(next.contains(new Position(0, 60)));
+        assertTrue(next.root().size() <= ListWindows.ROWS);
+
+        next.reveal(new Position(0, 9000), new Position(0, 60));
+        assertTrue("the first one wins", next.contains(new Position(0, 9000)));
+        assertFalse(next.contains(new Position(0, 60)));
+
+        ListWindows groups = new ListWindows(grouped(50_000, 10));
+        groups.reveal(new Position(0, 7000), new Position(0, 5100));
+        assertTrue(groups.contains(new Position(0, 7000)));
+        assertTrue(groups.contains(new Position(0, 5100)));
+        checkRows(groups);
+    }
+
+    @Test
+    public void twoLargeGroupsKeepTheirAnchors()
+    {
+        ListWindows windows = new ListWindows(grouped(-5000, -5000, -5000));
+        windows.open(2);
+        windows.open(0);
+        Position top = new Position(0, 4000);
+        Position selection = new Position(1, 3000);
+        windows.reveal(top, selection);
+        assertTrue(windows.contains(top));
+        assertTrue(windows.contains(selection));
+        checkRows(windows);
     }
 
     @Test
@@ -157,7 +245,7 @@ public class ListWindowsTest
         windows.open(7);
         Position far = new Position(7000, 2);
         assertFalse(windows.contains(far));
-        windows.reveal(far);
+        windows.reveal(far, null);
         assertTrue(windows.contains(far));
         assertEquals(new RowWindow(6500, 7500, 10_000), windows.root());
         assertNull("its group has no row any more", windows.group(7));
@@ -172,7 +260,7 @@ public class ListWindowsTest
     public void newDataKeepsTheWindows()
     {
         ListWindows windows = new ListWindows(grouped(4000, -5000, -30, 40));
-        windows.reveal(new Position(1, 3000));
+        windows.reveal(new Position(1, 3000), null);
         windows.open(2);
         RowWindow before = windows.group(1);
 

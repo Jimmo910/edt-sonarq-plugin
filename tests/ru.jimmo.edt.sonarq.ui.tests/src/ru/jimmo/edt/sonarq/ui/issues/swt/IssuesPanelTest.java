@@ -618,6 +618,13 @@ public class IssuesPanelTest
         tree().setSelection(later);
         send(tree(), SWT.Selection, later);
         assertNull("this row is not an issue", window.panel.getSelectedIssue());
+        window.panel.setInput(large.withSnapshot(Samples.large(49_980)));
+        window.settle();
+        later = tree().getSelection()[0];
+        assertTrue(later.getText(), later.getText().startsWith("Показать следующие"));
+        assertNull("an update does not select an issue instead", window.panel.getSelectedIssue());
+        all = window.panel.model().list().groups().getFirst().issues();
+        last = all.indexOf(issueAbove(later));
         send(tree(), SWT.DefaultSelection, later);
         window.settle();
         assertEquals(all.get(last + 1), window.panel.getSelectedIssue());
@@ -631,6 +638,63 @@ public class IssuesPanelTest
         send(tree(), SWT.DefaultSelection, earlier);
         window.settle();
         assertTrue(all.indexOf(window.panel.getSelectedIssue()) < last);
+    }
+
+    @Test
+    public void aLaterChoiceCancelsARequestToShowMore()
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        open(1200, 400, Samples.input().withSnapshot(Samples.large(50_000)));
+        window.panel.setChoices(whole.withGrouping(Grouping.NONE));
+        window.settle();
+        List<MergedIssue> all = window.panel.model().list().groups().getFirst().issues();
+        assertTrue(window.panel.reveal(IssueKey.of(all.get(5000))));
+        window.settle();
+        send(tree(), SWT.DefaultSelection, tree().getItem(1001));
+        assertTrue(window.panel.reveal(IssueKey.of(all.get(30_000))));
+        window.settle();
+        assertEquals(all.get(30_000), window.panel.getSelectedIssue());
+        assertEquals(1002, tree().getItemCount());
+    }
+
+    @Test
+    public void manyExpandedModulesHaveAFixedNumberOfRows()
+    {
+        open(1200, 400, Samples.input());
+        ViewInput large = Samples.input().withSnapshot(Samples.large(50_000, 100));
+        window.panel.setInput(large);
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        ViewChoices expanded = window.panel.getChoices();
+        for (IssueGroup group : window.panel.model().list().groups())
+        {
+            expanded = expanded.withExpansion(group.key(), true);
+        }
+        window.panel.setChoices(expanded);
+        window.settle();
+        checkRows();
+        TreeItem last = tree().getItem(499);
+        assertEquals(1, last.getItemCount());
+        tree().showItem(last.getItem(0));
+        window.settle();
+        send(tree(), SWT.DefaultSelection, last.getItem(0));
+        window.settle();
+        assertEquals(window.panel.model().list().groups().getLast().issues().getFirst(),
+            window.panel.getSelectedIssue());
+        assertEquals(100, last.getItemCount());
+        checkRows();
+        window.panel.setInput(large.withSnapshot(Samples.large(49_900, 100)));
+        window.settle();
+        checkRows();
+    }
+
+    private void checkRows()
+    {
+        int rows = tree().getItemCount();
+        for (TreeItem group : tree().getItems())
+        {
+            rows += group.getItemCount();
+        }
+        assertTrue("" + rows, rows <= 3002);
     }
 
     /** The issue of the row before a row, found by selecting it. */

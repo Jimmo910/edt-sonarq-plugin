@@ -25,7 +25,7 @@ public record RowWindow(int start, int end, int count)
     /** The most elements a window begins with, unless all of them have room. */
     static final int PAGE = 1000;
 
-    /** The elements around a wanted one that a window grows by. */
+    /** The most elements a window grows by beyond a wanted one. */
     private static final int MARGIN = 100;
 
     /** All elements. */
@@ -34,9 +34,15 @@ public record RowWindow(int start, int end, int count)
         return new RowWindow(0, count, count);
     }
 
+    /** Only the row that stands for the rest. */
+    static RowWindow none(int count)
+    {
+        return new RowWindow(0, 0, count);
+    }
+
     /**
      * @param count the number of elements
-     * @param room the most elements that may get rows, positive
+     * @param room the most elements that may get rows
      * @return the beginning of the list, or the whole list when there is room for it
      */
     static RowWindow first(int count, int room)
@@ -47,30 +53,68 @@ public record RowWindow(int start, int end, int count)
     /** The surroundings of an element, or the whole list when there is room for it. */
     static RowWindow around(int element, int count, int room)
     {
+        return around(element, element, count, room);
+    }
+
+    private static RowWindow around(int first, int last, int count, int room)
+    {
         if (count <= room)
         {
             return whole(count);
         }
-        int size = Math.min(PAGE, room);
-        int start = Math.clamp(element - size / 2L, 0, count - size);
-        return new RowWindow(start, start + size, count);
+        if (room <= 0)
+        {
+            return none(count);
+        }
+        int span = last - first + 1;
+        int size = Math.min(room, Math.max(PAGE, span));
+        int from = Math.clamp(first - (size - span + 1) / 2L, 0, count - size);
+        return new RowWindow(from, from + size, count);
     }
 
     /** A window with an element: this one, this one made longer, or another one when there is no room for that. */
     RowWindow including(int element, int room)
     {
-        if (contains(element))
+        return including(element, element, room);
+    }
+
+    /** The same for two elements. The first one wins when there is no room for both and all between them. */
+    RowWindow including(int first, int second, int room)
+    {
+        if (contains(first) && contains(second))
         {
             return this;
         }
-        int from = Math.max(0, Math.min(start, element - MARGIN));
-        int to = Math.min(count, Math.max(end, element + 1 + MARGIN));
-        return to - from <= room ? new RowWindow(from, to, count) : around(element, count, room);
+        int low = Math.min(first, second);
+        int high = Math.max(first, second);
+        if (high - low >= room)
+        {
+            return first == second ? around(first, count, room) : including(first, room);
+        }
+        int from = Math.min(start, low);
+        int to = Math.max(end, high + 1);
+        if (size() == 0 || to - from > room)
+        {
+            return around(low, high, count, room);
+        }
+        if (from < start)
+        {
+            from = Math.max(0, from - Math.min(MARGIN, room - (to - from)));
+        }
+        if (to > end)
+        {
+            to = Math.min(count, to + Math.min(MARGIN, room - (to - from)));
+        }
+        return new RowWindow(from, to, count);
     }
 
     /** Shows more elements after the window; the first ones leave it when there is no room for all. */
     RowWindow later(int room)
     {
+        if (size() == 0)
+        {
+            return first(count, room);
+        }
         int to = Math.min(count, end + step(room));
         return new RowWindow(Math.max(start, to - room), to, count);
     }
@@ -91,6 +135,10 @@ public record RowWindow(int start, int end, int count)
     /** The same place after the number of elements changed. A window that reached the end still does if it can. */
     RowWindow resized(int newCount, int room)
     {
+        if (room <= 0)
+        {
+            return none(newCount);
+        }
         int added = end == count ? Math.max(0, newCount - count) : 0;
         int size = Math.min(room, end - start + added);
         int from = Math.min(start, Math.max(0, newCount - size));
@@ -126,11 +174,19 @@ public record RowWindow(int start, int end, int count)
     }
 
     /**
-     * @param element the index of an element
+     * @param element the index of an element, {@link #EARLIER} or {@link #LATER}
      * @return the index of its row, {@code -1} when it has none
      */
     public int row(int element)
     {
+        if (element == EARLIER)
+        {
+            return start > 0 ? 0 : -1;
+        }
+        if (element == LATER)
+        {
+            return end < count ? rows() - 1 : -1;
+        }
         return contains(element) ? element - start + before() : -1;
     }
 
@@ -150,7 +206,7 @@ public record RowWindow(int start, int end, int count)
 
     /**
      * @param element what {@link #at(int)} returned
-     * @return the element itself, or the one next to a row that stands for the rest
+     * @return the element itself, or the one next to a row that stands for the rest; negative when there is none
      */
     public int neighbour(int element)
     {
