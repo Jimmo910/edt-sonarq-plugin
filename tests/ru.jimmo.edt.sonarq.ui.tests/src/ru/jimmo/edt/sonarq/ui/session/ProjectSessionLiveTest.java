@@ -849,6 +849,10 @@ public class ProjectSessionLiveTest
         assertEquals(2, kit.engines.engines.size());
         kit.scheduler.advance(EngineControl.RESTART_PAUSE / 2);
         assertEquals("a common module counts", 3, kit.engines.engines.size());
+
+        kit.session.filesChanged(FileChanges.written("src/Configuration/Configuration.mdo"));
+        kit.scheduler.advance(EngineControl.RESTART_PAUSE);
+        assertEquals("so do the modes of the configuration", 4, kit.engines.engines.size());
         assertEquals(1, kit.engines.running());
     }
 

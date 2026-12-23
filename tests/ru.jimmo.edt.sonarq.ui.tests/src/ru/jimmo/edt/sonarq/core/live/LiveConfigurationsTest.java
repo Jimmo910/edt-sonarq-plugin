@@ -136,7 +136,15 @@ public class LiveConfigurationsTest
         LiveConfiguration configuration =
             LiveConfigurations.fromLocalSettings(Set.of("LineLength", "ParseError"), null, "en");
         JsonObject parameters = diagnostics(configuration).getAsJsonObject("parameters");
-        assertEquals("{\"LineLength\":false,\"MissingCommonModuleMethod\":false}", parameters.toString());
+        assertEquals("{\"LineLength\":false,\"MissingCommonModuleMethod\":false,"
+            + "\"MissingEventSubscriptionHandler\":false,\"QueryToMissingMetadata\":false,"
+            + "\"ScheduledJobHandler\":false,\"UnknownMember\":false,\"UnsafeFindByCode\":false,"
+            + "\"WrongHttpServiceHandler\":false,\"WrongWebServiceHandler\":false}", parameters.toString());
+        for (String rule : LiveConfigurations.ALWAYS_OFF)
+        {
+            assertFalse(rule + " would be wrong", configuration.evaluatedRules()
+                .contains(PREFIX + rule));
+        }
         assertFalse(configuration.evaluatedRules().contains(PREFIX + "LineLength"));
         assertTrue(configuration.evaluatedRules().contains(PREFIX + "EmptyCodeBlock"));
         assertTrue("switched off, but needed for the status",

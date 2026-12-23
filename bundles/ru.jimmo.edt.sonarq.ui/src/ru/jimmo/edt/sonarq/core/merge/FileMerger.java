@@ -283,7 +283,7 @@ public final class FileMerger
         }
         if (compared.stream().anyMatch(layer -> layer.comparison().wasThere(index)))
         {
-            // The server saw this code. Its silence means "resolved there" only if its lists are complete.
+            // The analysis saw this code. Its silence means "resolved" or "left out" only if its lists are complete.
             boolean complete = baseline != null && layers().allMatch(layer -> layer.layer().complete());
             return complete ? Novelty.KNOWN : Novelty.UNVERIFIED;
         }

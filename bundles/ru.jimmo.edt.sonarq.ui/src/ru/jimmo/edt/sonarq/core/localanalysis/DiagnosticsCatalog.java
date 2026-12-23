@@ -68,6 +68,17 @@ public final class DiagnosticsCatalog
     }
 
     /**
+     * What a file held at one moment.
+     *
+     * @param entries the entries, not {@code null}; empty when the file is absent or unreadable
+     * @param current whether the descriptions were made the way they are made now. An older catalogue can still be
+     *     shown
+     */
+    public record Kept(List<Entry> entries, boolean current)
+    {
+    }
+
+    /**
      * Builds the catalog entries from a parsed SARIF report's rule descriptions, sorted by key.
      *
      * @param report the parsed report, not {@code null}
@@ -121,22 +132,35 @@ public final class DiagnosticsCatalog
      */
     public static List<Entry> load(Path file)
     {
+        return read(file).entries();
+    }
+
+    /**
+     * Loads the entries like {@link #load(Path)} and tells how old they are.
+     *
+     * @param file the file to read, not {@code null}
+     * @return the content, never {@code null}
+     */
+    public static Kept read(Path file)
+    {
         try
         {
             String json = Files.readString(file, StandardCharsets.UTF_8);
             JsonArray array = JsonParser.parseString(json).getAsJsonArray();
             List<Entry> entries = new ArrayList<>();
+            boolean current = !array.isEmpty();
             for (JsonElement element : array)
             {
                 JsonObject object = element.getAsJsonObject();
                 entries.add(new Entry(asString(object, KEY_MEMBER), asString(object, NAME_MEMBER),
                     asString(object, DESCRIPTION_MEMBER)));
+                current &= String.valueOf(FORMAT).equals(asString(object, FORMAT_MEMBER));
             }
-            return entries;
+            return new Kept(entries, current);
         }
         catch (IOException | RuntimeException e)
         {
-            return List.of();
+            return new Kept(List.of(), false);
         }
     }
 
@@ -149,17 +173,7 @@ public final class DiagnosticsCatalog
      */
     public static boolean isCurrent(Path file)
     {
-        try
-        {
-            String json = Files.readString(file, StandardCharsets.UTF_8);
-            JsonElement format =
-                JsonParser.parseString(json).getAsJsonArray().get(0).getAsJsonObject().get(FORMAT_MEMBER);
-            return format != null && format.getAsInt() == FORMAT;
-        }
-        catch (IOException | RuntimeException e)
-        {
-            return false;
-        }
+        return read(file).current();
     }
 
     private static String asString(JsonObject object, String member)

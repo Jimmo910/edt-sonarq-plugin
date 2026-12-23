@@ -149,9 +149,21 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
         return byPath.getOrDefault(path, ListedIssues.EMPTY);
     }
 
-    boolean isComplete()
+    /**
+     * Tells whether an issue of the analysed text that this list lacks is no news: the analysis did not find it, or
+     * the user was told that it is left out.
+     *
+     * <p>That includes a list our own limit cut, for all severities. Those that fit are complete. Of the others it
+     * lacks some, but these are counted as left out; if opening an unchanged module brought them back, the numbers
+     * would grow with every module the user looks at. What appears in changed code is new either way. A list the
+     * server cut lacks nobody knows what, so there the issue is shown.
+     *
+     * @return {@code true} if such an issue is not to be shown
+     */
+    boolean accountsForAll()
     {
-        return issues.completeness() == Completeness.COMPLETE;
+        return issues.completeness() == Completeness.COMPLETE
+            || issues.completeness() == Completeness.TRUNCATED && issues.leftOut() != null;
     }
 
     LayerStatus status()

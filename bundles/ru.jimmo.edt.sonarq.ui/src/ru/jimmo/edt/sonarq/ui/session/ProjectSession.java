@@ -60,6 +60,8 @@ public final class ProjectSession
 
     private static final String COMMON_MODULES = "CommonModules/"; //$NON-NLS-1$
 
+    private static final String CONFIGURATION = "Configuration/Configuration.mdo"; //$NON-NLS-1$
+
     private final SessionHost host;
 
     private final SerialLane lane;
@@ -455,7 +457,8 @@ public final class ProjectSession
             boolean structure = changes.structure();
             if (structure || !metadata.isEmpty())
             {
-                engine.metadataChanged(structure || metadata.stream().anyMatch(path -> path.contains(COMMON_MODULES)));
+                engine.metadataChanged(structure || metadata.stream()
+                    .anyMatch(path -> path.contains(COMMON_MODULES) || path.endsWith(CONFIGURATION)));
             }
             if (active)
             {

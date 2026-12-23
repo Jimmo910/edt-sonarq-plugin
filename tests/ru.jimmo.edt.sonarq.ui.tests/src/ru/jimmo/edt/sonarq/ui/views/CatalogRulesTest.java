@@ -7,18 +7,25 @@
 package ru.jimmo.edt.sonarq.ui.views;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -31,11 +38,22 @@ public class CatalogRulesTest
     private static final List<DiagnosticsCatalog.Entry> FRESH =
         List.of(new DiagnosticsCatalog.Entry("Typo", "Typo", "new"));
 
+    private static final Instant CHECKED = Instant.parse("2026-12-23T10:00:00Z");
+
     private final AtomicBoolean installed = new AtomicBoolean(true);
 
     private final AtomicInteger fetched = new AtomicInteger();
 
     private final AtomicInteger changed = new AtomicInteger();
+
+    /** What the language server tells. */
+    private List<DiagnosticsCatalog.Entry> answer = FRESH;
+
+    /** What happens while the language server is being asked. */
+    private Runnable meanwhile = () ->
+    {
+        // Nothing in most tests.
+    };
 
     private Path folder;
 
@@ -48,7 +66,8 @@ public class CatalogRulesTest
         rules = new CatalogRules(folder, installed::get, _ ->
         {
             fetched.incrementAndGet();
-            return FRESH;
+            meanwhile.run();
+            return answer;
         });
     }
 
@@ -83,7 +102,7 @@ public class CatalogRulesTest
     @Test
     public void aCurrentCatalogueIsNotFetched() throws IOException
     {
-        DiagnosticsCatalog.save(folder.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME), FRESH);
+        keepFreshCatalogue();
         read(true);
         assertEquals("new", description());
         assertEquals(0, fetched.get());
@@ -95,6 +114,91 @@ public class CatalogRulesTest
         read(true);
         assertEquals("new", description());
         assertEquals(1, fetched.get());
+    }
+
+    /** The engine of the live analysis has not run yet, as in a new workspace. */
+    @Test
+    public void aCheckOfTheProjectBringsTheCatalogue() throws Exception
+    {
+        assertTrue("at the start there is none", load(false, null));
+        assertEquals(Optional.empty(), rules.find("Typo"));
+
+        keepFreshCatalogue();
+        assertFalse("nothing has happened", load(false, null));
+        assertTrue(load(false, CHECKED));
+        assertEquals("new", description());
+        assertEquals(1, changed.get());
+        assertEquals("nobody has to be asked", 0, fetched.get());
+        assertFalse("all is known", load(true, CHECKED.plusSeconds(60)));
+    }
+
+    @Test
+    public void nothingIsReadTwiceInVain() throws Exception
+    {
+        assertTrue(load(false, null));
+        assertTrue(load(false, CHECKED));
+        assertFalse("the same check", load(false, CHECKED));
+        assertTrue("the next check", load(false, CHECKED.plusSeconds(60)));
+        assertFalse("an earlier one, of another project", load(false, CHECKED));
+
+        installed.set(false);
+        assertTrue("an engine of the user", load(true, CHECKED));
+        assertFalse(load(true, CHECKED));
+        assertEquals(0, fetched.get());
+    }
+
+    @Test
+    public void anEngineThatTellsNothingIsAskedOnce() throws Exception
+    {
+        answer = List.of();
+        assertTrue(load(true, null));
+        assertFalse(load(true, null));
+        assertFalse(load(false, null));
+        assertFalse("another start of the engine", load(true, null));
+
+        keepFreshCatalogue();
+        assertTrue("a check may still bring it", load(true, CHECKED));
+        assertEquals("new", description());
+        assertEquals(1, fetched.get());
+    }
+
+    /** Nothing else has to happen in the view to see what the check has brought. */
+    @Test
+    public void aCheckThatEndsDuringAReadingIsNotMissed() throws Exception
+    {
+        answer = List.of();
+        meanwhile = () ->
+        {
+            try
+            {
+                keepFreshCatalogue();
+            }
+            catch (IOException e)
+            {
+                throw new UncheckedIOException(e);
+            }
+            assertNull("the job runs already", rules.load(true, CHECKED, changed::incrementAndGet));
+        };
+        assertTrue(load(true, null));
+        assertEquals("new", description());
+        assertEquals(1, changed.get());
+        assertEquals(1, fetched.get());
+    }
+
+    /** Tells whether there was something to do, and waits for it. */
+    private boolean load(boolean engineWorks, Instant checkedAt) throws InterruptedException
+    {
+        Job job = rules.load(engineWorks, checkedAt, changed::incrementAndGet);
+        if (job != null)
+        {
+            job.join();
+        }
+        return job != null;
+    }
+
+    private void keepFreshCatalogue() throws IOException
+    {
+        DiagnosticsCatalog.save(folder.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME), FRESH);
     }
 
     /** The catalogue as the earlier versions wrote it, without a format. */
