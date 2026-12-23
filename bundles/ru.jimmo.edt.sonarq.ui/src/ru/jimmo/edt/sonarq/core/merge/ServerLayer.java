@@ -16,8 +16,8 @@ import ru.jimmo.edt.sonarq.core.model.SonarIssue;
  *
  * @param listed the unresolved server issues of the file, with the lines of the text they were reported on, not
  *     {@code null}
- * @param complete whether the server list is known to be complete; the silence of an incomplete list proves
- *     nothing
+ * @param complete whether the list has every issue of the analysis, or whatever it lacks was left out knowingly; the
+ *     silence of any other list proves nothing
  * @param analysed the file at the analysed revision, not {@code null}
  */
 public record ServerLayer(ListedIssues listed, boolean complete, AnalysedFile analysed)

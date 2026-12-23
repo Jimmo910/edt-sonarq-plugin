@@ -252,6 +252,35 @@ public class ProjectIssuesTest
         assertTrue(status.lacks(SonarSeverity.MINOR));
     }
 
+    /** The user knows how many issues were left out; those of an unchanged module are no news, whatever they are. */
+    @Test
+    public void openingAnUnchangedModuleAddsNothingToALimitedCheck()
+    {
+        load(Layer.BASELINE, cut("r1", Map.of(SonarSeverity.MINOR, 5), issue("k1", A, 2)));
+        LiveAnalysis found = MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2), MergeCase.live(MergeCase.UNUSED, 1),
+            issue("", A, 3, SonarSeverity.MINOR));
+        change(A, OLD, found, found);
+        assertEquals("k1@2", shown(A));
+
+        List<String> longer = new ArrayList<>(OLD);
+        longer.add(0, "Лимит = 7;");
+        issues.acceptLive(issues.textChanged(A, MergeCase.text(longer), null),
+            MergeCase.analysis(longer, issue("", A, 1, SonarSeverity.MINOR), MergeCase.live(MAGIC, 3),
+                MergeCase.live(MergeCase.UNUSED, 2), issue("", A, 4, SonarSeverity.MINOR)));
+        assertEquals("a new line is another matter", "+MagicNumber@1 k1@3", shown(A));
+    }
+
+    /** Nobody knows what a server left out. */
+    @Test
+    public void aListTheServerCutProvesNothing()
+    {
+        load(Layer.BASELINE, result("main", "r1", Completeness.TRUNCATED, issue("k1", A, 2)));
+        LiveAnalysis found =
+            MergeCase.analysis(OLD, MergeCase.live(MAGIC, 2), MergeCase.live(MergeCase.UNUSED, 1));
+        change(A, OLD, found, found);
+        assertEquals("?UnusedLocalVariable@1 k1@2", shown(A));
+    }
+
     private static ServerIssues cut(String analysisId, Map<SonarSeverity, Integer> leftOut, SonarIssue... found)
     {
         int total = found.length + leftOut.values().stream().mapToInt(Integer::intValue).sum();

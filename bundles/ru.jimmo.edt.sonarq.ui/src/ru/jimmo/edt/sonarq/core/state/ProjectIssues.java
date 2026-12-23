@@ -736,14 +736,14 @@ public final class ProjectIssues
         if (!owned)
         {
             // The issues of the analysed path are shown at another file; for this one the code is new.
-            return new ServerLayer(ListedIssues.EMPTY, data.isComplete(), AnalysedFile.absent(path, analysisId));
+            return new ServerLayer(ListedIssues.EMPTY, data.accountsForAll(), AnalysedFile.absent(path, analysisId));
         }
         AnalysedFile analysed = file != null ? file.analysed(layer) : AnalysedFile.unavailable(path, analysisId);
         if (!Objects.equals(analysed.analysisId(), analysisId))
         {
             analysed = AnalysedFile.pending(analysedPath, analysisId);
         }
-        return new ServerLayer(data.at(analysedPath), data.isComplete(), analysed);
+        return new ServerLayer(data.at(analysedPath), data.accountsForAll(), analysed);
     }
 
     private static List<MergedIssue> mergeWithoutFile(Batch batch)
