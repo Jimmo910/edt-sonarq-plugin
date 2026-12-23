@@ -651,33 +651,15 @@ public class SarifParserTest
             report.issues().get(0).componentKey());
     }
 
+    /** The description is shown as plain text, where a link to the page of the rule is a word that leads nowhere. */
     @Test
-    public void helpUriIsAppendedAsDocumentationLinkInRuleHtml()
+    public void helpUriIsNotPartOfTheRuleDescription()
     {
         SarifReport report = SarifParser.parse(FULL_REPORT_JSON, PROJECT_KEY);
-        SonarRule rule = report.rules().get("MethodSize"); //$NON-NLS-1$
-        assertTrue(rule.htmlDescription()
-            .contains("<p><a href=\"https://example.org/rules/MethodSize\">Documentation</a></p>")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void unsafeHelpUriSchemeIsNotRenderedAsLink()
-    {
-        String json = """
-            {
-              "runs": [
-                {
-                  "tool": { "driver": { "rules": [
-                    { "id": "R1", "name": "Rule 1", "fullDescription": { "text": "Body" },
-                      "helpUri": "javascript:alert(1)" }
-                  ] } },
-                  "results": []
-                }
-              ]
-            }""";
-        SonarRule rule = SarifParser.parse(json, PROJECT_KEY).rules().get("R1"); //$NON-NLS-1$
-        assertFalse(rule.htmlDescription().contains("<a ")); //$NON-NLS-1$
-        assertFalse(rule.htmlDescription().contains("javascript:")); //$NON-NLS-1$
+        assertEquals("<p>Methods should not be too long.</p>", //$NON-NLS-1$
+            report.rules().get("MethodSize").htmlDescription()); //$NON-NLS-1$
+        assertEquals("Methods should not be too long.", //$NON-NLS-1$
+            DiagnosticsCatalog.fromReport(report).get(0).description());
     }
 
     @Test

@@ -11,6 +11,8 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.MarkdownHtml;
+
 /** Tests for {@link RuleHtml}. */
 public class RuleHtmlTest
 {
@@ -52,6 +54,32 @@ public class RuleHtmlTest
     public void toPlainTextRendersListItemsAsOneBulletPerLine()
     {
         assertEquals("- One\n- Two", RuleHtml.toPlainText("<ul><li>One</li><li>Two</li></ul>"));
+    }
+
+    @Test
+    public void toPlainTextStartsANewLineAfterAList()
+    {
+        assertEquals("Intro\n\n- One\n- Two\nSnippets",
+            RuleHtml.toPlainText("<p>Intro</p><ul><li>One</li><li>Two</li></ul><h3>Snippets</h3>"));
+        assertEquals("- One\nText", RuleHtml.toPlainText("<ol><li>One</li></ol><p>Text</p>"));
+        assertEquals("Quote\nHeading", RuleHtml.toPlainText("<blockquote>Quote</blockquote><h3>Heading</h3>"));
+    }
+
+    @Test
+    public void toPlainTextPutsNoEmptyLineBetweenListItems()
+    {
+        assertEquals("- One\n- Two", RuleHtml.toPlainText("<ul><li>One</li></ul><ul><li>Two</li></ul>"));
+        assertEquals("- One\n- Two\n- Three",
+            RuleHtml.toPlainText("<ul><li>One<ul><li>Two</li></ul></li><li>Three</li></ul>"));
+    }
+
+    /** The descriptions of the rules are Markdown, where an empty line between items makes a list of each. */
+    @Test
+    public void toPlainTextKeepsTheHeadingAfterAMarkdownListApart()
+    {
+        assertEquals("- Transactions\nSnippets",
+            RuleHtml.toPlainText(MarkdownHtml.toHtml("- Transactions\n## Snippets")));
+        assertEquals("- One\n- Two\nText", RuleHtml.toPlainText(MarkdownHtml.toHtml("- One\n\n- Two\nText")));
     }
 
     @Test
