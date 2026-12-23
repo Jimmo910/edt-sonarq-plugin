@@ -190,7 +190,17 @@ through the menu was not tried. In a copy of EDT with this file added the plugin
 
 ## Installation
 
-**From a p2 update-site archive** (recommended):
+**From the update site** (recommended):
+
+1. In EDT: `Help` → `Install New Software…` → `Add…`, paste the address
+   `https://jimmo910.github.io/edt-sonarq-plugin/`.
+2. Select the **SonarQ in EDT** feature and finish the wizard.
+3. Restart EDT when prompted.
+
+EDT finds new versions with `Help` → `Check for Updates`. The update site starts working with its first deployment;
+until then, install from the archive.
+
+**From a p2 update-site archive**:
 
 1. Download the `ru.jimmo.edt.sonarq.repository` update-site zip from the project's
    **Releases** page (or build it yourself — see [Building from source](#building-from-source)).
@@ -199,7 +209,8 @@ through the menu was not tried. In a copy of EDT with this file added the plugin
 3. Restart EDT when prompted.
 
 During the installation EDT may show two prompts in English. "Trust Authorities" may ask about `https://code.1c.ai`,
-which is 1C's own update site and not part of this plugin. "Trust Artifacts" warns that the plugin is not signed; in
+which is 1C's own update site and not part of this plugin. With the update site the same prompt may also list
+`https://jimmo910.github.io`, the site of this plugin. "Trust Artifacts" warns that the plugin is not signed; in
 both prompts the "Trust Selected" button becomes active only after you tick the box.
 
 **From the command line** (p2 director) — for scripted / unattended installs:

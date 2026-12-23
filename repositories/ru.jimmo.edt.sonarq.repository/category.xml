@@ -5,4 +5,7 @@
       <category name="ru.jimmo.edt.sonarq"/>
    </feature>
    <category-def name="ru.jimmo.edt.sonarq" label="SonarQ in EDT"/>
+   <!-- Puts the update site into the metadata of the built repository, so that a plugin installed from the release
+        archive learns the site too: the update URL in feature.xml does not get into the metadata. -->
+   <repository-reference location="https://jimmo910.github.io/edt-sonarq-plugin/" name="SonarQ in EDT" enabled="true"/>
 </site>
