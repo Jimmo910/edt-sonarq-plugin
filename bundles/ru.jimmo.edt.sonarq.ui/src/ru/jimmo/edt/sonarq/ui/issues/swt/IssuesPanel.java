@@ -166,7 +166,7 @@ public final class IssuesPanel extends Composite
 
     /**
      * Selects an issue, for "Show in the list". Opens the whole project and clears the filter when the current list
-     * does not contain it.
+     * does not contain it. Details that cover the list are closed, so that {@link #setFocus()} goes to the issue.
      *
      * @param key the key of the issue, not {@code null}
      * @return whether the issue was found
@@ -174,6 +174,8 @@ public final class IssuesPanel extends Composite
     public boolean reveal(IssueKey key)
     {
         checkWidget();
+        detailsOpen = false;
+        fitDetails();
         if (table.select(key))
         {
             return true;

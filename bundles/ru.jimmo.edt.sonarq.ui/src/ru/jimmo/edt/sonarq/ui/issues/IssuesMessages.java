@@ -288,7 +288,11 @@ public final class IssuesMessages extends NLS
     public static String State_LiveDisabled;
     public static String State_LiveFailed;
     public static String State_Loading;
+    public static String State_LoadingBranch;
+    public static String State_LoadingBranchShort;
     public static String State_LoadingOf;
+    public static String State_LoadingRequest;
+    public static String State_LoadingScopeOf;
     public static String State_LoadingShort;
     public static String State_NotLoaded;
     public static String State_Outdated;

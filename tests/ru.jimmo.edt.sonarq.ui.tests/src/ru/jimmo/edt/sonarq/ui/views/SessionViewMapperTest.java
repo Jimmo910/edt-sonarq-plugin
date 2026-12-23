@@ -151,6 +151,21 @@ public class SessionViewMapperTest
         }
     }
 
+    /** The search has found nothing, and the server does not know the key typed in instead either. */
+    @Test
+    public void aWrongKeyTypedInIsAMissingProject()
+    {
+        BindingProposal nothing =
+            BindingProposal.undecided(BindingConfidence.NONE, List.of(), List.of("trade"));
+        ConnectionStatus missing = connection(binding(BindingState.Kind.NONE, nothing, FailureKind.NOT_FOUND));
+        assertEquals(Kind.MISSING, missing.kind());
+        BindingProposal unsearched = BindingProposal.undecided(BindingConfidence.NONE, List.of(), List.of());
+        assertEquals("the server was not asked before", Kind.FAILED,
+            connection(binding(BindingState.Kind.NONE, unsearched, FailureKind.NOT_FOUND)).kind());
+        assertEquals("the search itself was not answered: the address is wrong", Kind.FAILED,
+            connection(binding(BindingState.Kind.NONE, null, FailureKind.NOT_FOUND)).kind());
+    }
+
     /** With a wrong path in the address everything is "not found", and choosing a project is no way out. */
     @Test
     public void aWrongAddressIsNotAMissingProject()
@@ -444,7 +459,7 @@ public class SessionViewMapperTest
     @Test
     public void aCheckThatWaitsForTheEngineShowsTheDownload()
     {
-        ListState installing = new ListState(ListState.Kind.EMPTY, new ListState.Progress(0, 0, true), null, "");
+        ListState installing = new ListState(ListState.Kind.EMPTY, new ListState.Progress(0, 0, true, null), null, "");
         ViewInput input = map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
             SessionSamples.scopes(null, null), installing, SessionSamples.READY));
         IssuesPresenter presenter = new IssuesPresenter(Samples.rules(), Samples.clock());
@@ -470,5 +485,20 @@ public class SessionViewMapperTest
             SessionSamples.scopes(SessionSamples.SCOPE, null), loading, SessionSamples.READY));
         assertEquals(new RefreshProgress(2100, 4560), input.progress());
         assertNull(map(SessionSamples.good()).progress());
+    }
+
+    @Test
+    public void theScopeBeingLoadedIsPassedOn()
+    {
+        assertEquals("release", loading(ScopeChoice.Kind.BRANCH, "release").name());
+        assertEquals("113", loading(ScopeChoice.Kind.MERGE_REQUEST, "113").mergeRequest());
+    }
+
+    private static ScopeOption loading(ScopeChoice.Kind kind, String value)
+    {
+        ListState list = new ListState(ListState.Kind.LOADED,
+            new ListState.Progress(0, 0, false, new ScopeChoice(kind, value)), null, "");
+        return map(SessionSamples.state(SessionSamples.BOUND, SessionSamples.scopes(SessionSamples.SCOPE, null), list,
+            SessionSamples.READY)).progress().scope();
     }
 }

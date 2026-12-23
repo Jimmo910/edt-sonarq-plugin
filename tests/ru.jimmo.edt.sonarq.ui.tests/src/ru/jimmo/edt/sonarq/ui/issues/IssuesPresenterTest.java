@@ -116,6 +116,26 @@ public class IssuesPresenterTest
     }
 
     @Test
+    public void theLoadingOfAnotherBranchNamesIt()
+    {
+        HeaderModel branch = loading(0, ScopeOption.branch("b", "release"));
+        assertEquals("Загружаем ветку release", branch.state());
+        assertEquals("Загружаем ветку", branch.shortState());
+        assertEquals("the shown list is still the old one", "Merge request 147: Остатки по складам",
+            branch.scope());
+        assertEquals("Загружаем ветку release: 2100 из 4560",
+            loading(4560, ScopeOption.branch("b", "release")).state());
+        HeaderModel request = loading(4560, ScopeOption.mergeRequest("r", "113", "113"));
+        assertEquals("the numbers may be those of its branch", "Загружаем MR 113", request.state());
+        assertEquals("Загружаем MR 113", request.shortState());
+    }
+
+    private HeaderModel loading(int total, ScopeOption scope)
+    {
+        return mine(Samples.input().withProgress(new RefreshProgress(2100, total, false, null, scope))).header();
+    }
+
+    @Test
     public void missingHotspotsAreNamedOnlyInTheTooltip()
     {
         assertEquals("С сервера в 17:12\nПотенциальные уязвимости сервер не показывает.", hint(null));
@@ -1077,6 +1097,9 @@ public class IssuesPresenterTest
         assertEquals(notice, model.banner());
         assertTrue(model.status(), model.status().endsWith("Показаны замечания ветки main."));
         assertTrue(model.header().stateHint(), model.header().stateHint().contains("ветки main."));
+        assertEquals("Merge request 147: Остатки по складам\nПоказаны замечания ветки main.",
+            model.header().scopeHint());
+        assertEquals("Merge request 147: Остатки по складам", mine(Samples.input()).header().scopeHint());
     }
 
     private static ViewInput clean(LiveState live, LayerStatus status)

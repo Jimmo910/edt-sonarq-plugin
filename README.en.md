@@ -82,9 +82,12 @@ plugin asks you to choose one.
 ## Working without a server
 
 Choose "Check without a server" in the view or tick "Work without a server" in the settings. Changed and open
-modules are checked live, and the command "Check the whole project" in the view menu builds the full list. On a large
-configuration this takes several minutes and can be cancelled. You can go on working meanwhile: modules that change
-during the check are left out of the list and checked live.
+modules are checked live, and the command "Check the whole project" in the view menu builds the full list. You can go on
+working meanwhile: modules that change during the check are left out of the list and checked live.
+
+On a large configuration the check of the whole project may take half an hour or more, and the default 4 GB of memory
+may not be enough. You can cancel the check and raise the memory in the settings, but a server is the better way for
+such a configuration.
 
 If the project is not in git, the My changes tab shows the modules you have changed since EDT was started.
 
@@ -156,6 +159,11 @@ pipeline.
 - Access to GitHub, directly or through a proxy, to download the engine once. You can set your own engine file instead.
 
 CI builds the plugin and runs the tests for EDT 2026.2 and 2027.1. The release archive is built for 2026.2.
+
+**EDT 2027.1 on macOS.** In EDT 2027.1.0+609 for macOS (x86_64) the plugin could not be installed from the command line
+(p2 director): the installer reported that the file `ripgrep/rg` of the EDT bundle
+`com.e1c.edt.ai.ripgrep.native.macosx` does not exist. The file is indeed missing in the installed EDT. Installation
+through the menu was not tried. In a copy of EDT with this file added the plugin was installed and works.
 
 ## Installation
 

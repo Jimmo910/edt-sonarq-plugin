@@ -89,11 +89,11 @@ final class HeaderBar extends Composite
             return;
         }
         model = newModel;
-        select(project, model.project(), model.project(), input.projects().size());
+        select(project, model.project(), model.project(), model.project(), input.projects().size());
         scope.setVisible(model.scope() != null);
         if (model.scope() != null)
         {
-            select(scope, model.scope(), model.shortScope(), input.scopes().size());
+            select(scope, model.scope(), model.shortScope(), model.scopeHint(), input.scopes().size());
         }
         refresh.setTexts(model.action(), ""); //$NON-NLS-1$
         refresh.setToolTipText(model.action());
@@ -102,11 +102,11 @@ final class HeaderBar extends Composite
         layout(true);
     }
 
-    private static void select(FlatButton button, String text, String brief, int choices)
+    private static void select(FlatButton button, String text, String brief, String hint, int choices)
     {
         button.setTexts(text, brief);
         button.setPassive(choices < 2);
-        button.setToolTipText(text.replace("&", "&&")); //$NON-NLS-1$ //$NON-NLS-2$
+        button.setToolTipText(hint.replace("&", "&&")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private void dropProjects()

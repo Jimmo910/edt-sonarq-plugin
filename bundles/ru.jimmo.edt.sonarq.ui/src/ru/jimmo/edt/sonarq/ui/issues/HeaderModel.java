@@ -12,6 +12,7 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param project the name of the workspace project, not {@code null}
  * @param scope the branch or the merge request, or {@code null} when it is not known
  * @param shortScope the branch or the merge request for a narrow panel, or {@code null}
+ * @param scopeHint the tooltip of the branch: its whole name and why it is shown, not {@code null}
  * @param dot the colour of the state, not {@code null}
  * @param state the state in words, not {@code null}
  * @param shortState the state for a narrow panel, not {@code null}
@@ -20,8 +21,8 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param refreshing whether the issues are being loaded, so that the button cancels it
  * @param stopping whether it was cancelled already, so that the button does nothing
  */
-public record HeaderModel(String project, String scope, String shortScope, Dot dot, String state,
-    String shortState, String stateHint, String action, boolean refreshing, boolean stopping)
+public record HeaderModel(String project, String scope, String shortScope, String scopeHint, Dot dot,
+    String state, String shortState, String stateHint, String action, boolean refreshing, boolean stopping)
 {
     /** The kinds of the state. The text always repeats what the colour says. */
     public enum Dot

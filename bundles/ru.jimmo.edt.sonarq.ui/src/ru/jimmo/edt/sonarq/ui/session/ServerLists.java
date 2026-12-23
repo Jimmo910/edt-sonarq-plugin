@@ -277,7 +277,7 @@ final class ServerLists
         run = started;
         if (!cacheOnly)
         {
-            list = list.loading(0, 0);
+            list = list.loading(0, 0, otherScope(started));
         }
         context.stateChanged().run();
         context.background().run(started.cancellation, monitor -> work(started, monitor),
@@ -335,7 +335,7 @@ final class ServerLists
         }
         return new ServerIssuesLoader(client, cache).load(resolved, (loaded, total) -> post(current, () ->
         {
-            list = list.loading(loaded, total);
+            list = list.loading(loaded, total, otherScope(current));
             context.stateChanged().run();
         }), monitor);
     }
@@ -410,13 +410,32 @@ final class ServerLists
         ScopeState next = scope.withChoice(current.inputs.choice()).with(capabilities, resolution);
         if (layers.isEmpty() || scope.hasListsOf(next.scope()))
         {
+            // The chosen branch may be gone from the server; then the header must not go on naming it.
+            scope = next;
+            list = list.loading(0, 0, otherScope(current));
             use(next);
         }
         else
         {
             scope = scope.withoutProblem();
             current.next = next;
+            list = list.loading(0, 0, otherScope(current));
+            context.stateChanged().run();
         }
+    }
+
+    /** What a load brings instead of the scope in use, {@code null} when it is the same one or not known yet. */
+    private ScopeChoice otherScope(Run current)
+    {
+        if (current.next != null)
+        {
+            ServerScope next = current.next.scope();
+            return next.mergeRequest() != null
+                ? new ScopeChoice(ScopeChoice.Kind.MERGE_REQUEST, next.mergeRequest().key())
+                : new ScopeChoice(ScopeChoice.Kind.BRANCH, next.branch());
+        }
+        ScopeChoice choice = current.inputs.choice();
+        return Objects.equals(choice, scope.choice()) ? null : choice;
     }
 
     private void use(ScopeState newScope)

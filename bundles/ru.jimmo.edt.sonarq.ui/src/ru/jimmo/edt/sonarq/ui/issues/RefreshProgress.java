@@ -13,11 +13,12 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param total the number of issues to read, {@code 0} when it is not known yet
  * @param stopping whether it was cancelled and only its end is awaited
  * @param note what happens before the work itself, for example the download of the engine, or {@code null}
+ * @param scope the branch or the merge request being loaded, or {@code null} when it is the shown one
  */
-public record RefreshProgress(int loaded, int total, boolean stopping, String note)
+public record RefreshProgress(int loaded, int total, boolean stopping, String note, ScopeOption scope)
 {
     /** The check was cancelled, but still runs. */
-    public static final RefreshProgress STOPPING = new RefreshProgress(0, 0, true, null);
+    public static final RefreshProgress STOPPING = new RefreshProgress(0, 0, true, null, null);
 
     /**
      * @param loaded the number of issues read so far
@@ -25,7 +26,7 @@ public record RefreshProgress(int loaded, int total, boolean stopping, String no
      */
     public RefreshProgress(int loaded, int total)
     {
-        this(loaded, total, false, null);
+        this(loaded, total, false, null, null);
     }
 
     /**
@@ -34,6 +35,6 @@ public record RefreshProgress(int loaded, int total, boolean stopping, String no
      */
     public static RefreshProgress preparing(String note)
     {
-        return new RefreshProgress(0, 0, false, note);
+        return new RefreshProgress(0, 0, false, note, null);
     }
 }
