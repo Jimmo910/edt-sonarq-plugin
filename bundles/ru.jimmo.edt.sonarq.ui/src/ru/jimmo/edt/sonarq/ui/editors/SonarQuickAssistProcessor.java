@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.ui.editors;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Function;
 
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.contentassist.ICompletionProposal;
@@ -28,7 +29,8 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * Offers the actions for SonarQube issues after the quick fixes of the editor.
  *
  * <p>The quick fixes of EDT only know annotations and markers of Xtext, so those of other plug-ins need this. When
- * the additions fail, the editor offers exactly what it offers without them.
+ * the additions fail, the editor offers exactly what it offers without them. When the processor of the editor fails,
+ * the additions are still offered.
  */
 final class SonarQuickAssistProcessor implements IQuickAssistProcessor
 {
@@ -53,19 +55,19 @@ final class SonarQuickAssistProcessor implements IQuickAssistProcessor
     @Override
     public String getErrorMessage()
     {
-        return original != null ? original.getErrorMessage() : null;
+        return ask(IQuickAssistProcessor::getErrorMessage, null);
     }
 
     @Override
     public boolean canFix(Annotation annotation)
     {
-        return isIssue(annotation) || original != null && original.canFix(annotation);
+        return isIssue(annotation) || ask(processor -> processor.canFix(annotation), false);
     }
 
     @Override
     public boolean canAssist(IQuickAssistInvocationContext context)
     {
-        return original != null && original.canAssist(context);
+        return ask(processor -> processor.canAssist(context), false);
     }
 
     @Override
@@ -73,7 +75,7 @@ final class SonarQuickAssistProcessor implements IQuickAssistProcessor
     {
         // Collected first, because the original processor may move the selection to its own problem.
         List<ICompletionProposal> added = proposalsAt(context);
-        ICompletionProposal[] own = original != null ? original.computeQuickAssistProposals(context) : null;
+        ICompletionProposal[] own = ask(processor -> processor.computeQuickAssistProposals(context), null);
         if (added.isEmpty())
         {
             return own;
@@ -85,6 +87,24 @@ final class SonarQuickAssistProcessor implements IQuickAssistProcessor
         }
         proposals.addAll(added);
         return proposals.toArray(ICompletionProposal[]::new);
+    }
+
+    /** Asks the processor of the editor. A failure in it counts as no answer and is logged once. */
+    private <T> T ask(Function<IQuickAssistProcessor, T> question, T noAnswer)
+    {
+        if (original == null)
+        {
+            return noAnswer;
+        }
+        try
+        {
+            return question.apply(original);
+        }
+        catch (RuntimeException | LinkageError e)
+        {
+            FailureLog.log(original.getClass(), e);
+            return noAnswer;
+        }
     }
 
     private static boolean isIssue(Annotation annotation)

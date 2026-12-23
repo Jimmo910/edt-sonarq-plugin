@@ -205,13 +205,10 @@ public class KeptCheckTest
     }
 
     @Test
-    public void afterACheckoutUnconfirmedIssuesOfIncompleteChecksStay() throws Exception
+    public void afterACheckoutTheIssuesOfAnIncompleteCheckStay() throws Exception
     {
         kit.host.whole = incomplete(issue("a", SessionKit.A), issue("b", SessionKit.B));
         check();
-        kit.host.whole = incomplete(issue("b", SessionKit.B));
-        check();
-        assertEquals("not proved to be fixed", List.of("a@2"), kit.shown(SessionKit.A));
         checkout("other");
         assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
         assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
@@ -229,6 +226,39 @@ public class KeptCheckTest
         assertEquals(List.of(), kit.shown(SessionKit.A));
         assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
         assertEquals(ListState.Kind.STALE, list().kind());
+    }
+
+    @Test
+    public void aRepeatedIncompleteCheckShowsTheSameAsAfterARestart()
+    {
+        kit.host.whole = incomplete(issue("a", SessionKit.A), issue("b", SessionKit.B));
+        check();
+        kit.host.whole = incomplete(issue("b", SessionKit.B));
+        check();
+        for (String when : List.of("after the check", "after a restart"))
+        {
+            assertEquals(when, List.of(), kit.shown(SessionKit.A));
+            assertEquals(when, List.of("b@2"), kit.shown(SessionKit.B));
+            assertEquals(when, 1, kit.session.issues().baseline().loaded());
+            assertEquals(when, 20_000, kit.session.issues().baseline().serverTotal());
+            restart();
+        }
+    }
+
+    /** The kept list is complete, the new one is not. */
+    @Test
+    public void anIncompleteCheckReplacesACompleteKeptOne()
+    {
+        check();
+        restart();
+        kit.host.whole = incomplete(issue("b2", SessionKit.B));
+        check();
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
+        assertEquals(ListState.Kind.LOADED, list().kind());
+        assertFalse(kit.session.issues().baseline().stale());
+        restart();
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
     }
 
     private static IssueSnapshot incomplete(SonarIssue... issues)
@@ -502,9 +532,9 @@ public class KeptCheckTest
         assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
     }
 
-    /** The same happens when it is started later. */
+    /** The kept result is still being read when the check ends, but does not come back over it. */
     @Test
-    public void anIncompleteCheckStartedMeanwhileDoesNotReplaceACompleteOne()
+    public void anIncompleteCheckStartedMeanwhileReplacesACompleteKeptOne()
     {
         check();
         kit.host.whole = incomplete(issue("b2", SessionKit.B));
@@ -515,10 +545,12 @@ public class KeptCheckTest
         });
         restart();
         assertEquals(2, kit.host.checks);
-        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
         assertFalse(list().isLoading());
         restart();
-        assertEquals("it is not kept either", List.of("a@2"), kit.shown(SessionKit.A));
+        assertEquals("it is the kept one now", List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
         assertEquals(CHECKED, kit.session.issues().baseline().loadedAt());
     }
 

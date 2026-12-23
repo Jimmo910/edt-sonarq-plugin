@@ -8,11 +8,13 @@ package ru.jimmo.edt.sonarq.ui.editors;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -21,6 +23,8 @@ import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.ILogListener;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
@@ -165,6 +169,35 @@ public class EditorIssueTest
     }
 
     @Test
+    public void aFailureOfTheEditorsQuickFixesLeavesOurs()
+    {
+        add(new SonarAnnotation(file, minor), 0, 6);
+        SonarQuickAssistProcessor processor = new SonarQuickAssistProcessor(broken());
+        List<String> logged = new ArrayList<>();
+        ILogListener listener = (status, plugin) -> logged.add(status.getMessage());
+        Platform.addLogListener(listener);
+        try
+        {
+            for (int round = 0; round < 2; round++)
+            {
+                assertArrayEquals(new String[] { NLS.bind(Messages.IssueAction_Suppress, "Rule"),
+                    NLS.bind(Messages.IssueAction_DescribeRule, "Rule"), Messages.IssueAction_ShowInList },
+                    labels(processor.computeQuickAssistProposals(contextAt(0))));
+                assertNull("another line", processor.computeQuickAssistProposals(contextAt(TEXT.length() - 2)));
+                assertTrue(processor.canFix(new SonarAnnotation(file, minor)));
+                assertFalse(processor.canFix(new Annotation("edt", false, "error of EDT")));
+                assertFalse(processor.canAssist(contextAt(0)));
+                assertNull(processor.getErrorMessage());
+            }
+        }
+        finally
+        {
+            Platform.removeLogListener(listener);
+        }
+        assertEquals("logged once", 1, logged.stream().filter(message -> message.contains("broken fixes")).count());
+    }
+
+    @Test
     public void anIssueWithoutAVerifiedLineCannotBeSuppressed()
     {
         add(new SonarAnnotation(file, blocker), 0, 6);
@@ -249,6 +282,16 @@ public class EditorIssueTest
                 return new ICompletionProposal[] { proposal };
             }
         };
+    }
+
+    /** Fails whatever it is asked. */
+    private static IQuickAssistProcessor broken()
+    {
+        return (IQuickAssistProcessor)Proxy.newProxyInstance(EditorIssueTest.class.getClassLoader(),
+            new Class<?>[] { IQuickAssistProcessor.class }, (proxy, method, arguments) ->
+            {
+                throw new NullPointerException("broken fixes");
+            });
     }
 
     private static String[] labels(ICompletionProposal[] proposals)

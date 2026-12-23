@@ -44,7 +44,7 @@ import ru.jimmo.edt.sonarq.ui.session.Background.Cancellation;
  */
 final class WholeCheck
 {
-    /** Names the list, so that the result of a later check replaces it. */
+    /** Names the lists of the checks, see {@link Result#toIssues}. */
     private static final String SOURCE = "whole check"; //$NON-NLS-1$
 
     private final SessionContext context;
@@ -114,7 +114,7 @@ final class WholeCheck
 
     /**
      * Brings the result of an earlier session back. To be called when the project works without a server, after the
-     * store was bound. A check may run meanwhile: its result comes later and is measured against this one.
+     * store was bound. A check may run meanwhile: its result comes later and replaces this one.
      */
     void restore()
     {
@@ -274,7 +274,7 @@ final class WholeCheck
             finished(ended, result, failure);
             return;
         }
-        // A complete kept result must not give way to an incomplete new one unnoticed.
+        // The kept result comes first, otherwise it would replace the new one.
         waiting = true;
         disk.runToEnd(() ->
         {
@@ -433,8 +433,9 @@ final class WholeCheck
                 .map(Result::withFullRule).toList();
             Completeness completeness = check.limited() ? Completeness.PARTIAL
                 : found.truncated() ? Completeness.TRUNCATED : Completeness.COMPLETE;
-            // A limited list neither gives way to an unlimited one nor completes it: each stands for itself.
-            String source = check.limited() ? SOURCE + ' ' + texts.analysisId() : SOURCE;
+            // A check always sees the whole project, also when only its most severe issues are kept. So unlike a list
+            // a server cut off it never competes with the one before it nor completes it: a source of its own.
+            String source = SOURCE + ' ' + texts.analysisId();
             return new ServerIssues(source, texts.analysisId(), null, issues, completeness, Completeness.COMPLETE,
                 Map.of(), found.truncated() ? found.serverTotal() : issues.size(), found.loadedAt(), found.leftOut());
         }

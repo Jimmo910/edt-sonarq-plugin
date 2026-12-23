@@ -14,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.After;
@@ -72,6 +73,13 @@ public class WholeCheckTest
     private static IssueSnapshot found(SonarIssue... issues)
     {
         return new IssueSnapshot(new IssueQuery("p", null), List.of(issues), issues.length, CHECKED);
+    }
+
+    /** The most severe issues of many. */
+    private static IssueSnapshot selected(SonarIssue... issues)
+    {
+        return new IssueSnapshot(new IssueQuery("p", null), List.of(issues), issues.length + 5, CHECKED,
+            Map.of(SonarSeverity.MINOR, 5));
     }
 
     /** Saves a module in the middle of the check, as an editor does. */
@@ -187,6 +195,64 @@ public class WholeCheckTest
         check();
         assertEquals(Completeness.COMPLETE, kit.session.issues().baseline().completeness());
         assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+    }
+
+    /** The engine saw the whole project, so what its result lacks is fixed or gave way to something more severe. */
+    @Test
+    public void aRepeatedCheckShowsExactlyItsOwnSelection()
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            kit.host.whole = selected(issue("a" + round, SessionKit.A), issue("b", SessionKit.B));
+            check();
+            assertEquals(List.of("a" + round + "@2"), kit.shown(SessionKit.A));
+            assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+        }
+        kit.host.whole = selected(issue("b", SessionKit.B));
+        check();
+        assertEquals("fixed", List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+        assertEquals(1, kit.session.issues().baseline().loaded());
+        assertEquals(6, kit.session.issues().baseline().serverTotal());
+    }
+
+    @Test
+    public void aSelectionReplacesACompleteResultAndTheReverse()
+    {
+        check();
+        kit.host.whole = selected(issue("b2", SessionKit.B));
+        check();
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
+        assertEquals(Completeness.TRUNCATED, kit.session.issues().baseline().completeness());
+        assertFalse(kit.session.issues().baseline().stale());
+        assertEquals(ListState.Kind.LOADED, kit.session.state().list().kind());
+
+        kit.host.whole = found(issue("a", SessionKit.A));
+        check();
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        assertEquals(List.of(), kit.shown(SessionKit.B));
+        assertEquals(Completeness.COMPLETE, kit.session.issues().baseline().completeness());
+    }
+
+    @Test
+    public void afterARepeatedSelectionChangesAreComparedWithTheNewOne() throws Exception
+    {
+        kit.host.whole = selected(issue("a", SessionKit.A), issue("b", SessionKit.B));
+        check();
+        kit.save(SessionKit.A, "// nothing\n");
+        kit.scan();
+        assertEquals("fixed since the check", 1, kit.file(SessionKit.A).hidden().size());
+
+        kit.host.whole = selected(issue("b", SessionKit.B));
+        check();
+        kit.scan();
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals("the new check did not see it at all", List.of(), kit.file(SessionKit.A).hidden());
+
+        kit.save(SessionKit.B, "// zero\n" + MORE);
+        kit.scan();
+        assertEquals(List.of("b@3", "live@5"), kit.shown(SessionKit.B));
     }
 
     @Test
