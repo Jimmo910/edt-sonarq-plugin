@@ -317,7 +317,6 @@ public final class IssuesMessages extends NLS
     public static String State_WithoutServer;
     public static String Status_CheckLimited;
     public static String Status_CheckMostSevere;
-    public static String Status_CheckTruncated;
     public static String Status_CheckUncovered;
     public static String Status_EditedOnly;
     public static String Status_Fixed;

@@ -205,8 +205,8 @@ final class WholeCheck
             return;
         }
         SessionHost host = context.host();
-        onDisk("The result of the check cannot be kept", () -> host.checks().write(host.name(), //$NON-NLS-1$
-            host.folder(), result.texts().toStored(conditions, issues)));
+        onDisk("The result of the check cannot be kept, nor is the earlier one", //$NON-NLS-1$
+            () -> host.checks().write(host.name(), host.folder(), result.texts().toStored(conditions, issues)));
     }
 
     /** Forgets the kept result, for example because the project gets its issues from a server. */

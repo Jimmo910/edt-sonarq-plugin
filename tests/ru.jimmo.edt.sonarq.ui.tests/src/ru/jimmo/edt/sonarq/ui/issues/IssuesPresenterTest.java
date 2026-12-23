@@ -1192,9 +1192,9 @@ public class IssuesPresenterTest
         String sentence = "Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203.";
         assertTrue(model.status(), model.status().startsWith(sentence));
         assertEquals(List.of("0", "1", "2+", "1+"), model.chips().stream().map(ChipModel::number).toList());
-        assertEquals("Скрыть: Важные 2+\nВ списке не все замечания этой критичности.", model.chips().get(2).hint());
+        assertEquals("Скрыть: Важные 2+\nВ списке могут быть не все замечания этой критичности.", model.chips().get(2).hint());
         assertEquals("Скрыть: Критичные 1", model.chips().get(1).hint());
-        assertEquals(List.of("Открытый модуль 0+", "Мои изменения 4", "Весь проект 4+"),
+        assertEquals(List.of("Открытый модуль 0+", "Мои изменения 4+", "Весь проект 4+"),
             model.tabs().stream().map(TabModel::label).toList());
 
         assertTrue(presenter.present(unchanged(cut(Completeness.PARTIAL, check.leftOut())), WHOLE).status()
@@ -1202,21 +1202,28 @@ public class IssuesPresenterTest
                 + sentence));
     }
 
+    /** Live checks leave out some rules, so their silence does not prove that the check found nothing. */
     @Test
-    public void aModuleThatIsCheckedLiveLacksNothing()
+    public void aLiveCheckDoesNotMakeUpForWhatWasLeftOut()
     {
         LayerStatus check = cut(Completeness.TRUNCATED, Map.of(SonarSeverity.MAJOR, 22_203));
-        ViewModel model = mine(unchanged(check).withChanges(ChangeScope.of(Set.of(Samples.ORDERS))));
-        assertEquals(List.of("0", "1", "2", "1"), model.chips().stream().map(ChipModel::number).toList());
-    }
+        ViewModel some = mine(unchanged(check).withChanges(ChangeScope.of(Set.of(Samples.ORDERS))));
+        assertEquals(List.of("0", "1", "2+", "1"), some.chips().stream().map(ChipModel::number).toList());
 
-    /** A list kept by an earlier version has the first issues of the report, not the most severe ones. */
-    @Test
-    public void nothingIsSaidAboutTheSeverityWhenItIsNotKnown()
-    {
-        ViewModel model = presenter.present(unchanged(cut(Completeness.TRUNCATED, null)), WHOLE);
-        assertTrue(model.status(), model.status().startsWith("Показаны 50000 из 72203 замечаний."));
-        assertTrue(model.chips().stream().allMatch(ChipModel::partial));
+        FileIssues clean =
+            Samples.file(Samples.GOODS, LiveState.COMPLETE, LiveMode.STANDALONE, false, 0, List.of());
+        ViewInput input = unchanged(check, clean);
+        assertEquals("В списке проверки замечаний здесь нет", module(input).title());
+        for (ViewInput changed : List.of(input.withChanges(ChangeScope.of(Set.of(Samples.GOODS))),
+            input.withEditedOnly(Set.of(Samples.GOODS), ChangesProblem.NO_GIT)))
+        {
+            ViewModel model = mine(changed);
+            assertEquals("В списке проверки замечаний здесь нет", model.page().title());
+            assertEquals("Мои изменения 0+", model.tabs().get(1).label());
+            assertFalse(model.status(), model.status().contains("замечаний нет"));
+        }
+        assertEquals("nothing is changed", "Мои изменения 0",
+            mine(input.withChanges(ChangeScope.of(Set.of()))).tabs().get(1).label());
     }
 
     @Test

@@ -11,13 +11,13 @@ package ru.jimmo.edt.sonarq.ui.issues;
  *
  * @param severity the severity, not {@code null}
  * @param count the number of its issues in the open tab
- * @param partial whether there are more of them than the list has
+ * @param partial whether there may be more of them than the list has
  * @param enabled whether its issues are shown
  */
 public record ChipModel(SeverityGroup severity, int count, boolean partial, boolean enabled)
 {
     /**
-     * @return the count, with a plus sign when there are more, never {@code null}
+     * @return the count, with a plus sign when there may be more, never {@code null}
      */
     public String number()
     {
@@ -33,7 +33,7 @@ public record ChipModel(SeverityGroup severity, int count, boolean partial, bool
     }
 
     /**
-     * @return what a click does, and that issues are missing if so, never {@code null}
+     * @return what a click does, and that issues may be missing if so, never {@code null}
      */
     public String hint()
     {

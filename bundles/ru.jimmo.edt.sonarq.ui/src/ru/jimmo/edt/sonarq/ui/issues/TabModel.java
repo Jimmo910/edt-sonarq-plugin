@@ -13,7 +13,7 @@ package ru.jimmo.edt.sonarq.ui.issues;
  * @param title its name, not {@code null}
  * @param shortTitle its name for a very narrow panel, not {@code null}
  * @param count the number of issues, or {@code -1} when it is not known
- * @param partial whether there are more issues than the list has
+ * @param partial whether there may be more issues than the list has
  * @param selected whether the tab is open
  */
 public record TabModel(IssuesTab tab, String title, String shortTitle, int count, boolean partial, boolean selected)

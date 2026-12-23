@@ -144,15 +144,16 @@ public final class CheckStore
      * @param project the name of the project, not {@code null}
      * @param projectFolder its folder, not {@code null}
      * @param check the check, not {@code null}
-     * @throws IOException if it cannot be written or is too big; the earlier one is left then
+     * @throws IOException if it cannot be written or is too big; the earlier one is deleted then, because it would
+     *     come back as the last one
      */
     synchronized void write(String project, Path projectFolder, StoredCheck check) throws IOException
     {
-        Files.createDirectories(folder);
         Path file = fileOf(project);
         Path temporary = file.resolveSibling(file.getFileName() + TEMPORARY);
         try
         {
+            Files.createDirectories(folder);
             try (OutputStream packed = Files.newOutputStream(temporary);
                 Writer output = new BufferedWriter(new OutputStreamWriter(
                     new LimitedOutput(new GZIPOutputStream(packed), maxUnpacked), StandardCharsets.UTF_8)))
@@ -165,11 +166,28 @@ public final class CheckStore
             }
             Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         }
+        catch (IOException | RuntimeException e)
+        {
+            deleteAfter(e, file);
+            throw e;
+        }
         finally
         {
             Files.deleteIfExists(temporary);
         }
         deleteOldest(file);
+    }
+
+    private static void deleteAfter(Exception failure, Path file)
+    {
+        try
+        {
+            Files.deleteIfExists(file);
+        }
+        catch (IOException e)
+        {
+            failure.addSuppressed(e);
+        }
     }
 
     /**

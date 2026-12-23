@@ -39,9 +39,6 @@ final class CheckCodec
     /** Changes with the format, which makes files of another version useless. */
     private static final int FORMAT = 2;
 
-    /** The earlier format, which does not tell what was left out; still read, because a check takes long. */
-    private static final int FORMAT_WITHOUT_LEFT_OUT = 1;
-
     private static final String FORMAT_MEMBER = "format"; //$NON-NLS-1$
 
     private static final String PROJECT = "project"; //$NON-NLS-1$
@@ -150,8 +147,7 @@ final class CheckCodec
     {
         JsonReader json = new JsonReader(input);
         json.beginObject();
-        int format = next(json, FORMAT_MEMBER).nextInt();
-        if (format != FORMAT && format != FORMAT_WITHOUT_LEFT_OUT || !project.equals(next(json, PROJECT).nextString())
+        if (next(json, FORMAT_MEMBER).nextInt() != FORMAT || !project.equals(next(json, PROJECT).nextString())
             || !folder.equals(next(json, FOLDER).nextString())
             || !conditions.engine().equals(next(json, ENGINE).nextString())
             || !conditions.rules().equals(next(json, RULES).nextString()))
@@ -166,7 +162,7 @@ final class CheckCodec
         String analysis = next(json, ANALYSIS).nextString();
         Completeness completeness = Completeness.valueOf(next(json, COMPLETENESS).nextString());
         int total = next(json, TOTAL).nextInt();
-        Map<SonarSeverity, Integer> leftOut = format == FORMAT ? readLeftOut(next(json, LEFT_OUT)) : null;
+        Map<SonarSeverity, Integer> leftOut = readLeftOut(next(json, LEFT_OUT));
         Instant loadedAt = Instant.parse(next(json, LOADED_AT).nextString());
         List<ModuleStamps.StoredModule> modules = new ArrayList<>();
         next(json, MODULES).beginArray();

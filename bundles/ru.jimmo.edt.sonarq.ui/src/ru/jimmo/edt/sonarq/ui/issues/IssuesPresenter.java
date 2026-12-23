@@ -72,7 +72,7 @@ public final class IssuesPresenter
         }
         IssueProjection projection = projection(input, choices.tab());
         IssueList list = grouper.group(projection, choices);
-        boolean partial = lacksIssues(input, choices.tab(), projection);
+        boolean partial = mayLackIssues(input, choices.tab());
         List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
             severity.in(projection.counts()), partial && severity.isCutIn(input.issues().baseline()),
             !choices.hidden().contains(severity))).toList();
@@ -193,22 +193,21 @@ public final class IssuesPresenter
             IssueProjection projection = projection(input, tab);
             boolean known = projection.known() && (projection.counts().total() > 0 || isResult(input, tab));
             tabs.add(new TabModel(tab, title(tab), shortTitle(tab),
-                known ? projection.counts().total() : TabModel.UNKNOWN, lacksIssues(input, tab, projection),
-                tab == selected));
+                known ? projection.counts().total() : TabModel.UNKNOWN, mayLackIssues(input, tab), tab == selected));
         }
         return tabs;
     }
 
     /**
      * Tells whether the check of the whole project may have found issues for a tab that did not fit into its list. A
-     * module that is checked live has them all.
+     * live check does not find all of them, because it leaves out some rules.
      */
-    private static boolean lacksIssues(ViewInput input, IssuesTab tab, IssueProjection projection)
+    private static boolean mayLackIssues(ViewInput input, IssuesTab tab)
     {
         return input.isCheckCut() && switch (tab)
         {
-            case OPEN_MODULE -> input.openFile() != null && !input.isCheckedLive(input.openFile());
-            case MY_CHANGES -> projection.files().stream().anyMatch(file -> !input.isCheckedLive(file.path()));
+            case OPEN_MODULE -> input.openFile() != null;
+            case MY_CHANGES -> input.hasChanges();
             case WHOLE_PROJECT -> true;
         };
     }
@@ -314,6 +313,10 @@ public final class IssuesPresenter
         }
         if (total == 0)
         {
+            if (input.isCheckCut())
+            {
+                return ""; //$NON-NLS-1$
+            }
             if (PagePresenter.isChecked(input, mine))
             {
                 return IssuesMessages.Status_MineClean;

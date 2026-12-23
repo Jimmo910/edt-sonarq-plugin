@@ -390,7 +390,7 @@ final class PagePresenter
         {
             unproven = listOnlyPage(input, IssuesMessages.Page_ModuleServerClean, true);
         }
-        if (unproven == null && !checkedLive && !isComplete(input))
+        if (unproven == null && (!checkedLive || input.isCheckCut()) && !isComplete(input))
         {
             unproven = PageModel.insteadOfRows(
                 input.withoutServer() ? IssuesMessages.Page_CheckNotListed : IssuesMessages.Page_ModuleNotListed,
@@ -494,8 +494,9 @@ final class PagePresenter
         }
         int modules = Coverage.of(projection.files()).checked();
         String checked = modules > 0 ? IssuesMessages.format(IssuesMessages.Page_Checked, modules) : ""; //$NON-NLS-1$
-        return PageModel.insteadOfRows(
-            input.editedOnly() ? IssuesMessages.Page_EditedClean : IssuesMessages.Page_MineClean,
+        String clean = input.editedOnly() ? IssuesMessages.Page_EditedClean : IssuesMessages.Page_MineClean;
+        // The live check leaves out some rules, so it does not prove that the check of the project found nothing.
+        return PageModel.insteadOfRows(input.isCheckCut() ? IssuesMessages.Page_CheckNotListed : clean,
             lines(joined(checked, whole(input)), incomplete(input),
                 input.editedOnly() ? changesProblem(input) : ""), //$NON-NLS-1$
             showWhole(input));

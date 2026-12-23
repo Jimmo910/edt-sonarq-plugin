@@ -142,18 +142,6 @@ public class CheckStoreTest
         assertTrue(read(store).isPresent());
     }
 
-    /** A check takes long, so an update of the plug-in does not throw it away. */
-    @Test
-    public void aFileOfTheEarlierVersionIsRead() throws IOException
-    {
-        StoredCheck check = check(GitHead.NONE, 2);
-        store.write("p", PROJECT, check);
-        replace("\"leftOut\":null,", "");
-        assertEquals(Optional.empty(), read(store));
-        replace("\"format\":2", "\"format\":1");
-        assertEquals(Optional.of(check), read(store));
-    }
-
     /** As many issues and modules as a very large configuration has, with long names, in the limits of the store. */
     @Test
     public void theLargestCheckIsKept() throws IOException
@@ -208,7 +196,8 @@ public class CheckStoreTest
     @Test
     public void aFileOfAnotherVersionOrWithWrongValuesIsIgnored() throws IOException
     {
-        for (List<String> change : List.of(List.of("\"format\":2", "\"format\":3"), List.of("MINOR", "UNHEARD"),
+        for (List<String> change : List.of(List.of("\"format\":2", "\"format\":1"),
+            List.of("\"format\":2", "\"format\":3"), List.of("MINOR", "UNHEARD"),
             List.of("\"abc\"", "null"), List.of("\"kept\"", "\"lost\""), List.of("20000", "\"many\"")))
         {
             store.write("p", PROJECT, check(GitHead.NONE, 1));
@@ -229,30 +218,34 @@ public class CheckStoreTest
     }
 
     @Test
-    public void aCheckThatIsTooBigLeavesTheEarlierOne() throws IOException
+    public void aCheckThatIsTooBigReplacesTheEarlierOneWithNothing() throws IOException
     {
         StoredCheck earlier = check(GitHead.NONE, 1);
         store.write("p", PROJECT, earlier);
         StoredCheck big = check(GitHead.NONE, LocalIssueProvider.MAX_ISSUES + 1);
         assertThrows(IOException.class, () -> store.write("p", PROJECT, big));
+        assertEquals("an older check must not come back as the last one", Optional.empty(), read(store));
+        store.write("p", PROJECT, earlier);
+        store.write("q", PROJECT, earlier);
         CheckStore small = new CheckStore(folder, 3, 10, LIMIT);
         assertThrows(IOException.class, () -> small.write("p", PROJECT, earlier));
-        assertEquals(Optional.of(earlier), read(store));
+        assertEquals(Optional.empty(), read(store));
+        assertEquals(Optional.of(earlier), store.read("q", PROJECT, CONDITIONS));
         try (Stream<Path> files = Files.list(folder))
         {
             assertEquals("nothing else is left", 1, files.count());
         }
     }
 
-    /** Such a file would be refused later, and the earlier one would be lost. */
+    /** Such a file would be refused later. */
     @Test
-    public void aCheckThatWouldUnpackToTooMuchLeavesTheEarlierOne() throws IOException
+    public void aCheckThatWouldUnpackToTooMuchIsNotWritten() throws IOException
     {
         StoredCheck earlier = check(GitHead.NONE, 1);
         CheckStore small = new CheckStore(folder, 3, LIMIT, 2_000);
         small.write("p", PROJECT, earlier);
         assertThrows(IOException.class, () -> small.write("p", PROJECT, check(GitHead.NONE, 1_000)));
-        assertEquals(Optional.of(earlier), read(small));
+        assertEquals(Optional.empty(), read(small));
     }
 
     @Test

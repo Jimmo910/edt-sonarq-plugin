@@ -273,8 +273,7 @@ final class HeaderPresenter
         {
             if (baseline.completeness() == Completeness.TRUNCATED)
             {
-                return baseline.leftOut() != null ? mostSevere(baseline) : IssuesMessages
-                    .format(IssuesMessages.Status_CheckTruncated, baseline.loaded(), baseline.serverTotal());
+                return mostSevere(baseline);
             }
             int unchecked = input.unchecked().size();
             return unchecked > 0 ? IssuesMessages.format(IssuesMessages.Status_CheckUncovered, unchecked) : EMPTY;
