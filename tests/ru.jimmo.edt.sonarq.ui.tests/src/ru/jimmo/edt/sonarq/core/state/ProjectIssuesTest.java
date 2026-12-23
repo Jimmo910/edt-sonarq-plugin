@@ -222,9 +222,9 @@ public class ProjectIssuesTest
         assertEquals(Completeness.TRUNCATED, issues.merged().baseline().completeness());
     }
 
-    /** Of a severity that lost its place nothing is known, so nothing of it counts as fixed. */
+    /** Every check is a source of its own, and the store says what its limit left out. */
     @Test
-    public void whatALimitLeftOutIsNotFixed()
+    public void aLimitedCheckReplacesTheOneBeforeIt()
     {
         load(Layer.BASELINE, cut("r1", Map.of(SonarSeverity.MINOR, 5), issue("n1", A, 2, SonarSeverity.MINOR)));
         assertTrue(issues.merged().baseline().lacks(SonarSeverity.MINOR));
@@ -233,7 +233,7 @@ public class ProjectIssuesTest
         assertEquals(Acceptance.ACCEPTED, load(Layer.BASELINE,
             cut("r2", Map.of(SonarSeverity.MINOR, 6), issue("c1", A, 1, SonarSeverity.CRITICAL))));
 
-        assertEquals("c1@1* n1@2*~", shown(A));
+        assertEquals("c1@1*", shown(A));
         assertEquals(List.of(), issues.merged().files().get(A).hidden());
         LayerStatus status = issues.merged().baseline();
         assertEquals(1, status.loaded());
@@ -255,7 +255,7 @@ public class ProjectIssuesTest
     private static ServerIssues cut(String analysisId, Map<SonarSeverity, Integer> leftOut, SonarIssue... found)
     {
         int total = found.length + leftOut.values().stream().mapToInt(Integer::intValue).sum();
-        return new ServerIssues("main", analysisId, null, List.of(found), Completeness.TRUNCATED,
+        return new ServerIssues("check " + analysisId, analysisId, null, List.of(found), Completeness.TRUNCATED,
             Completeness.COMPLETE, Map.of(), total, Instant.EPOCH, leftOut);
     }
 
