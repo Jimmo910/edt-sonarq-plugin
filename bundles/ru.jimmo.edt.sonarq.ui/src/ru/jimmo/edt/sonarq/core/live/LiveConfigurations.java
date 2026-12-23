@@ -40,12 +40,18 @@ public final class LiveConfigurations
     static final String PARSE_ERROR = "ParseError"; //$NON-NLS-1$
 
     /**
-     * Rules that give false findings in live analysis: they look for methods in other modules, which are empty in the
-     * mirror. Sorted, because the order gets into the configuration and its fingerprint.
+     * Rules that give false findings in live analysis; the check of the whole project has them. Sorted, because the
+     * order gets into the configuration and its fingerprint.
+     *
+     * <p>The first four look for methods in other modules, which are empty in the mirror. The others compare the text
+     * with properties of the metadata, which the engine reads only when it starts: after a change of both, such as
+     * another name of a handler, they would report the right text.
      */
     static final SortedSet<String> ALWAYS_OFF = Collections.unmodifiableSortedSet(new TreeSet<>(List.of(
         "MissingCommonModuleMethod", "MissingEventSubscriptionHandler", //$NON-NLS-1$ //$NON-NLS-2$
-        "ScheduledJobHandler", "UnknownMember"))); //$NON-NLS-1$ //$NON-NLS-2$
+        "ScheduledJobHandler", "UnknownMember", //$NON-NLS-1$ //$NON-NLS-2$
+        "QueryToMissingMetadata", "UnsafeFindByCode", //$NON-NLS-1$ //$NON-NLS-2$
+        "WrongHttpServiceHandler", "WrongWebServiceHandler"))); //$NON-NLS-1$ //$NON-NLS-2$
 
     private static final String DIAGNOSTICS = "diagnostics"; //$NON-NLS-1$
     private static final String PARAMETERS = "parameters"; //$NON-NLS-1$

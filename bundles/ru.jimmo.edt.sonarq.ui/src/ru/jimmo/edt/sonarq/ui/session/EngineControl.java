@@ -41,9 +41,10 @@ import ru.jimmo.edt.sonarq.ui.session.EngineStatus.Problem;
  * that moment.
  *
  * <p>Changed metadata: a running engine does not notice them. The mirror is refreshed shortly after a change, but a
- * restart costs up to a minute, so it is done only when objects or modules appeared or disappeared or a common module
- * was changed (its context decides what can be called from where); other properties hardly influence the rules. And
- * not more often than every {@link #RESTART_PAUSE} milliseconds.
+ * restart costs up to a minute, so it is done only when objects or modules appeared or disappeared, or a common module
+ * (its context decides what can be called from where) or the configuration itself (its compatibility and modality modes)
+ * was changed. The rules that compare the text with other properties are off, see {@link LiveConfigurations}. And not
+ * more often than every {@link #RESTART_PAUSE} milliseconds.
  *
  * <p>One thing at a time writes the mirror: a preparation or a refresh. The next one waits for the end of the last one,
  * also of a cancelled one.
@@ -291,7 +292,8 @@ final class EngineControl implements EngineSlot.Client
     /**
      * Records that metadata or the set of modules changed on the disk.
      *
-     * @param relevant whether an object or a module appeared or disappeared, or a common module was changed
+     * @param relevant whether an object or a module appeared or disappeared, or a common module or the configuration
+     *     itself was changed
      */
     void metadataChanged(boolean relevant)
     {

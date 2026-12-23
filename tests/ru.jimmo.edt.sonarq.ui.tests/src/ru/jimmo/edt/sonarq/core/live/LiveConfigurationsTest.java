@@ -137,11 +137,12 @@ public class LiveConfigurationsTest
             LiveConfigurations.fromLocalSettings(Set.of("LineLength", "ParseError"), null, "en");
         JsonObject parameters = diagnostics(configuration).getAsJsonObject("parameters");
         assertEquals("{\"LineLength\":false,\"MissingCommonModuleMethod\":false,"
-            + "\"MissingEventSubscriptionHandler\":false,\"ScheduledJobHandler\":false,\"UnknownMember\":false}",
-            parameters.toString());
+            + "\"MissingEventSubscriptionHandler\":false,\"QueryToMissingMetadata\":false,"
+            + "\"ScheduledJobHandler\":false,\"UnknownMember\":false,\"UnsafeFindByCode\":false,"
+            + "\"WrongHttpServiceHandler\":false,\"WrongWebServiceHandler\":false}", parameters.toString());
         for (String rule : LiveConfigurations.ALWAYS_OFF)
         {
-            assertFalse("it looks into modules that are empty here", configuration.evaluatedRules()
+            assertFalse(rule + " would be wrong", configuration.evaluatedRules()
                 .contains(PREFIX + rule));
         }
         assertFalse(configuration.evaluatedRules().contains(PREFIX + "LineLength"));
