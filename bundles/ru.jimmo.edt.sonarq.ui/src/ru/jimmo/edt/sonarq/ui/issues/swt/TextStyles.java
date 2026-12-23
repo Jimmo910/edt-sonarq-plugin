@@ -12,6 +12,7 @@ import java.util.List;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Font;
 import org.eclipse.swt.widgets.Composite;
 
@@ -23,6 +24,9 @@ final class TextStyles
     private static final int PARAGRAPH_GAP = 7;
 
     private static final int CODE_INDENT = 8;
+
+    /** The key of the wanted colours in a text. */
+    private static final String COLOURS = "ru.jimmo.edt.sonarq.colours"; //$NON-NLS-1$
 
     private TextStyles()
     {
@@ -38,7 +42,38 @@ final class TextStyles
         StyledText text = new StyledText(parent, SWT.READ_ONLY | SWT.MULTI | style);
         text.setEditable(false);
         text.setCaret(null);
+        text.addListener(SWT.Paint, _ -> keepColours(text));
         return text;
+    }
+
+    /**
+     * Sets the colours of a text made by {@link #readOnly}.
+     *
+     * @param text the widget, not {@code null}
+     * @param background its background, not {@code null}
+     * @param foreground its foreground, not {@code null}
+     */
+    static void colour(StyledText text, Color background, Color foreground)
+    {
+        text.setData(COLOURS, new Color[] { background, foreground });
+        text.setBackground(background);
+        text.setForeground(foreground);
+    }
+
+    /** The dark theme of EDT gives every text the colours of an editor again when another part becomes active. */
+    private static void keepColours(StyledText text)
+    {
+        if (text.getData(COLOURS) instanceof Color[] wanted
+            && !(wanted[0].equals(text.getBackground()) && wanted[1].equals(text.getForeground())))
+        {
+            text.getDisplay().asyncExec(() ->
+            {
+                if (!text.isDisposed() && text.getData(COLOURS) instanceof Color[] current)
+                {
+                    colour(text, current[0], current[1]);
+                }
+            });
+        }
     }
 
     /**

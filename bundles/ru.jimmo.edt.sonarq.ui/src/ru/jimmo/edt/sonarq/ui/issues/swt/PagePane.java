@@ -148,8 +148,7 @@ final class PagePane extends ScrolledComposite
     {
         StyledText text = TextStyles.readOnly(content, SWT.WRAP);
         text.setText(value);
-        text.setBackground(content.getBackground());
-        text.setForeground(palette.text());
+        TextStyles.colour(text, palette.base(), palette.text());
         GridData data = new GridData(SWT.FILL, SWT.TOP, true, false);
         data.verticalIndent = indent;
         text.setLayoutData(data);

@@ -25,6 +25,7 @@ import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeColumn;
 import org.eclipse.swt.widgets.TreeItem;
 
+import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan.Column;
@@ -125,6 +126,11 @@ final class IssueTable
     private MergedIssue selected;
 
     private Position selectedPosition;
+
+    /** The key of the group and the row the selected issue had while its place in the code was known. */
+    private String knownGroup;
+
+    private int knownRow;
 
     /** The key of the selected group, {@code null} when an issue or nothing is selected. */
     private String selectedGroup;
@@ -286,7 +292,7 @@ final class IssueTable
         Optional<Position> position = list.find(selected != null ? IssueKey.of(selected) : null);
         if (position.isEmpty() && change == Change.DATA && selectedPosition != null)
         {
-            position = list.nearest(selectedPosition);
+            position = list.nearest(formerPosition());
         }
         if (position.isEmpty() && !list.groups().isEmpty() && list.groups().getFirst().expanded())
         {
@@ -295,6 +301,7 @@ final class IssueTable
         MergedIssue before = selected;
         selected = position.map(list::at).orElse(null);
         selectedPosition = position.orElse(null);
+        rememberPlace();
         selectedGroup = null;
         if (position.isPresent())
         {
@@ -305,6 +312,36 @@ final class IssueTable
         {
             handler.selected(selected);
         }
+    }
+
+    /**
+     * An issue whose code has just been changed waits for its check at the end of the group. When it goes, the next
+     * selection is the neighbour of its former row.
+     */
+    private void rememberPlace()
+    {
+        if (selected != null && selectedPosition != null && selected.place() != IssuePlace.UNKNOWN)
+        {
+            knownGroup = list.groups().get(selectedPosition.group()).key();
+            knownRow = selectedPosition.row();
+        }
+        else if (selected == null || selectedPosition == null)
+        {
+            knownGroup = null;
+        }
+    }
+
+    /** The groups may have changed places meanwhile. */
+    private Position formerPosition()
+    {
+        for (int i = 0; knownGroup != null && i < list.groups().size(); i++)
+        {
+            if (list.groups().get(i).key().equals(knownGroup))
+            {
+                return new Position(i, knownRow);
+            }
+        }
+        return selectedPosition;
     }
 
     private boolean reselectGroup()
@@ -755,6 +792,9 @@ final class IssueTable
     {
         selected = item != null ? issue(item) : null;
         selectedPosition = list.find(selected != null ? IssueKey.of(selected) : null).orElse(null);
+        // The row of another issue says nothing about this one.
+        knownGroup = null;
+        rememberPlace();
         IssueGroup group = item != null ? group(item) : null;
         selectedGroup = group != null ? group.key() : null;
         handler.selected(selected);

@@ -145,13 +145,13 @@ final class DetailsPane extends Composite
 
     void apply(Palette palette)
     {
-        for (Control control : new Control[] { this, title, description, buttons })
+        for (Control control : new Control[] { this, title, buttons })
         {
             control.setBackground(palette.base());
         }
         setForeground(palette.text());
         title.setForeground(palette.text());
-        description.setForeground(palette.text());
+        TextStyles.colour(description, palette.base(), palette.text());
         buttons.setForeground(palette.text());
         showText(palette);
     }

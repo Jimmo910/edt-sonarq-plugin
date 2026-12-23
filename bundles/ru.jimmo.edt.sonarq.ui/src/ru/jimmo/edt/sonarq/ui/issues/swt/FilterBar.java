@@ -144,6 +144,16 @@ final class FilterBar extends Composite
                 getDisplay().timerExec(SEARCH_DELAY, searchLater);
             }
         });
+        field.addListener(SWT.DefaultSelection, event ->
+        {
+            // The cross only tells that it was pressed, the text is left to its owner.
+            if (event.detail == SWT.ICON_CANCEL)
+            {
+                getDisplay().timerExec(-1, searchLater);
+                clearSearch();
+                handler.searchChanged(""); //$NON-NLS-1$
+            }
+        });
         field.addListener(SWT.KeyDown, event ->
         {
             if (event.keyCode == SWT.ARROW_DOWN)

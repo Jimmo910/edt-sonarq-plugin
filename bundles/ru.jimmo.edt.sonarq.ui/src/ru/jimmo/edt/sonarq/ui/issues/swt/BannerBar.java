@@ -84,8 +84,7 @@ final class BannerBar extends Composite
     void apply(Palette palette)
     {
         setBackground(palette.banner());
-        text.setBackground(palette.banner());
-        text.setForeground(palette.text());
+        TextStyles.colour(text, palette.banner(), palette.text());
     }
 
     /** The text on the left, the links on the right or below. */
