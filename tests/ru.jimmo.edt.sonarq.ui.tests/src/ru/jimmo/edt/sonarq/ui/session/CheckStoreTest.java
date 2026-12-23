@@ -15,11 +15,13 @@ import static org.junit.Assert.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -140,6 +142,55 @@ public class CheckStoreTest
         assertTrue(read(store).isPresent());
     }
 
+    /** A check takes long, so an update of the plug-in does not throw it away. */
+    @Test
+    public void aFileOfTheEarlierVersionIsRead() throws IOException
+    {
+        StoredCheck check = check(GitHead.NONE, 2);
+        store.write("p", PROJECT, check);
+        replace("\"leftOut\":null,", "");
+        assertEquals(Optional.empty(), read(store));
+        replace("\"format\":2", "\"format\":1");
+        assertEquals(Optional.of(check), read(store));
+    }
+
+    /** As many issues and modules as a very large configuration has, with long names, in the limits of the store. */
+    @Test
+    public void theLargestCheckIsKept() throws IOException
+    {
+        List<ModuleStamps.StoredModule> modules = new ArrayList<>();
+        for (int i = 0; i < 15_000; i++)
+        {
+            String hash = String.format("%040x", BigInteger.valueOf(i * 2_654_435_761L).pow(4));
+            modules.add(new ModuleStamps.StoredModule(moduleOf(i), 40_000 + i, 1_766_000_000_123L + i, hash));
+        }
+        List<SonarIssue> issues = new ArrayList<>();
+        for (int i = 0; i < LocalIssueProvider.MAX_ISSUES; i++)
+        {
+            String path = moduleOf(i % modules.size());
+            issues.add(new SonarIssue("CognitiveComplexity:" + path + ':' + i + ":5", "bsl:CognitiveComplexity",
+                SonarSeverity.MAJOR, SonarIssueType.CODE_SMELL, "p:" + path,
+                "Когнитивная сложность метода \"ПриСозданииНаСервереПродолжение" + i
+                    + "\" равна 24, а допустимо не больше 15. Разделите метод на несколько методов поменьше",
+                i));
+        }
+        StoredCheck check = new StoredCheck(CONDITIONS, GitHead.NONE, TIME, modules, List.of(),
+            new ServerIssues("whole check", "check " + TIME, null, issues, Completeness.TRUNCATED,
+                Completeness.COMPLETE, Map.of(), 800_000, TIME,
+                Map.of(SonarSeverity.MAJOR, 50_000, SonarSeverity.INFO, 700_000)));
+        CheckStore real = new CheckStore(folder);
+
+        real.write("p", PROJECT, check);
+
+        assertEquals(Optional.of(check), read(real));
+    }
+
+    private static String moduleOf(int number)
+    {
+        return "src/Documents/РеализацияТоваровИУслугСПродолжением" + number
+            + "/Forms/ФормаДокументаДляОтветственногоИсполнителя/Module.bsl";
+    }
+
     private void replace(String old, String text) throws IOException
     {
         String json;
@@ -157,7 +208,7 @@ public class CheckStoreTest
     @Test
     public void aFileOfAnotherVersionOrWithWrongValuesIsIgnored() throws IOException
     {
-        for (List<String> change : List.of(List.of("\"format\":1", "\"format\":2"), List.of("MINOR", "UNHEARD"),
+        for (List<String> change : List.of(List.of("\"format\":2", "\"format\":3"), List.of("MINOR", "UNHEARD"),
             List.of("\"abc\"", "null"), List.of("\"kept\"", "\"lost\""), List.of("20000", "\"many\"")))
         {
             store.write("p", PROJECT, check(GitHead.NONE, 1));

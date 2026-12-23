@@ -52,6 +52,12 @@ public class ChangedLinesIssueFilterTest
         };
     }
 
+    private static List<SonarIssue> keepChanged(List<SonarIssue> issues, String projectKey, Path projectRoot,
+        ChangedLines changed)
+    {
+        return issues.stream().filter(ChangedLinesIssueFilter.onChanged(projectKey, projectRoot, changed)).toList();
+    }
+
     @Test
     public void keepsOnlyChangedLinesWhenProjectIsRepoRoot()
     {
@@ -60,7 +66,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue dropped = issue("proj:src/CommonModules/A/Module.bsl", 11);
         ChangedLines cl = fake(root.toFile(), Set.of("src/CommonModules/A/Module.bsl#10"), Set.of());
 
-        List<SonarIssue> out = ChangedLinesIssueFilter.keepChanged(List.of(kept, dropped), "proj", root, cl);
+        List<SonarIssue> out = keepChanged(List.of(kept, dropped), "proj", root, cl);
 
         assertEquals(List.of(kept), out);
     }
@@ -73,7 +79,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue kept = issue("erp:src/CommonModules/A/Module.bsl", 5);
         ChangedLines cl = fake(repo.toFile(), Set.of("apps/erp/src/CommonModules/A/Module.bsl#5"), Set.of());
 
-        List<SonarIssue> out = ChangedLinesIssueFilter.keepChanged(List.of(kept), "erp", proj, cl);
+        List<SonarIssue> out = keepChanged(List.of(kept), "erp", proj, cl);
 
         assertEquals(1, out.size());
     }
@@ -102,7 +108,7 @@ public class ChangedLinesIssueFilterTest
             }
         };
         List<SonarIssue> in = List.of(issue("p:src/M.bsl", 1));
-        assertEquals(in, ChangedLinesIssueFilter.keepChanged(in, "p", Path.of("C:/p"), unavailable));
+        assertEquals(in, keepChanged(in, "p", Path.of("C:/p"), unavailable));
     }
 
     @Test
@@ -112,7 +118,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue fileLevel = issue("proj:src/CommonModules/A/Module.bsl", 0);
         ChangedLines cl = fake(root.toFile(), Set.of(), Set.of("src/CommonModules/A/Module.bsl"));
         assertEquals(List.of(fileLevel),
-            ChangedLinesIssueFilter.keepChanged(List.of(fileLevel), "proj", root, cl));
+            keepChanged(List.of(fileLevel), "proj", root, cl));
     }
 
     @Test
@@ -122,7 +128,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue outsideProject = issue("otherProject:src/X.bsl", 999);
         ChangedLines cl = fake(root.toFile(), Set.of(), Set.of());
 
-        List<SonarIssue> out = ChangedLinesIssueFilter.keepChanged(List.of(outsideProject), "proj", root, cl);
+        List<SonarIssue> out = keepChanged(List.of(outsideProject), "proj", root, cl);
 
         assertEquals(List.of(outsideProject), out);
     }
@@ -138,7 +144,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue kept = issue("proj:src/CommonModules/A/Module.bsl", 10);
         ChangedLines cl = fake(workTree.toFile(), Set.of(), Set.of());
 
-        List<SonarIssue> out = ChangedLinesIssueFilter.keepChanged(List.of(kept), "proj", proj, cl);
+        List<SonarIssue> out = keepChanged(List.of(kept), "proj", proj, cl);
 
         assertEquals(List.of(kept), out);
     }
@@ -154,7 +160,7 @@ public class ChangedLinesIssueFilterTest
         SonarIssue kept = issue("proj:src/CommonModules/A/Module.bsl", 10);
         ChangedLines cl = fake(workTree.toFile(), Set.of(), Set.of());
 
-        List<SonarIssue> out = ChangedLinesIssueFilter.keepChanged(List.of(kept), "proj", proj, cl);
+        List<SonarIssue> out = keepChanged(List.of(kept), "proj", proj, cl);
 
         assertEquals(List.of(kept), out);
     }

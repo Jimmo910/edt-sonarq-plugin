@@ -6,6 +6,8 @@
 
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
+import static org.junit.Assert.assertEquals;
+
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +22,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
+import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveMode;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
@@ -114,6 +117,23 @@ public class IssuesPanelPicturesTest
             Tree tree = window.panel.table().control();
             tree.setSelection(tree.getItem(0));
         });
+    }
+
+    /** The most issues a check without a server gives. */
+    @Test
+    public void theLargestCheck() throws IOException
+    {
+        int limit = LocalIssueProvider.MAX_ISSUES;
+        LayerStatus check = new LayerStatus("check", "1", null, Completeness.TRUNCATED, Completeness.COMPLETE, false,
+            limit, 72_203, Samples.LOADED, Map.of(SonarSeverity.MINOR, 20_000, SonarSeverity.INFO, 2_203));
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER).withSnapshot(
+            Samples.snapshot(check, List.of(), List.copyOf(Samples.large(limit, 25).files().values())));
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        shoot("60-largest-check-wide", WIDE, input, whole);
+        shoot("61-largest-check-narrow", NARROW, input, whole);
+        shoot("62-largest-check-flat", WIDE, input, whole.withGrouping(Grouping.NONE),
+            window -> assertEquals(limit, window.panel.table().control().getItemCount()));
+        shoot("63-largest-check-by-severity", WIDE, input, whole.withGrouping(Grouping.SEVERITY));
     }
 
     @Test

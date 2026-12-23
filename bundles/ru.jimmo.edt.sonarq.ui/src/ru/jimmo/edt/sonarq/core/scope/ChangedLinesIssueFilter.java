@@ -7,8 +7,8 @@
 package ru.jimmo.edt.sonarq.core.scope;
 
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import ru.jimmo.edt.sonarq.core.mapping.ComponentPathMapper;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
@@ -23,31 +23,29 @@ public final class ChangedLinesIssueFilter
     }
 
     /**
-     * Filters {@code issues} down to those on changed lines. Degrades to returning {@code issues}
-     * unchanged when {@code changed} is not {@link ChangedLines#available() available}.
+     * Creates a filter for the issues on changed lines. Degrades to one that keeps every issue when
+     * {@code changed} is not {@link ChangedLines#available() available}.
      *
-     * @param issues the parsed issues, not {@code null}
      * @param projectKey the project key that prefixes component keys, not {@code null}
      * @param projectRoot the EDT project location, not {@code null}
      * @param changed the changed-lines lookup, not {@code null}
-     * @return the retained issues, never {@code null}
+     * @return tells which issues to retain, never {@code null}
      */
-    public static List<SonarIssue> keepChanged(List<SonarIssue> issues, String projectKey, Path projectRoot,
-        ChangedLines changed)
+    public static Predicate<SonarIssue> onChanged(String projectKey, Path projectRoot, ChangedLines changed)
     {
         if (!changed.available())
         {
-            return issues;
+            return issue -> true;
         }
         Optional<String> prefix = relativePrefix(changed.workTreeRoot().toPath(), projectRoot);
         // Fail open exactly like the !available() branch above: a prefix we cannot resolve must never be
         // treated as "nothing matches", or every issue would silently vanish.
         if (prefix.isEmpty())
         {
-            return issues;
+            return issue -> true;
         }
         String prefixValue = prefix.get();
-        return issues.stream().filter(issue -> keep(issue, projectKey, prefixValue, changed)).toList();
+        return issue -> keep(issue, projectKey, prefixValue, changed);
     }
 
     /**

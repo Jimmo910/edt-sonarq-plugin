@@ -72,8 +72,10 @@ public final class IssuesPresenter
         }
         IssueProjection projection = projection(input, choices.tab());
         IssueList list = grouper.group(projection, choices);
+        boolean partial = lacksIssues(input, choices.tab(), projection);
         List<ChipModel> chips = Arrays.stream(SeverityGroup.values()).map(severity -> new ChipModel(severity,
-            severity.in(projection.counts()), !choices.hidden().contains(severity))).toList();
+            severity.in(projection.counts()), partial && severity.isCutIn(input.issues().baseline()),
+            !choices.hidden().contains(severity))).toList();
         String status = status(input, choices, projection, list, false);
         String brief = status(input, choices, projection, list, true);
         // A visible line is never blank: the long text is cut when there is no short one.
@@ -191,9 +193,24 @@ public final class IssuesPresenter
             IssueProjection projection = projection(input, tab);
             boolean known = projection.known() && (projection.counts().total() > 0 || isResult(input, tab));
             tabs.add(new TabModel(tab, title(tab), shortTitle(tab),
-                known ? projection.counts().total() : TabModel.UNKNOWN, tab == selected));
+                known ? projection.counts().total() : TabModel.UNKNOWN, lacksIssues(input, tab, projection),
+                tab == selected));
         }
         return tabs;
+    }
+
+    /**
+     * Tells whether the check of the whole project may have found issues for a tab that did not fit into its list. A
+     * module that is checked live has them all.
+     */
+    private static boolean lacksIssues(ViewInput input, IssuesTab tab, IssueProjection projection)
+    {
+        return input.isCheckCut() && switch (tab)
+        {
+            case OPEN_MODULE -> input.openFile() != null && !input.isCheckedLive(input.openFile());
+            case MY_CHANGES -> projection.files().stream().anyMatch(file -> !input.isCheckedLive(file.path()));
+            case WHOLE_PROJECT -> true;
+        };
     }
 
     /** Tells whether zero issues in a tab are a result, and not the lack of one. */

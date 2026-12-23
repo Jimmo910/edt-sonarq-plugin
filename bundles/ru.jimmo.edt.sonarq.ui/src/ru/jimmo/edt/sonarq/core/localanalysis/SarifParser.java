@@ -14,13 +14,13 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.stream.JsonReader;
@@ -43,7 +43,7 @@ import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
  * character) and then into an object tree (several times that again) would exhaust the IDE's heap with an
  * {@link OutOfMemoryError}, which, being an {@link Error}, no {@code catch (RuntimeException)} in the job
  * layer would contain. Streaming keeps the resident cost proportional to the issues actually kept, not to
- * the report size.
+ * the report size. With an issue limit the most severe issues are kept, see {@link IssueSelection}.
  *
  * <p>Members are handled in whatever order they arrive: SARIF puts {@code runs[].tool} before
  * {@code runs[].results} in practice, but nothing here relies on that. Nothing needs buffering either - a
@@ -115,7 +115,7 @@ public final class SarifParser
      *
      * <p>This overload takes the whole document as a {@link String} and is therefore only appropriate for
      * reports of a known, bounded size (test fixtures, catalog-only reports). Prefer
-     * {@link #parse(Path, String, String, int)} for a report an analysis run produced.
+     * {@link #parse(Path, String, String, int, Predicate)} for a report an analysis run produced.
      *
      * @param json the SARIF document, not {@code null}
      * @param projectKey the SonarQube project key used to build component keys, not {@code null}
@@ -126,7 +126,7 @@ public final class SarifParser
     {
         try (Reader reader = new StringReader(json))
         {
-            return parse(reader, projectKey, uriBasePrefix, NO_ISSUE_LIMIT);
+            return parse(reader, projectKey, uriBasePrefix, NO_ISSUE_LIMIT, issue -> true);
         }
         catch (IOException e)
         {
@@ -147,7 +147,7 @@ public final class SarifParser
      */
     public static SarifReport parse(Path reportFile, String projectKey) throws IOException
     {
-        return parse(reportFile, projectKey, EMPTY, NO_ISSUE_LIMIT);
+        return parse(reportFile, projectKey, EMPTY, NO_ISSUE_LIMIT, issue -> true);
     }
 
     /**
@@ -161,17 +161,18 @@ public final class SarifParser
      * @param projectKey the SonarQube project key used to build component keys, not {@code null}
      * @param uriBasePrefix the absolute path prefix to strip from artifact URIs, may be empty or {@code null}
      * @param maxIssues the maximum number of issues to keep, or {@link #NO_ISSUE_LIMIT} for all of them
-     * @return the parsed report, never {@code null}; {@link SarifReport#totalResults()} counts every result
-     *     in the file, including those dropped by the limit
+     * @param wanted tells which issues count at all; the others are neither kept nor counted, not {@code null}
+     * @return the parsed report, never {@code null}; {@link SarifReport#totalResults()} counts every wanted
+     *     result in the file, including those dropped by the limit
      * @throws IOException if the file cannot be read
      * @throws JsonSyntaxException if the report is malformed or truncated
      */
-    public static SarifReport parse(Path reportFile, String projectKey, String uriBasePrefix, int maxIssues)
-        throws IOException
+    public static SarifReport parse(Path reportFile, String projectKey, String uriBasePrefix, int maxIssues,
+        Predicate<SonarIssue> wanted) throws IOException
     {
         try (Reader reader = Files.newBufferedReader(reportFile, StandardCharsets.UTF_8))
         {
-            return parse(reader, projectKey, uriBasePrefix, maxIssues);
+            return parse(reader, projectKey, uriBasePrefix, maxIssues, wanted);
         }
     }
 
@@ -179,22 +180,23 @@ public final class SarifParser
      * Streams a SARIF report off a {@link Reader} into issues and rule descriptions, keeping at most
      * {@code maxIssues} of them.
      *
-     * <p>Results beyond {@code maxIssues} are skipped token by token but still counted, so the caller can
-     * report a truthful "showing first N of M" total without holding on to the surplus.
+     * <p>When there are more, the most severe ones are kept, see {@link IssueSelection}. The others are still
+     * counted, so the caller can report a truthful "showing N of M" total without holding on to the surplus.
      *
      * @param reader the SARIF document reader, not {@code null}; not closed by this method
      * @param projectKey the SonarQube project key used to build component keys, not {@code null}
      * @param uriBasePrefix the absolute path prefix to strip from artifact URIs, may be empty or {@code null}
      * @param maxIssues the maximum number of issues to keep, or {@link #NO_ISSUE_LIMIT} for all of them
+     * @param wanted tells which issues count at all; the others are neither kept nor counted, not {@code null}
      * @return the parsed report, never {@code null}; empty when {@code runs} is absent or empty
      * @throws IOException if the reader fails
      * @throws JsonSyntaxException if the report is malformed or truncated
      */
-    public static SarifReport parse(Reader reader, String projectKey, String uriBasePrefix, int maxIssues)
-        throws IOException
+    public static SarifReport parse(Reader reader, String projectKey, String uriBasePrefix, int maxIssues,
+        Predicate<SonarIssue> wanted) throws IOException
     {
         JsonReader json = new JsonReader(reader);
-        ReportBuilder builder = new ReportBuilder(projectKey, uriBasePrefix, maxIssues);
+        ReportBuilder builder = new ReportBuilder(projectKey, uriBasePrefix, maxIssues, wanted);
         try
         {
             readRoot(json, builder);
@@ -440,8 +442,7 @@ public final class SarifParser
     }
 
     /**
-     * Streams the {@code results} array, materializing at most the builder's issue limit and skipping - but
-     * still counting - the rest.
+     * Streams the {@code results} array result by result into the builder, which decides what to keep.
      *
      * @param json the pull parser positioned on the member's value, not {@code null}
      * @param builder collects the issues, not {@code null}
@@ -455,20 +456,12 @@ public final class SarifParser
         }
         while (json.hasNext())
         {
-            if (builder.wantsMoreIssues())
-            {
-                builder.addIssue(readResult(json, builder));
-            }
-            else
-            {
-                json.skipValue();
-            }
-            builder.countResult();
+            readResult(json, builder);
         }
         json.endArray();
     }
 
-    private static SonarIssue readResult(JsonReader json, ReportBuilder builder) throws IOException
+    private static void readResult(JsonReader json, ReportBuilder builder) throws IOException
     {
         String ruleId = EMPTY;
         String level = EMPTY;
@@ -500,7 +493,7 @@ public final class SarifParser
             }
         }
         json.endObject();
-        return builder.toIssue(ruleId, level, message, location);
+        builder.addResult(ruleId, level, message, location);
     }
 
     private static String readMessageText(JsonReader json) throws IOException
@@ -922,7 +915,7 @@ public final class SarifParser
 
     /**
      * Accumulates one report as it streams past: the rule catalog, the issues kept within the limit, and
-     * the count of every result seen.
+     * the counts of the others.
      */
     private static final class ReportBuilder
     {
@@ -930,28 +923,33 @@ public final class SarifParser
 
         private final String uriBasePrefix;
 
-        private final int maxIssues;
+        private final Predicate<SonarIssue> wanted;
+
+        private final IssueSelection selection;
 
         private final DiagnosticCategories categories = DiagnosticCategories.load();
-
-        private final List<SonarIssue> issues = new ArrayList<>();
 
         private final Map<String, SonarRule> rules = new LinkedHashMap<>();
 
         private final Set<String> usedKeys = new HashSet<>();
 
-        private int totalResults;
+        /** One object for every rule id, because all issues of a rule have equal ones. */
+        private final Map<String, String> ruleIds = new HashMap<>();
 
-        ReportBuilder(String projectKey, String uriBasePrefix, int maxIssues)
+        /** The address of the latest result; the next one is mostly about the same file. */
+        private String uri = EMPTY;
+
+        private String path = EMPTY;
+
+        private String componentKey;
+
+        ReportBuilder(String projectKey, String uriBasePrefix, int maxIssues, Predicate<SonarIssue> wanted)
         {
             this.projectKey = projectKey;
             this.uriBasePrefix = uriBasePrefix;
-            this.maxIssues = maxIssues;
-        }
-
-        boolean wantsMoreIssues()
-        {
-            return issues.size() < maxIssues;
+            this.wanted = wanted;
+            selection = new IssueSelection(maxIssues);
+            componentKey = projectKey + ':';
         }
 
         void addRule(SonarRule rule)
@@ -959,30 +957,45 @@ public final class SarifParser
             rules.put(rule.key(), rule);
         }
 
-        void addIssue(SonarIssue issue)
+        void addResult(String ruleId, String level, String message, ResultLocation location)
         {
-            issues.add(issue);
+            SonarIssue issue = toIssue(ruleId, level, message, location);
+            if (!wanted.test(issue) || !selection.accepts(issue.severity()))
+            {
+                return;
+            }
+            SonarIssue removed = selection.add(withUniqueKey(issue));
+            if (removed != null)
+            {
+                usedKeys.remove(removed.key());
+            }
         }
 
-        void countResult()
+        private SonarIssue withUniqueKey(SonarIssue issue)
         {
-            totalResults++;
+            String key = uniqueKey(issue.key(), usedKeys);
+            return key.equals(issue.key()) ? issue : new SonarIssue(key, issue.ruleKey(), issue.severity(),
+                issue.type(), issue.componentKey(), issue.message(), issue.line());
         }
 
-        SonarIssue toIssue(String ruleId, String level, String message, ResultLocation location)
+        private SonarIssue toIssue(String ruleId, String level, String message, ResultLocation location)
         {
             SonarSeverity severity = severityFromLevel(level);
             SonarIssueType type = issueTypeOf(categories.typeOf(ruleId));
-            String uri = normalizeUri(location.uri, uriBasePrefix);
-            String componentKey = projectKey + ":" + uri; //$NON-NLS-1$
-            String key = uniqueKey(ruleId + ":" + uri + ":" + location.line //$NON-NLS-1$ //$NON-NLS-2$
-                + ":" + location.column, usedKeys); //$NON-NLS-1$
-            return new SonarIssue(key, ruleId, severity, type, componentKey, message, location.line);
+            if (!uri.equals(location.uri))
+            {
+                uri = location.uri;
+                path = normalizeUri(uri, uriBasePrefix);
+                componentKey = projectKey + ':' + path;
+            }
+            String key = ruleId + ':' + path + ':' + location.line + ':' + location.column;
+            return new SonarIssue(key, ruleIds.computeIfAbsent(ruleId, id -> id), severity, type, componentKey,
+                message, location.line);
         }
 
         SarifReport build()
         {
-            return new SarifReport(issues, rules, totalResults);
+            return new SarifReport(selection.issues(), rules, selection.leftOut());
         }
     }
 }

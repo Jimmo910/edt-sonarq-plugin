@@ -11,6 +11,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +22,7 @@ import com.google.gson.stream.JsonWriter;
 
 import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
+import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.core.scope.GitHead;
 import ru.jimmo.edt.sonarq.core.serverdata.IssueCodec;
 import ru.jimmo.edt.sonarq.core.state.Completeness;
@@ -35,7 +37,10 @@ final class CheckCodec
     static final int MAX_MODULES = 100_000;
 
     /** Changes with the format, which makes files of another version useless. */
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
+
+    /** The earlier format, which does not tell what was left out; still read, because a check takes long. */
+    private static final int FORMAT_WITHOUT_LEFT_OUT = 1;
 
     private static final String FORMAT_MEMBER = "format"; //$NON-NLS-1$
 
@@ -58,6 +63,8 @@ final class CheckCodec
     private static final String COMPLETENESS = "completeness"; //$NON-NLS-1$
 
     private static final String TOTAL = "total"; //$NON-NLS-1$
+
+    private static final String LEFT_OUT = "leftOut"; //$NON-NLS-1$
 
     private static final String LOADED_AT = "loadedAt"; //$NON-NLS-1$
 
@@ -103,6 +110,7 @@ final class CheckCodec
         json.name(ANALYSIS).value(issues.analysisId());
         json.name(COMPLETENESS).value(issues.completeness().name());
         json.name(TOTAL).value(issues.serverTotal());
+        writeLeftOut(json.name(LEFT_OUT), issues.leftOut());
         json.name(LOADED_AT).value(issues.loadedAt().toString());
         json.name(MODULES).beginArray();
         for (ModuleStamps.StoredModule module : check.modules())
@@ -142,7 +150,8 @@ final class CheckCodec
     {
         JsonReader json = new JsonReader(input);
         json.beginObject();
-        if (next(json, FORMAT_MEMBER).nextInt() != FORMAT || !project.equals(next(json, PROJECT).nextString())
+        int format = next(json, FORMAT_MEMBER).nextInt();
+        if (format != FORMAT && format != FORMAT_WITHOUT_LEFT_OUT || !project.equals(next(json, PROJECT).nextString())
             || !folder.equals(next(json, FOLDER).nextString())
             || !conditions.engine().equals(next(json, ENGINE).nextString())
             || !conditions.rules().equals(next(json, RULES).nextString()))
@@ -157,6 +166,7 @@ final class CheckCodec
         String analysis = next(json, ANALYSIS).nextString();
         Completeness completeness = Completeness.valueOf(next(json, COMPLETENESS).nextString());
         int total = next(json, TOTAL).nextInt();
+        Map<SonarSeverity, Integer> leftOut = format == FORMAT ? readLeftOut(next(json, LEFT_OUT)) : null;
         Instant loadedAt = Instant.parse(next(json, LOADED_AT).nextString());
         List<ModuleStamps.StoredModule> modules = new ArrayList<>();
         next(json, MODULES).beginArray();
@@ -190,7 +200,39 @@ final class CheckCodec
             throw new IOException("Unexpected text after the check"); //$NON-NLS-1$
         }
         return new StoredCheck(conditions, head, startedAt, modules, kept, new ServerIssues(source, analysis, null,
-            issues, completeness, Completeness.COMPLETE, Map.of(), total, loadedAt));
+            issues, completeness, Completeness.COMPLETE, Map.of(), total, loadedAt, leftOut));
+    }
+
+    private static void writeLeftOut(JsonWriter json, Map<SonarSeverity, Integer> leftOut) throws IOException
+    {
+        if (leftOut == null)
+        {
+            json.nullValue();
+            return;
+        }
+        json.beginObject();
+        for (Map.Entry<SonarSeverity, Integer> severity : leftOut.entrySet())
+        {
+            json.name(severity.getKey().name()).value(severity.getValue());
+        }
+        json.endObject();
+    }
+
+    private static Map<SonarSeverity, Integer> readLeftOut(JsonReader json) throws IOException
+    {
+        if (json.peek() == JsonToken.NULL)
+        {
+            json.nextNull();
+            return null;
+        }
+        Map<SonarSeverity, Integer> leftOut = new EnumMap<>(SonarSeverity.class);
+        json.beginObject();
+        while (json.hasNext())
+        {
+            leftOut.put(SonarSeverity.valueOf(json.nextName()), json.nextInt());
+        }
+        json.endObject();
+        return leftOut;
     }
 
     private static JsonReader next(JsonReader json, String member) throws IOException

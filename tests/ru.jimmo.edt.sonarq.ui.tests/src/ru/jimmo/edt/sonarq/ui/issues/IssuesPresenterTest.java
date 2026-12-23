@@ -15,6 +15,7 @@ import static org.junit.Assert.assertTrue;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -1174,6 +1175,60 @@ public class IssuesPresenterTest
         LayerStatus limited = new LayerStatus("check", "1", null, Completeness.PARTIAL, Completeness.COMPLETE, false,
             4, 4, Samples.LOADED);
         assertEquals("Этот модуль не проверен", module(unchanged(limited)).title());
+    }
+
+    /** A check that found more critical, major and other issues than fit. */
+    private static LayerStatus cut(Completeness completeness, Map<SonarSeverity, Integer> leftOut)
+    {
+        return new LayerStatus("check", "1", null, completeness, Completeness.COMPLETE, false, 50_000, 72_203,
+            Samples.LOADED, leftOut);
+    }
+
+    @Test
+    public void aListWithTheMostSevereIssuesTellsHowManyThereAre()
+    {
+        LayerStatus check = cut(Completeness.TRUNCATED, Map.of(SonarSeverity.MAJOR, 3, SonarSeverity.INFO, 22_200));
+        ViewModel model = presenter.present(unchanged(check), WHOLE);
+        String sentence = "Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203.";
+        assertTrue(model.status(), model.status().startsWith(sentence));
+        assertEquals(List.of("0", "1", "2+", "1+"), model.chips().stream().map(ChipModel::number).toList());
+        assertEquals("Скрыть: Важные 2+\nВ списке не все замечания этой критичности.", model.chips().get(2).hint());
+        assertEquals("Скрыть: Критичные 1", model.chips().get(1).hint());
+        assertEquals(List.of("Открытый модуль 0+", "Мои изменения 4", "Весь проект 4+"),
+            model.tabs().stream().map(TabModel::label).toList());
+
+        assertTrue(presenter.present(unchanged(cut(Completeness.PARTIAL, check.leftOut())), WHOLE).status()
+            .startsWith("Проверка была ограничена: в настройках проекта заданы подсистемы или базовая ветка. "
+                + sentence));
+    }
+
+    @Test
+    public void aModuleThatIsCheckedLiveLacksNothing()
+    {
+        LayerStatus check = cut(Completeness.TRUNCATED, Map.of(SonarSeverity.MAJOR, 22_203));
+        ViewModel model = mine(unchanged(check).withChanges(ChangeScope.of(Set.of(Samples.ORDERS))));
+        assertEquals(List.of("0", "1", "2", "1"), model.chips().stream().map(ChipModel::number).toList());
+    }
+
+    /** A list kept by an earlier version has the first issues of the report, not the most severe ones. */
+    @Test
+    public void nothingIsSaidAboutTheSeverityWhenItIsNotKnown()
+    {
+        ViewModel model = presenter.present(unchanged(cut(Completeness.TRUNCATED, null)), WHOLE);
+        assertTrue(model.status(), model.status().startsWith("Показаны 50000 из 72203 замечаний."));
+        assertTrue(model.chips().stream().allMatch(ChipModel::partial));
+    }
+
+    @Test
+    public void aModuleTheListOfTheCheckLacksIsNotCalledClean()
+    {
+        ViewInput input = unchanged(cut(Completeness.TRUNCATED, Map.of(SonarSeverity.INFO, 22_203)));
+        PageModel page = module(input);
+        assertEquals("В списке проверки замечаний здесь нет", page.title());
+        assertEquals(List.of("Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203."), page.lines());
+        ViewInput changed = input.withChanges(ChangeScope.of(Set.of(Samples.GOODS)))
+            .withLive(LiveStatus.DISABLED);
+        assertEquals("В списке проверки замечаний здесь нет", module(changed).title());
     }
 
     @Test

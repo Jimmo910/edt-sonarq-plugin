@@ -684,6 +684,24 @@ public class LocalIssueProviderTest
         assertEquals(10, snapshot.issues().get(0).line());
     }
 
+    /** The lines nobody changed do not push the others out of the list. */
+    @Test
+    public void theIssueCapAppliesToTheChangedLinesOnly() throws Exception
+    {
+        int generated = LocalIssueProvider.MAX_ISSUES + 1;
+        FakeRunner runner = new FakeRunner();
+        runner.sarifJson = sarifFixtureWithResults(generated);
+        ChangedLines last = changedLinesFixture(generated);
+        LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null,
+            "base", 4, BslUpdateChannel.STABLE, runner, (dir, ref) -> last);
+
+        IssueSnapshot snapshot = provider.fetchIssues(new IssueQuery(PROJECT_KEY, null), new NullProgressMonitor());
+
+        assertEquals(1, snapshot.issues().size());
+        assertEquals(1, snapshot.serverTotal());
+        assertFalse(snapshot.truncated());
+    }
+
     @Test
     public void blankBaseBranchSkipsFilteringAndNeverConsultsChangedLinesSource() throws Exception
     {

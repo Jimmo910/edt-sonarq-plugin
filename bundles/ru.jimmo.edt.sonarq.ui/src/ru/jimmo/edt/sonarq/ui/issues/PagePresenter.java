@@ -302,7 +302,8 @@ final class PagePresenter
         {
             case SERVER -> serverTitle;
             // An outdated empty check says nothing.
-            case CHECK -> input.provesClean() ? IssuesMessages.Page_CheckClean : IssuesMessages.Page_NotFinished;
+            case CHECK -> !input.provesClean() ? IssuesMessages.Page_NotFinished
+                : input.isCheckCut() ? IssuesMessages.Page_CheckNotListed : IssuesMessages.Page_CheckClean;
             case NONE, UNCHECKED -> IssuesMessages.Page_NotFinished;
         };
         List<ViewAction> actions = new ArrayList<>();
@@ -380,7 +381,7 @@ final class PagePresenter
         }
         PageModel unproven = unprovenPage(input, projection);
         boolean checkedLive = input.isCheckedLive(input.openFile());
-        if (unproven == null && !checkedLive && input.withoutServer() && !isCoveredByCheck(input))
+        if (unproven == null && !checkedLive && input.withoutServer() && !isSeenByCheck(input))
         {
             return uncheckedModulePage(input);
         }
@@ -391,18 +392,20 @@ final class PagePresenter
         }
         if (unproven == null && !checkedLive && !isComplete(input))
         {
-            unproven = PageModel.insteadOfRows(IssuesMessages.Page_ModuleNotListed,
+            unproven = PageModel.insteadOfRows(
+                input.withoutServer() ? IssuesMessages.Page_CheckNotListed : IssuesMessages.Page_ModuleNotListed,
                 lines(incomplete(input), whole(input)), showWhole(input));
         }
         return unproven != null ? unproven : PageModel.insteadOfRows(IssuesMessages.Page_ModuleClean,
             lines(incomplete(input), whole(input)), showWhole(input));
     }
 
-    /** Tells whether the check of the whole project saw the open module, so that its silence proves something. */
-    private static boolean isCoveredByCheck(ViewInput input)
+    /** Tells whether the check of the whole project saw the open module, even if its list lacks issues. */
+    private static boolean isSeenByCheck(ViewInput input)
     {
         // An outdated check belongs to another branch, or a later one failed.
-        return input.hasList() && isComplete(input) && !input.snapshot().baseline().stale()
+        LayerStatus check = input.issues().baseline();
+        return input.hasList() && check.completeness() != Completeness.PARTIAL && !check.stale()
             && !input.uncovered().contains(input.openFile());
     }
 
@@ -505,9 +508,11 @@ final class PagePresenter
             : new ViewAction[0];
     }
 
+    /** The number of all issues, empty when there are none or the list lacks some. */
     private static String whole(ViewInput input)
     {
-        int total = input.hasList() ? input.issues().whole(input.changes()).counts().total() : 0;
+        int total = input.hasList() && !input.isCheckCut()
+            ? input.issues().whole(input.changes()).counts().total() : 0;
         return total == 0 ? "" : IssuesMessages.format(IssuesMessages.Page_WholeCount, //$NON-NLS-1$
             IssuesMessages.count(total, IssuesMessages.Plural_Issues));
     }

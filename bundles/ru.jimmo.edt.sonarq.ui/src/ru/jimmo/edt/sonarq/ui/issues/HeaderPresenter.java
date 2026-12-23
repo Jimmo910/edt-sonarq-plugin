@@ -245,6 +245,12 @@ final class HeaderPresenter
         return input.live().kind() == LiveStatus.Kind.READY ? text + SPACE + IssuesMessages.Banner_LiveOnly : text;
     }
 
+    private static String mostSevere(LayerStatus check)
+    {
+        return IssuesMessages.format(IssuesMessages.Status_CheckMostSevere, IssuesMessages.grouped(check.loaded()),
+            IssuesMessages.grouped(check.serverTotal()));
+    }
+
     /** What is missing in the list, in words; empty when it is complete. */
     static String incomplete(ViewInput input)
     {
@@ -256,7 +262,8 @@ final class HeaderPresenter
         LayerStatus mergeRequest = input.snapshot().mergeRequest();
         if (input.listSource() == ListSource.CHECK && baseline.completeness() == Completeness.PARTIAL)
         {
-            return IssuesMessages.Status_CheckLimited;
+            return input.isCheckCut() ? IssuesMessages.Status_CheckLimited + SPACE + mostSevere(baseline)
+                : IssuesMessages.Status_CheckLimited;
         }
         if (baseline.completeness() == Completeness.PARTIAL || mergeRequest.completeness() == Completeness.PARTIAL)
         {
@@ -266,8 +273,8 @@ final class HeaderPresenter
         {
             if (baseline.completeness() == Completeness.TRUNCATED)
             {
-                return IssuesMessages.format(IssuesMessages.Status_CheckTruncated, baseline.loaded(),
-                    baseline.serverTotal());
+                return baseline.leftOut() != null ? mostSevere(baseline) : IssuesMessages
+                    .format(IssuesMessages.Status_CheckTruncated, baseline.loaded(), baseline.serverTotal());
             }
             int unchecked = input.unchecked().size();
             return unchecked > 0 ? IssuesMessages.format(IssuesMessages.Status_CheckUncovered, unchecked) : EMPTY;

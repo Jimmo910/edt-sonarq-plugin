@@ -89,10 +89,7 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
         left.keySet().removeIf(covered.negate());
         List<SonarIssue> reported = issues.issues().stream()
             .filter(issue -> mapping.pathOf(issue).map(covered::test).orElse(true)).toList();
-        int total = issues.completeness() == Completeness.TRUNCATED ? issues.serverTotal() : reported.size();
-        return new LayerData(new ServerIssues(issues.source(), issues.analysisId(), issues.revision(), reported,
-            issues.completeness(), issues.hotspots(), issues.carriedOver(), total, issues.loadedAt()), left,
-            withoutFile, stale, outgrown);
+        return new LayerData(issues.reducedTo(reported, issues.analysisId()), left, withoutFile, stale, outgrown);
     }
 
     LayerData asStale()
@@ -161,7 +158,7 @@ record LayerData(ServerIssues issues, Map<String, ListedIssues> byPath, ListedIs
     {
         return new LayerStatus(issues.source(), issues.analysisId(), issues.revision(), issues.completeness(),
             issues.hotspots(), stale, issues.issues().size() - issues.carriedOver().size(), issues.serverTotal(),
-            issues.loadedAt());
+            issues.loadedAt(), issues.leftOut());
     }
 
     /**

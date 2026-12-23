@@ -436,7 +436,7 @@ final class WholeCheck
             // A limited list neither gives way to an unlimited one nor completes it: each stands for itself.
             String source = check.limited() ? SOURCE + ' ' + texts.analysisId() : SOURCE;
             return new ServerIssues(source, texts.analysisId(), null, issues, completeness, Completeness.COMPLETE,
-                Map.of(), found.truncated() ? found.serverTotal() : issues.size(), found.loadedAt());
+                Map.of(), found.truncated() ? found.serverTotal() : issues.size(), found.loadedAt(), found.leftOut());
         }
 
         /** The report names the rules without the repository, the live engine with it. */
