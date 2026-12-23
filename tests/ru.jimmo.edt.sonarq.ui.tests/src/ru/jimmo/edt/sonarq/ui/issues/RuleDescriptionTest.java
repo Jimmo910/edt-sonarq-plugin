@@ -44,6 +44,16 @@ public class RuleDescriptionTest
     }
 
     @Test
+    public void theTableOfTheParametersIsLeftOut()
+    {
+        assertEquals(
+            List.of(new TextBlock(Kind.PARAGRAPH, "Не прячьте исключения."), new TextBlock(Kind.HEADING, "Примеры"),
+                new TextBlock(Kind.PARAGRAPH, "Неправильно")),
+            RuleDescription.parse("Пустое исключение (EmptyCatch)\nПараметры\nИмя Тип Описание\nmode Булево false\n"
+                + "Описание диагностики\nНе прячьте исключения.\nПримеры\n*Неправильно*", "Пустое исключение"));
+    }
+
+    @Test
     public void technicalNotesAtTheEndAreLeftOut()
     {
         assertEquals(List.of(new TextBlock(Kind.PARAGRAPH, "Text.")),

@@ -23,10 +23,15 @@ final class RuleDescription
         Set.of("Описание", "Описание диагностики", "Description"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static final Set<String> HEADINGS =
-        Set.of("Примеры", "Параметры", //$NON-NLS-1$ //$NON-NLS-2$
-            "Источники", "Как исправить", //$NON-NLS-1$ //$NON-NLS-2$
-            "Examples", "Parameters", //$NON-NLS-1$ //$NON-NLS-2$
-            "Sources", "How to fix"); //$NON-NLS-1$ //$NON-NLS-2$
+        Set.of("Примеры", "Источники", "Как исправить", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "Examples", "Sources", "How to fix"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** A table for those who set the rule up. It comes before the description and is of no use without its lines. */
+    private static final Set<String> PARAMETER_HEADINGS =
+        Set.of("Параметры", "Parameters"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** A line in asterisks. */
+    private static final Pattern EMPHASIS = Pattern.compile("\\*+([^*]+)\\*+"); //$NON-NLS-1$
 
     /** The last heading, followed by technical notes on switching the rule off. */
     private static final Set<String> TAIL_HEADINGS = Set.of("Сниппеты", "Snippets"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -53,12 +58,25 @@ final class RuleDescription
     {
         List<TextBlock> blocks = new ArrayList<>();
         List<String> code = new ArrayList<>();
+        boolean parameters = false;
         for (String line : text.lines().toList())
         {
             String trimmed = line.strip();
             if (TAIL_HEADINGS.contains(trimmed))
             {
                 break;
+            }
+            if (PARAMETER_HEADINGS.contains(trimmed))
+            {
+                parameters = true;
+            }
+            else if (HEADINGS.contains(trimmed) || DESCRIPTION_HEADINGS.contains(trimmed))
+            {
+                parameters = false;
+            }
+            if (parameters)
+            {
+                continue;
             }
             if (isCode(line, !code.isEmpty()))
             {
@@ -73,7 +91,7 @@ final class RuleDescription
             else if (!trimmed.isEmpty() && !DESCRIPTION_HEADINGS.contains(trimmed)
                 && !(blocks.isEmpty() && isTitle(trimmed, name)))
             {
-                blocks.add(new TextBlock(TextBlock.Kind.PARAGRAPH, trimmed));
+                blocks.add(new TextBlock(TextBlock.Kind.PARAGRAPH, EMPHASIS.matcher(trimmed).replaceFirst("$1")));
             }
         }
         flush(code, blocks);

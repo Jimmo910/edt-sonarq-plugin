@@ -25,6 +25,7 @@ import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeColumn;
 import org.eclipse.swt.widgets.TreeItem;
 
+import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan;
 import ru.jimmo.edt.sonarq.ui.issues.ColumnPlan.Column;
@@ -294,7 +295,13 @@ final class IssueTable
         }
         MergedIssue before = selected;
         selected = position.map(list::at).orElse(null);
-        selectedPosition = position.orElse(null);
+        if (change != Change.DATA || selectedPosition == null || selected == null
+            || selected.place() != IssuePlace.UNKNOWN)
+        {
+            // An issue whose code has just been changed waits for its check at the end of the group. When it goes,
+            // the next selection is the neighbour of its former row.
+            selectedPosition = position.orElse(null);
+        }
         selectedGroup = null;
         if (position.isPresent())
         {

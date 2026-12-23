@@ -27,6 +27,7 @@ import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.DND;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
@@ -41,6 +42,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
+import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
@@ -421,6 +423,60 @@ public class IssuesPanelTest
         assertEquals(neighbour, window.panel.getSelectedIssue());
         window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
         assertEquals(neighbour, window.panel.getSelectedIssue());
+    }
+
+    /** Changed code leaves its issue without a line, at the end of the group, until the module is checked. */
+    @Test
+    public void theNeighbourIsSelectedAfterAnIssueThatWasFixed()
+    {
+        open(1200, 400, Samples.input());
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        List<MergedIssue> all = Samples.orders().issues();
+        MergedIssue fixed = all.get(1);
+        assertTrue(window.panel.reveal(IssueKey.of(fixed)));
+        List<MergedIssue> rest = new ArrayList<>(all);
+        rest.remove(fixed);
+        List<MergedIssue> waiting = new ArrayList<>(rest);
+        waiting.add(new MergedIssue(fixed.id(), fixed.path(), fixed.issue().movedTo(0, null, null), fixed.origin(),
+            IssuePlace.UNKNOWN, fixed.analysedLine(), fixed.mergeRequestKey(), fixed.novelty(), fixed.stale()));
+        showOrders(waiting);
+        assertEquals(fixed.id(), window.panel.getSelectedIssue().id());
+        showOrders(rest);
+        assertEquals(all.get(2).id(), window.panel.getSelectedIssue().id());
+    }
+
+    private void showOrders(List<MergedIssue> issues)
+    {
+        window.panel.setInput(Samples.input().withSnapshot(Samples.snapshot(Samples.loaded(5), List.of(),
+            List.of(Samples.file(Samples.ORDERS, LiveState.COMPLETE, 0, issues), Samples.order()))));
+    }
+
+    @Test
+    public void theCrossClearsTheSearch()
+    {
+        open(1200, 400, Samples.input());
+        Text search = find(window.panel, Text.class).getFirst();
+        search.setText("нет такого");
+        search.notifyListeners(SWT.DefaultSelection, new Event());
+        assertEquals("нет такого", search.getText());
+        Event cross = new Event();
+        cross.detail = SWT.ICON_CANCEL;
+        search.notifyListeners(SWT.DefaultSelection, cross);
+        assertEquals("", search.getText());
+    }
+
+    /** The dark theme of EDT sets the colours of all texts when another part becomes active. */
+    @Test
+    public void theDescriptionKeepsItsColours()
+    {
+        open(1200, 400, Samples.input());
+        StyledText text = find(window.panel, StyledText.class).stream().filter(Control::isVisible).findFirst()
+            .orElseThrow();
+        Color background = text.getBackground();
+        text.setBackground(window.panel.getDisplay().getSystemColor(SWT.COLOR_DARK_RED));
+        text.redraw();
+        window.run(Duration.ofSeconds(5), () -> background.equals(text.getBackground()));
+        assertEquals(background, text.getBackground());
     }
 
     @Test
