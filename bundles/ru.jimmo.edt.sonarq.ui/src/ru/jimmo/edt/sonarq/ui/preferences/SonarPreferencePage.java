@@ -8,7 +8,6 @@ package ru.jimmo.edt.sonarq.ui.preferences;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -39,6 +38,7 @@ import org.eclipse.ui.IWorkbenchPreferencePage;
 import org.osgi.service.prefs.BackingStoreException;
 
 import ru.jimmo.edt.sonarq.core.analysis.AnalysisLaunchConfig;
+import ru.jimmo.edt.sonarq.core.analysis.ConsoleText;
 import ru.jimmo.edt.sonarq.core.analysis.ProcessOutput;
 import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
@@ -260,7 +260,7 @@ public class SonarPreferencePage extends PreferencePage implements IWorkbenchPre
         {
             Process process = new ProcessBuilder(path, "--version").redirectErrorStream(true).start(); //$NON-NLS-1$
             Optional<String> captured =
-                ProcessOutput.awaitMergedOutput(process, PROBE_TIMEOUT, Charset.defaultCharset());
+                ProcessOutput.awaitMergedOutput(process, PROBE_TIMEOUT, ConsoleText.consoleCharset());
             if (captured.isEmpty())
             {
                 return NLS.bind(Messages.PreferencePage_BslVerifyFail, "timeout"); //$NON-NLS-1$

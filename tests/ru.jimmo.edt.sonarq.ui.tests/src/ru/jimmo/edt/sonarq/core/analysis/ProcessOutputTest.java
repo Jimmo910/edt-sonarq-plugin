@@ -14,6 +14,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
@@ -220,6 +221,16 @@ public class ProcessOutputTest
      * The regression: an executable printing more than one pipe buffer on {@code --version} used to hang
      * until the bounded wait gave up, and the hang was then reported to the user as a timeout.
      */
+    @Test
+    public void outputInTheOemCodePageIsNotGarbled() throws InterruptedException
+    {
+        Charset oem = Charset.forName("IBM866"); //$NON-NLS-1$
+        String printed = "Ошибка в параметрах команды.\n"; //$NON-NLS-1$
+
+        assertEquals(Optional.of(printed), ProcessOutput.awaitMergedOutput(
+            new PipeBufferedProcess(printed.getBytes(oem), PIPE_BUFFER), TIMEOUT, oem));
+    }
+
     @Test
     public void capturesOutputLargerThanThePipeBuffer() throws Exception
     {
