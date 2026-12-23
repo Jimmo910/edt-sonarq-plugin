@@ -1192,7 +1192,8 @@ public class IssuesPresenterTest
         String sentence = "Показаны самые важные замечания: 50\u00a0000 из 72\u00a0203.";
         assertTrue(model.status(), model.status().startsWith(sentence));
         assertEquals(List.of("0", "1", "2+", "1+"), model.chips().stream().map(ChipModel::number).toList());
-        assertEquals("Скрыть: Важные 2+\nВ списке могут быть не все замечания этой критичности.", model.chips().get(2).hint());
+        assertEquals("Скрыть: Важные 2+\nВ списке могут быть не все замечания этой критичности.",
+            model.chips().get(2).hint());
         assertEquals("Скрыть: Критичные 1", model.chips().get(1).hint());
         assertEquals(List.of("Открытый модуль 0+", "Мои изменения 4+", "Весь проект 4+"),
             model.tabs().stream().map(TabModel::label).toList());
