@@ -160,8 +160,8 @@ public final class ListWindows
     }
 
     /**
-     * Gives rows to two issues, and to their groups. When there is no room for both and all between them, only the first
-     * one is sure to get its row.
+     * Gives rows to two issues, and to their groups. When there is no room for both and all between them, only the
+     * first one is sure to get its row.
      *
      * @param first the place of an issue, or of a group when its row is negative; {@code null} for none
      * @param second the other place, {@code null} for none
