@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.core.localanalysis;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -19,6 +20,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -38,8 +40,9 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * <p>The launcher is invoked directly through {@link ProcessBuilder} (no shell, no {@code -jar}
  * indirection; see {@link BslAnalyzeCommand}). Standard output and error are merged
  * ({@link ProcessBuilder#redirectErrorStream(boolean)}) and pumped to {@code <outputDir>/analyze.log} on
- * a daemon thread, while the calling thread polls {@code process.waitFor} with a short timeout so it can
- * check the monitor for cancellation in between. A cancelled monitor destroys the process and raises
+ * a daemon thread, except for the progress ({@link EngineOutput}), which a monitor that implements
+ * {@link AnalysisProgress} is told, while the calling thread polls {@code process.waitFor} with a short
+ * timeout so it can check the monitor for cancellation in between. A cancelled monitor destroys the process and raises
  * {@link OperationCanceledException}; a non-zero exit raises an {@link IOException} carrying the absolute
  * path to the full log file and the tail of the log (BSL LS itself does not name the offending module, so
  * pointing at the full log is the best we can do). The wait is also wrapped so that an
@@ -136,7 +139,7 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
 
         Process process = start(builder, serverExecutable);
         RunningEngines.add(serverExecutable, process);
-        Thread pump = new Thread(() -> pumpToFile(process, logFile), PUMP_THREAD_NAME);
+        Thread pump = new Thread(() -> pumpToFile(process, logFile, listenerOf(monitor)), PUMP_THREAD_NAME);
         pump.setDaemon(true);
         pump.start();
 
@@ -235,24 +238,41 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
         return existing.strip() + ' ' + xmxFlag;
     }
 
+    private static Consumer<EngineProgress> listenerOf(IProgressMonitor monitor)
+    {
+        return monitor instanceof AnalysisProgress listener ? listener::analyzed : _ ->
+        {
+            // Nobody has to know.
+        };
+    }
+
     /**
      * Pumps the process's merged output stream to the log file in fixed-size chunks until the stream
      * ends.
      *
      * @param process the running process, not {@code null}
      * @param logFile the file to write the merged output to, not {@code null}
+     * @param listener gets the progress, which is not written, not {@code null}
      */
-    private static void pumpToFile(Process process, Path logFile)
+    private static void pumpToFile(Process process, Path logFile, Consumer<EngineProgress> listener)
     {
         try (InputStream in = process.getInputStream();
-            OutputStream out = Files.newOutputStream(logFile))
+            OutputStream out = new BufferedOutputStream(Files.newOutputStream(logFile)))
         {
-            byte[] buffer = new byte[CHUNK_SIZE];
-            int read = in.read(buffer);
-            while (read >= 0)
+            EngineOutput output = new EngineOutput(out, listener);
+            try
             {
-                out.write(buffer, 0, read);
-                read = in.read(buffer);
+                byte[] buffer = new byte[CHUNK_SIZE];
+                int read = in.read(buffer);
+                while (read >= 0)
+                {
+                    output.write(buffer, read);
+                    read = in.read(buffer);
+                }
+            }
+            finally
+            {
+                output.end();
             }
         }
         catch (IOException e)
@@ -332,14 +352,15 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
     }
 
     /**
-     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window.
+     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window. The progress says nothing about a
+     * failure and is left out.
      *
      * @param tail the decoded tail window, not {@code null}
      * @return the last lines, joined with the platform line separator, never {@code null}
      */
     private static String lastLines(String tail)
     {
-        List<String> lines = tail.lines().toList();
+        List<String> lines = tail.lines().filter(line -> EngineProgress.parse(line) == null).toList();
         int from = Math.max(0, lines.size() - LOG_TAIL_LINES);
         return String.join(System.lineSeparator(), lines.subList(from, lines.size()));
     }

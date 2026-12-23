@@ -15,7 +15,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -483,6 +485,53 @@ public class ProcessAnalyzeRunnerTest
             Messages.LocalAnalysis_ExitCode = exitCode;
             Messages.LocalAnalysis_FullLog = fullLog;
         }
+    }
+
+    /** The user has to see why the engine failed, and not how far it was. */
+    @Test
+    public void theTailOfTheLogHasNoProgress() throws Exception
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-tail-test");
+        Path logFile = scratchDir.resolve("analyze.log");
+        String progress = "Analyzing files...  30% [======      ]  665/2184 (0:00:25 / 0:00:57) ";
+        Files.writeString(logFile, "the reason\n" + (progress + '\r').repeat(100) + '\n' + progress + '\n',
+            StandardCharsets.UTF_8);
+        assertEquals("the reason", ProcessAnalyzeRunner.tailLog(logFile).strip());
+    }
+
+    /** Takes the place of the monitor of a check. */
+    private static final class Follower extends NullProgressMonitor implements AnalysisProgress
+    {
+        private final List<EngineProgress> seen = new ArrayList<>();
+
+        @Override
+        public synchronized void analyzed(EngineProgress progress)
+        {
+            seen.add(progress);
+        }
+
+        synchronized List<EngineProgress> seen()
+        {
+            return List.copyOf(seen);
+        }
+    }
+
+    @Test
+    public void theMonitorIsToldTheProgressOfTheProcess() throws Exception
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-progress-test");
+        String before = "Analyzing files...  30";
+        String after = " [======      ]  665/2184 (0:00:25 / 0:00:57)";
+        Path script = scratchDir.resolve(isWindows() ? "sonarq-progress.bat" : "sonarq-progress.sh");
+        Files.writeString(script, isWindows() ? "@echo off\r\necho " + before + "%%" + after + "\r\necho done\r\n"
+            : "#!/bin/sh\nprintf '" + before + "%%" + after + "\\rdone\\n'\n");
+        script.toFile().setExecutable(true);
+        Path outputDir = scratchDir.resolve("out");
+        Follower monitor = new Follower();
+        new ProcessAnalyzeRunner().analyze(script, scratchDir, outputDir, null, monitor);
+        assertEquals(List.of(new EngineProgress(665, 2184, 25, 57)), monitor.seen());
+        assertEquals("done", Files.readString(outputDir.resolve("analyze.log")).lines()
+            .filter(line -> !line.isBlank()).findFirst().orElseThrow());
     }
 
     /**

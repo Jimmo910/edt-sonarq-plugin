@@ -104,7 +104,7 @@ public final class SessionViewMapper
         }
         return list.stopping() ? RefreshProgress.STOPPING
             : new RefreshProgress(list.progress().loaded(), list.progress().total(), false, null,
-                option(list.progress().scope()));
+                option(list.progress().scope()), list.progress().stage());
     }
 
     private static ScopeOption option(ScopeChoice choice)

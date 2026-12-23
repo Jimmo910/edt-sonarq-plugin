@@ -21,6 +21,9 @@ import org.eclipse.core.runtime.Platform;
 
 import ru.jimmo.edt.sonarq.core.client.FailureNote;
 import ru.jimmo.edt.sonarq.core.live.LiveConfigurations;
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
+import ru.jimmo.edt.sonarq.core.localanalysis.EngineProgress;
+import ru.jimmo.edt.sonarq.core.localanalysis.StageEstimate;
 import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.model.SonarIssue;
 import ru.jimmo.edt.sonarq.core.state.Acceptance;
@@ -252,7 +255,9 @@ final class WholeCheck
         {
             return;
         }
-        Cancellation started = new Cancellation();
+        StageEstimate estimate = new StageEstimate();
+        CheckMonitor started =
+            new CheckMonitor(context, (check, progress) -> showProgress(check, estimate, progress));
         running = started;
         list = list.loading(0, 0);
         context.stateChanged().run();
@@ -315,6 +320,19 @@ final class WholeCheck
                 context.stateChanged().run();
             }
         });
+    }
+
+    /** Shows how far the engine is. */
+    private void showProgress(CheckMonitor check, StageEstimate estimate, EngineProgress progress)
+    {
+        if (running == check && !check.isCanceled())
+        {
+            CheckStage stage = estimate.next(progress);
+            // The rest takes a time nobody knows, so there are no numbers for it.
+            list = stage.kind() == CheckStage.Kind.LISTING ? list.checking(0, 0, stage)
+                : list.checking(progress.done(), progress.total(), stage);
+            context.stateChanged().run();
+        }
     }
 
     /** Stops the running check; the earlier list stays. */

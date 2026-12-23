@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.eclipse.swt.SWT;
@@ -41,6 +42,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
@@ -641,6 +643,24 @@ public class IssuesPanelTest
         assertEquals(stopped, bar.phase());
         window.panel.setInput(loading);
         checkMoves(find(window.panel, PagePane.ThinProgress.class).getFirst());
+    }
+
+    @Test
+    public void theProgressOfACheckLeavesTheListAlone()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        open(1200, 400, input.withProgress(new RefreshProgress(0, 0)));
+        window.settle();
+        AtomicInteger read = new AtomicInteger();
+        tree().addListener(SWT.SetData, _ -> read.incrementAndGet());
+        window.panel.setInput(
+            input.withProgress(new RefreshProgress(665, 2184, false, null, null, CheckStage.analyzing(5))));
+        window.settle();
+        assertEquals("no row is read again", 0, read.get());
+        assertEquals("Проверено 665 из 2184 модулей, осталось около 5 минут", window.panel.model().header().state());
+        assertEquals(47, window.panel.getSelectedIssue().issue().line());
+        window.panel.setInput(input);
+        assertFalse(window.panel.model().header().refreshing());
     }
 
     private void checkMoves(PagePane.ThinProgress bar)

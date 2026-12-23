@@ -174,6 +174,7 @@ public final class IssuesMessages extends NLS
     public static String Page_Failed;
     public static String Page_FilterEmpty;
     public static String Page_FilterEmpty_Text;
+    public static String Page_GoOn;
     public static String Page_IncompleteList;
     public static String Page_LiveFailed;
     public static String Page_LiveIdle;
@@ -248,6 +249,7 @@ public final class IssuesMessages extends NLS
     public static String Part_Table;
     public static String Part_ValueManagerModule;
     public static String Plural_Issues;
+    public static String Plural_MinutesOf;
     public static String Plural_ModulesOf;
     public static String Plural_New;
     public static String Root_ExternalConnection;
@@ -279,11 +281,18 @@ public final class IssuesMessages extends NLS
     public static String Severity_Show;
     public static String State_CheckOutdated;
     public static String State_Checked;
+    public static String State_CheckedLast;
+    public static String State_CheckedLeft;
+    public static String State_CheckedLong;
+    public static String State_CheckedOf;
+    public static String State_CheckedSoon;
     public static String State_Checking;
     public static String State_From;
     public static String State_HotspotsPartial;
     public static String State_HotspotsRefused;
     public static String State_Incomplete;
+    public static String State_Listing;
+    public static String State_ListingShort;
     public static String State_Live;
     public static String State_LiveDisabled;
     public static String State_LiveFailed;

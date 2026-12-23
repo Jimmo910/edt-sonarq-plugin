@@ -11,6 +11,7 @@ import java.util.Set;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.client.FailureNote;
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 
 /**
@@ -53,9 +54,24 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
      * @param installing whether the check of the whole project still waits for the download of the engine
      * @param scope the branch or the merge request being loaded when the shown list is that of another one, or
      *     {@code null}
+     * @param stage what the check of the whole project does, or {@code null} for a load and as long as the engine has
+     *     told nothing. The numbers are those of the modules then
      */
-    public record Progress(int loaded, int total, boolean installing, ScopeChoice scope)
+    public record Progress(int loaded, int total, boolean installing, ScopeChoice scope, CheckStage stage)
     {
+        /**
+         * The progress of a load, or of a check whose engine has told nothing.
+         *
+         * @param loaded the number of issues loaded so far
+         * @param total the number of issues the server has, {@code 0} as long as it is not known
+         * @param installing whether the check still waits for the download of the engine
+         * @param scope the branch or the merge request being loaded, or {@code null}
+         */
+        public Progress(int loaded, int total, boolean installing, ScopeChoice scope)
+        {
+            this(loaded, total, installing, scope, null);
+        }
+
         /**
          * The progress of a load, or of a check that has its engine.
          *
@@ -108,6 +124,12 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
     ListState loading(int loaded, int total, ScopeChoice scope)
     {
         return new ListState(kind, new Progress(loaded, total, false, scope), failure, subject, detail, false,
+            uncovered);
+    }
+
+    ListState checking(int checked, int total, CheckStage stage)
+    {
+        return new ListState(kind, new Progress(checked, total, false, null, stage), failure, subject, detail, false,
             uncovered);
     }
 

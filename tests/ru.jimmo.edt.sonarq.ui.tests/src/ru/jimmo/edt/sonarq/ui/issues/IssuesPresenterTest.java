@@ -22,6 +22,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssueOrigin;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
@@ -132,7 +133,7 @@ public class IssuesPresenterTest
 
     private HeaderModel loading(int total, ScopeOption scope)
     {
-        return mine(Samples.input().withProgress(new RefreshProgress(2100, total, false, null, scope))).header();
+        return mine(Samples.input().withProgress(new RefreshProgress(2100, total, false, null, scope, null))).header();
     }
 
     @Test
@@ -1065,6 +1066,63 @@ public class IssuesPresenterTest
             mine(alone.withConnection(ConnectionStatus.failed(Kind.WITHOUT_SERVER, "Не хватило памяти"))).banner();
         assertEquals("Не хватило памяти.", failed.text());
         assertEquals(List.of(UserCommand.CHECK_PROJECT, UserCommand.SERVER_DETAILS), commands(failed.actions()));
+    }
+
+    private static ViewInput checking(ViewInput input, int done, CheckStage stage)
+    {
+        return input.withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withProgress(new RefreshProgress(done, stage == CheckStage.LISTING ? 0 : 2184, false, null, null, stage));
+    }
+
+    private void assertProgress(String full, String brief, int done, CheckStage stage)
+    {
+        ViewModel repeated = mine(checking(Samples.input(), done, stage));
+        assertNull("the earlier list stays", repeated.page());
+        assertEquals(full, repeated.header().state());
+        assertEquals(brief, repeated.header().shortState());
+        assertTrue(repeated.header().stateHint(), repeated.header().stateHint().startsWith(full));
+        PageModel page = mine(checking(empty(), done, stage)).page();
+        assertEquals("Проверяем весь проект", page.title());
+        assertEquals(List.of(full + ". Можно продолжать работу."), page.lines());
+        assertEquals(stage == CheckStage.LISTING ? 0 : 2184, page.progress().total());
+        assertEquals(List.of(UserCommand.CANCEL), commands(page.actions()));
+    }
+
+    @Test
+    public void aCheckTellsHowFarItIs()
+    {
+        String checked = "Проверено 665 из 2184 модулей";
+        String brief = "665 из 2184";
+        assertProgress(checked, brief, 665, CheckStage.analyzing(CheckStage.UNKNOWN));
+        assertProgress(checked + ", осталось меньше минуты", brief, 665, CheckStage.analyzing(0));
+        assertProgress(checked + ", осталось около 1 минуты", brief, 665, CheckStage.analyzing(1));
+        assertProgress(checked + ", осталось около 5 минут", brief, 665, CheckStage.analyzing(5));
+        assertProgress(checked + ", осталось больше часа", brief, 665, CheckStage.analyzing(CheckStage.OVER_AN_HOUR));
+        assertProgress("Проверяем последние модули, готово 2180 из 2184", "2180 из 2184", 2180,
+            CheckStage.LAST_FILES);
+        assertProgress("Строим список замечаний", "Строим список", 0, CheckStage.LISTING);
+    }
+
+    @Test
+    public void aCheckWithoutNumbersIsOnlyAnnounced()
+    {
+        ViewInput silent = empty().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withProgress(new RefreshProgress(0, 0));
+        assertEquals("Проверяем весь проект", mine(silent).header().state());
+        assertEquals("Проверяем весь проект", mine(silent).header().shortState());
+        assertEquals(1, mine(silent).page().lines().size());
+        assertTrue(mine(silent).page().lines().getFirst().startsWith("Сначала движок читает метаданные"));
+    }
+
+    @Test
+    public void aNewProgressGivesTheSameViewAsANewStart()
+    {
+        for (ViewInput input : List.of(Samples.input(), empty()))
+        {
+            ViewModel first = mine(checking(input, 665, CheckStage.analyzing(0)));
+            ViewInput later = checking(input, 2180, CheckStage.LAST_FILES);
+            assertEquals(mine(later), presenter.withProgress(first, later));
+        }
     }
 
     private PageModel module(ViewInput input)

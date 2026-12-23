@@ -80,6 +80,21 @@ public final class IssuesPresenter
     }
 
     /**
+     * Builds the view again when nothing but the numbers or the stage of a running refresh changed. The list is not
+     * built again.
+     *
+     * @param shown the view for the earlier progress, not {@code null}
+     * @param input the data with the new progress, not {@code null}
+     * @return what to show, never {@code null}
+     */
+    public ViewModel withProgress(ViewModel shown, ViewInput input)
+    {
+        PageModel page = pages.projectPage(input);
+        return new ViewModel(headers.header(input), shown.banner(), shown.tabs(), shown.chips(), shown.list(),
+            shown.status(), shown.shortStatus(), shown.statusHint(), page != null ? page : shown.page());
+    }
+
+    /**
      * @param issue an issue of the list, not {@code null}
      * @param input the data the list was built from, not {@code null}
      * @return the texts of its row, never {@code null}

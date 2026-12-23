@@ -142,8 +142,32 @@ public final class IssuesPanel extends Composite
     {
         checkWidget();
         boolean otherProject = input.project() != null && !input.project().equals(newInput.project());
+        boolean onlyProgress = isOnlyProgress(input, newInput);
         input = newInput;
+        if (onlyProgress)
+        {
+            showProgress();
+            return;
+        }
         render(otherProject ? IssueTable.Change.VIEW : IssueTable.Change.DATA);
+    }
+
+    /** Tells whether a running refresh went on and nothing else changed. */
+    private static boolean isOnlyProgress(ViewInput before, ViewInput now)
+    {
+        return before.progress() != null && now.progress() != null && !now.progress().equals(before.progress())
+            && now.snapshot() == before.snapshot() && now.withProgress(before.progress()).equals(before);
+    }
+
+    /** Leaves the list alone: the progress changes every second for many minutes. */
+    private void showProgress()
+    {
+        model = presenter.withProgress(model, input);
+        header.show(model.header(), input);
+        if (model.page() != null)
+        {
+            page.show(model.page());
+        }
     }
 
     /**
