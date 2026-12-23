@@ -90,8 +90,9 @@ public final class RuleHtml
         String fence = NEWLINE + DiagnosticsCatalog.CODE_FENCE + NEWLINE;
         String withFences = CODE_BOUNDS.matcher(htmlFragment).replaceAll(fence);
         String withBreaks = BREAK_TAG.matcher(withFences).replaceAll(NEWLINE);
-        withBreaks = LIST_ITEM_OPEN_TAG.matcher(withBreaks).replaceAll(BULLET_PREFIX);
+        // Before the items: the pattern looks for the tag of the item that follows.
         withBreaks = LIST_CLOSE_TAGS.matcher(withBreaks).replaceAll(NEWLINE);
+        withBreaks = LIST_ITEM_OPEN_TAG.matcher(withBreaks).replaceAll(BULLET_PREFIX);
         withBreaks = TABLE_CELL_CLOSE_TAGS.matcher(withBreaks).replaceAll(TAB);
         withBreaks = BLOCK_CLOSE_TAGS.matcher(withBreaks).replaceAll(NEWLINE);
         String stripped = ANY_TAG.matcher(withBreaks).replaceAll(EMPTY);
