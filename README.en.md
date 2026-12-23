@@ -109,9 +109,10 @@ project. If there are more than 50,000 issues, the most severe ones are kept, an
 all. You can go on working meanwhile: modules that change during the check are left out of the list and checked live.
 The last result is still there after a restart of EDT.
 
-On a large configuration the check of the whole project may take half an hour or more, and the default 4 GB of memory
-may not be enough. You can cancel the check and raise the memory in the settings, but a server is the better way for
-such a configuration.
+We measured an open configuration enlarged to 15,636 modules and 13 million lines: with the default 4 GB of memory the
+check took 14 minutes (Windows, 8 cores). Time and memory depend on the configuration and the computer: for another
+configuration of the same size, on macOS, 4 GB were not enough. You can cancel the check and raise the memory in the
+settings. If that does not help, connect a server.
 
 If the project is not in git, the My changes tab shows the modules you have changed since EDT was started.
 
