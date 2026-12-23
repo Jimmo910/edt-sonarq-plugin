@@ -397,6 +397,8 @@ public class ProjectSessionServerTest
     {
         chooseNext();
         kit.sonar.branches.remove("next");
+        // What the answer about the branches has changed is published before the issues come.
+        kit.sonar.beforeIssues = kit.scheduler::run;
         List<ScopeChoice> loading = new ArrayList<>();
         kit.session.addListener((state, issues) ->
         {
