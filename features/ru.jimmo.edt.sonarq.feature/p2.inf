@@ -1,0 +1,7 @@
+# Adds the update site to "Available Software Sites" when the plug-in is installed, also from a release archive: the
+# update URL in feature.xml does not get into the metadata. A site EDT knows already is not changed in the running
+# repository managers: neither switched on nor renamed. No name, because it would replace the one the user gave.
+# ${#58} is the colon. No unconfigure: the site stays when the plug-in is uninstalled or updated.
+instructions.configure=\
+  org.eclipse.equinox.p2.touchpoint.eclipse.addRepository(type:0,location:https${#58}//jimmo910.github.io/edt-sonarq-plugin/,enabled:true);\
+  org.eclipse.equinox.p2.touchpoint.eclipse.addRepository(type:1,location:https${#58}//jimmo910.github.io/edt-sonarq-plugin/,enabled:true);

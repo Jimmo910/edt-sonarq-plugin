@@ -47,6 +47,15 @@ public final class RuleCatalog
     }
 
     /**
+     * @param stateFolder the folder for the state of the plug-in, not {@code null}
+     * @return whether the catalogue fetched last was written by this version of the plug-in or one like it
+     */
+    public static boolean isCurrent(Path stateFolder)
+    {
+        return DiagnosticsCatalog.isCurrent(stateFolder.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME));
+    }
+
+    /**
      * Installs the language server if it is not there, lets it analyse an empty folder, because its report lists all
      * rules, and stores the catalogue. Slow.
      *

@@ -14,10 +14,12 @@ import static org.junit.Assert.assertTrue;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.ToIntFunction;
 
 import org.junit.After;
 import org.junit.Before;
@@ -1112,6 +1114,49 @@ public class IssuesPresenterTest
         assertEquals("Проверяем весь проект", mine(silent).header().shortState());
         assertEquals(1, mine(silent).page().lines().size());
         assertTrue(mine(silent).page().lines().getFirst().startsWith("Сначала движок читает метаданные"));
+    }
+
+    /** The cross that cancels a check must not move away from under the mouse, whatever the check says. */
+    @Test
+    public void theButtonsOfTheHeaderStayThroughoutACheck()
+    {
+        ViewInput alone = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        List<HeaderModel> headers = new ArrayList<>();
+        for (RefreshProgress progress : List.of(new RefreshProgress(0, 0),
+            RefreshProgress.preparing("Загружаем движок: 40 МБ из 170"), RefreshProgress.STOPPING))
+        {
+            headers.add(mine(alone.withProgress(progress)).header());
+        }
+        for (int done : new int[] { 0, 37, 415, 1445, 2184 })
+        {
+            headers.add(mine(checking(alone, done, CheckStage.analyzing(CheckStage.UNKNOWN))).header());
+            headers.add(mine(checking(alone, done, CheckStage.analyzing(5))).header());
+            headers.add(mine(checking(alone, done, CheckStage.LAST_FILES)).header());
+        }
+        headers.add(mine(checking(alone, 0, CheckStage.LISTING)).header());
+        // The loading from a server is a run as well.
+        headers.add(mine(Samples.input().withProgress(new RefreshProgress(0, 0))).header());
+        headers.add(mine(Samples.input().withProgress(new RefreshProgress(10_000, 10_000))).header());
+        headers.add(loading(4560, ScopeOption.branch("b", "release")));
+        headers.add(loading(4560, ScopeOption.mergeRequest("r", "113", "113")));
+
+        ToIntFunction<String> measure = text -> 7 * text.length();
+        int widest = HeaderPlan.widestRunningState(measure);
+        for (HeaderModel header : headers)
+        {
+            assertTrue(header.shortState(), measure.applyAsInt(header.shortState()) <= widest);
+        }
+        for (int width = 150; width <= 1400; width += 5)
+        {
+            Set<List<Object>> places = new HashSet<>();
+            for (HeaderModel header : headers)
+            {
+                HeaderPlan plan = HeaderPlan.running(width, new HeaderPlan.Needs(100, 0,
+                    measure.applyAsInt(header.state()), measure.applyAsInt(header.shortState()), 23, 200, 70), widest);
+                places.add(List.of(plan.buttonsAsIcons(), plan.project(), plan.scope()));
+            }
+            assertEquals(width + ": " + places, 1, places.size());
+        }
     }
 
     @Test

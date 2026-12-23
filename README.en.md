@@ -199,8 +199,8 @@ through the menu was not tried. In a copy of EDT with this file added the plugin
 2. Select the **SonarQ in EDT** feature and finish the wizard.
 3. Restart EDT when prompted.
 
-EDT finds new versions with `Help` → `Check for Updates`. The update site starts working with its first deployment;
-until then, install from the archive.
+To update the plugin, open `Help` → `Install New Software…` and follow the `already installed` link. Select
+**SonarQ in EDT** and press `Update…`.
 
 **From a p2 update-site archive**:
 

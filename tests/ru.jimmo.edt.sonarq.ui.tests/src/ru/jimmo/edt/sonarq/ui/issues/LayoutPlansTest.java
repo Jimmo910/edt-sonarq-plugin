@@ -106,6 +106,18 @@ public class LayoutPlansTest
     }
 
     @Test
+    public void theTextOfARunHasNoSayInTheFormOfTheButtons()
+    {
+        assertEquals(new HeaderPlan(100, 280, StateForm.LONG, false), HeaderPlan.running(1000, HEADER, 150));
+        assertEquals(new HeaderPlan(100, 280, StateForm.SHORT, false), HeaderPlan.running(800, HEADER, 150));
+        assertEquals("the widest text would not fit beside the words",
+            new HeaderPlan(100, 280, StateForm.SHORT, true), HeaderPlan.running(700, HEADER, 150));
+        assertEquals("the full text may still fit beside the icons",
+            new HeaderPlan(100, 280, StateForm.LONG, true), HeaderPlan.running(1000, HEADER, 500));
+        assertEquals(StateForm.DOT, HeaderPlan.running(300, HEADER, 150).state());
+    }
+
+    @Test
     public void theFilterLosesNamesBeforeTheSearchGetsShort()
     {
         assertEquals(new FilterPlan(1, false, ChipForm.NAMES, 250), FilterPlan.compute(1400, FILTER));

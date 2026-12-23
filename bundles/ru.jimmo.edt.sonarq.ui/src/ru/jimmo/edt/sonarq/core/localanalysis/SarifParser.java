@@ -17,7 +17,6 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -350,7 +349,6 @@ public final class SarifParser
     {
         String id = EMPTY;
         String name = EMPTY;
-        String helpUri = EMPTY;
         RuleDescription description = new RuleDescription();
         json.beginObject();
         while (json.hasNext())
@@ -364,10 +362,6 @@ public final class SarifParser
             {
                 name = nextStringOrEmpty(json);
             }
-            else if ("helpUri".equals(member)) //$NON-NLS-1$
-            {
-                helpUri = nextStringOrEmpty(json);
-            }
             else if ("fullDescription".equals(member)) //$NON-NLS-1$
             {
                 readFullDescription(json, description);
@@ -379,7 +373,7 @@ public final class SarifParser
         }
         json.endObject();
         String ruleName = name.isEmpty() ? id : name;
-        return new SonarRule(id, ruleName, ruleDescription(description, helpUri));
+        return new SonarRule(id, ruleName, ruleDescription(description));
     }
 
     /**
@@ -414,31 +408,14 @@ public final class SarifParser
         json.endObject();
     }
 
-    private static String ruleDescription(RuleDescription description, String helpUri)
+    /**
+     * The rule's {@code helpUri} is left out on purpose: the description is shown as plain text, where a link keeps
+     * its words and loses its address, so it would end with a word that leads nowhere.
+     */
+    private static String ruleDescription(RuleDescription description)
     {
         String raw = !description.text.isEmpty() ? description.text : description.markdown;
-        String html = MarkdownHtml.toHtml(DiagnosticDescription.cleanMarkdown(raw));
-        if (helpUri.isEmpty() || !hasSafeScheme(helpUri))
-        {
-            return html;
-        }
-        return html + "<p><a href=\"" + escapeAttribute(helpUri) //$NON-NLS-1$
-            + "\">Documentation</a></p>"; //$NON-NLS-1$
-    }
-
-    private static boolean hasSafeScheme(String url)
-    {
-        String lower = url.trim().toLowerCase(Locale.ROOT);
-        return lower.startsWith("http://") || lower.startsWith("https://") //$NON-NLS-1$ //$NON-NLS-2$
-            || lower.startsWith("mailto:"); //$NON-NLS-1$
-    }
-
-    private static String escapeAttribute(String value)
-    {
-        return value.replace("&", "&amp;") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace("\"", "&quot;") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace("<", "&lt;") //$NON-NLS-1$ //$NON-NLS-2$
-            .replace(">", "&gt;"); //$NON-NLS-1$ //$NON-NLS-2$
+        return MarkdownHtml.toHtml(DiagnosticDescription.cleanMarkdown(raw));
     }
 
     /**

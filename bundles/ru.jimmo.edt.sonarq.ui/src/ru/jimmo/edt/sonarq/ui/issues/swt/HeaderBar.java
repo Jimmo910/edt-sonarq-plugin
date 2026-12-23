@@ -161,10 +161,13 @@ final class HeaderBar extends Composite
             }
             state.setText("", model.stateHint(), model.dot()); //$NON-NLS-1$
             int width = composite.getClientArea().width - 2 * MARGIN;
-            HeaderPlan plan = HeaderPlan.compute(width, new HeaderPlan.Needs(project.widthOf(false) + GAP,
+            HeaderPlan.Needs needs = new HeaderPlan.Needs(project.widthOf(false) + GAP,
                 model.scope() != null ? scope.widthOf(false) + GAP : 0, state.widthOf(model.state()) + GAP,
                 state.widthOf(model.shortState()) + GAP, CutLabel.DOT_WIDTH + GAP, buttons(false),
-                buttons(true)));
+                buttons(true));
+            HeaderPlan plan = model.refreshing()
+                ? HeaderPlan.running(width, needs, HeaderPlan.widestRunningState(state::widthOf) + GAP)
+                : HeaderPlan.compute(width, needs);
             state.setText(switch (plan.state())
             {
                 case LONG -> model.state();

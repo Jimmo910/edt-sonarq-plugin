@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.core.localanalysis;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -95,6 +96,22 @@ public class DiagnosticsCatalogTest
         assertEquals("MethodSize", loaded.get(0).key());
         assertEquals("Method size", loaded.get(0).name());
         assertEquals("", loaded.get(0).description());
+    }
+
+    @Test
+    public void onlyACatalogueWrittenByThisVersionIsCurrent() throws IOException
+    {
+        tempDir = Files.createTempDirectory("diagnostics-catalog-test");
+        Path file = tempDir.resolve(DiagnosticsCatalog.CATALOG_FILE_NAME);
+        assertFalse("there is no file", DiagnosticsCatalog.isCurrent(file));
+
+        DiagnosticsCatalog.save(file, List.of(new DiagnosticsCatalog.Entry("Typo", "Typo rule", "")));
+        assertTrue(DiagnosticsCatalog.isCurrent(file));
+
+        Files.writeString(file, "[{\"key\":\"Typo\",\"name\":\"Typo rule\",\"description\":\"\"}]",
+            StandardCharsets.UTF_8);
+        assertFalse(DiagnosticsCatalog.isCurrent(file));
+        assertEquals("an older one is still read", 1, DiagnosticsCatalog.load(file).size());
     }
 
     @Test
