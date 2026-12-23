@@ -132,7 +132,17 @@ public class IssuesPanelPicturesTest
         shoot("60-largest-check-wide", WIDE, input, whole);
         shoot("61-largest-check-narrow", NARROW, input, whole);
         shoot("62-largest-check-flat", WIDE, input, whole.withGrouping(Grouping.NONE),
-            window -> assertEquals(limit, window.panel.table().control().getItemCount()));
+            window ->
+            {
+                assertEquals(limit, window.panel.model().list().shown());
+                assertEquals("a part and the row that shows more", 1001,
+                    window.panel.table().control().getItemCount());
+            });
+        shoot("64-largest-check-show-more", WIDE, input, whole.withGrouping(Grouping.NONE), window ->
+        {
+            Tree tree = window.panel.table().control();
+            tree.showItem(tree.getItem(tree.getItemCount() - 1));
+        });
         shoot("63-largest-check-by-severity", WIDE, input, whole.withGrouping(Grouping.SEVERITY));
     }
 
