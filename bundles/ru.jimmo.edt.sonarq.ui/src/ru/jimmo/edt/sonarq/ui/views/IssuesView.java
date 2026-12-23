@@ -158,7 +158,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
         listen();
         readProjects();
         beginWithAnyProject();
-        rules.load(false, this::updateLater);
+        rules.load(false, null, this::updateLater);
         follow();
     }
 
@@ -500,7 +500,8 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
         if (state != null)
         {
             input = SessionViewMapper.map(state, issues);
-            rules.load(state.engine().kind() == EngineStatus.Kind.READY, this::updateLater);
+            rules.load(state.engine().kind() == EngineStatus.Kind.READY, SessionViewMapper.checkedAt(state, issues),
+                this::updateLater);
         }
         if (notice != null)
         {

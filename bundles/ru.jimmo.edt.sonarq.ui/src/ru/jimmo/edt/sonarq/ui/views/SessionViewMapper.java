@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.views;
 
 import java.math.BigInteger;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -82,6 +83,17 @@ public final class SessionViewMapper
                 IssuesMessages.Banner_ChooseRequest_Text, List.of()));
         }
         return withChanges(input, state.changes());
+    }
+
+    /**
+     * @param state the state of the session, not {@code null}
+     * @param issues its issues, not {@code null}
+     * @return when the shown check of the whole project ended, {@code null} when there is none or the issues are those
+     *     of a server
+     */
+    static Instant checkedAt(SessionState state, ProjectIssuesSnapshot issues)
+    {
+        return state.binding().kind() == BindingState.Kind.WITHOUT_SERVER ? issues.baseline().loadedAt() : null;
     }
 
     /** Tells whether the message about the connection has to be seen, whatever else there is to say. */

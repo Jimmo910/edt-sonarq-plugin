@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.views;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -35,6 +36,7 @@ import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerScope;
 import ru.jimmo.edt.sonarq.core.serverdata.UnknownScopeReason;
 import ru.jimmo.edt.sonarq.core.state.ChangeScope;
+import ru.jimmo.edt.sonarq.core.state.ProjectIssuesSnapshot;
 import ru.jimmo.edt.sonarq.ui.ServerFailureMessages;
 import ru.jimmo.edt.sonarq.ui.issues.ChangesProblem;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
@@ -100,6 +102,18 @@ public class SessionViewMapperTest
         assertEquals(6, model.list().shown());
         assertNull(model.banner());
         assertNull(input.scopeNote());
+    }
+
+    @Test
+    public void onlyACheckOnThisComputerIsAnnounced()
+    {
+        ProjectIssuesSnapshot issues = Samples.input().snapshot();
+        assertNotNull(issues.baseline().loadedAt());
+        assertEquals(issues.baseline().loadedAt(),
+            SessionViewMapper.checkedAt(SessionSamples.withoutGit(Set.of()), issues));
+        assertNull("it is the list of a server", SessionViewMapper.checkedAt(SessionSamples.good(), issues));
+        assertNull("nothing was checked",
+            SessionViewMapper.checkedAt(SessionSamples.withoutGit(Set.of()), ProjectIssuesSnapshot.EMPTY));
     }
 
     @Test

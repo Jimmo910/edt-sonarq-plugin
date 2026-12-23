@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.views;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -25,7 +26,8 @@ import ru.jimmo.edt.sonarq.ui.settings.RuleCatalog;
 
 /**
  * The names and descriptions of the rules for the issues view. They come from the downloaded language server: once it
- * is there, they are fetched without asking, and again when an older version of the plug-in wrote the kept ones.
+ * is there, they are fetched without asking, and again when an older version of the plug-in wrote the kept ones. A
+ * check of the whole project brings them too.
  */
 final class CatalogRules implements RuleTexts
 {
@@ -40,9 +42,19 @@ final class CatalogRules implements RuleTexts
 
     private volatile RuleTexts texts = RuleTexts.of(List.of());
 
+    /** Whether the texts are those of the present catalogue. */
     private volatile boolean known;
 
+    /** Whether the language server was asked in vain; that would only repeat itself. */
+    private volatile boolean fetchFailed;
+
     private Job job;
+
+    /** Whether the engine that works now was taken into account. */
+    private boolean engineSeen;
+
+    /** The last check of a whole project taken into account, or {@code null}. */
+    private Instant lastCheck;
 
     /**
      * @param stateFolder the folder for the state of the plug-in, not {@code null}
@@ -82,16 +94,31 @@ final class CatalogRules implements RuleTexts
     }
 
     /**
-     * Reads the catalogue in the background, unless it is known or being read. Must be called in the UI thread.
+     * Reads the catalogue in the background, unless it is known, being read, or nothing has happened since the last
+     * time that could have brought it. Cheap enough to be called at every change. Must be called in the UI thread.
      *
      * @param engineWorks whether the language server is installed and works, so that it can be asked
+     * @param checkedAt when the last check of the whole project ended, which stores the catalogue, or {@code null}
      * @param changed called in the job when there are texts now, not {@code null}
+     * @return the job, or {@code null} when there is nothing to do
      */
-    void load(boolean engineWorks, Runnable changed)
+    Job load(boolean engineWorks, Instant checkedAt, Runnable changed)
     {
-        if (known || job != null && (job.getState() != Job.NONE || !engineWorks))
+        engineSeen &= engineWorks;
+        if (known || job != null && job.getState() != Job.NONE)
         {
-            return;
+            return null;
+        }
+        boolean newEngine = engineWorks && !engineSeen && !fetchFailed;
+        boolean newCheck = checkedAt != null && (lastCheck == null || checkedAt.isAfter(lastCheck));
+        if (job != null && !newEngine && !newCheck)
+        {
+            return null;
+        }
+        engineSeen = engineWorks;
+        if (newCheck)
+        {
+            lastCheck = checkedAt;
         }
         // A block, so that the compiler can tell which of the two kinds of job this is.
         job = Job.create(Messages.BslChecksPage_FetchJob_Name, monitor ->
@@ -101,6 +128,7 @@ final class CatalogRules implements RuleTexts
         job.setSystem(true);
         job.setPriority(Job.DECORATE);
         job.schedule();
+        return job;
     }
 
     /**
@@ -120,11 +148,13 @@ final class CatalogRules implements RuleTexts
         {
             known = true;
         }
-        else if (engineWorks && installed.getAsBoolean())
+        else if (engineWorks && !fetchFailed && installed.getAsBoolean())
         {
-            show(fetcher.apply(monitor), changed);
-            // A failure would only repeat itself; the page of the rule in the browser is still there.
-            known = true;
+            List<DiagnosticsCatalog.Entry> fetched = fetcher.apply(monitor);
+            show(fetched, changed);
+            // Until a check brings them, the page of the rule in the browser is still there.
+            known = !fetched.isEmpty();
+            fetchFailed = !known;
         }
     }
 
