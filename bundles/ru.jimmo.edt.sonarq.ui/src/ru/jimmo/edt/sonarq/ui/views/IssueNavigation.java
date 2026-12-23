@@ -13,6 +13,8 @@ import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.Position;
 import org.eclipse.jface.text.Region;
+import org.eclipse.ui.IEditorReference;
+import org.eclipse.ui.IViewReference;
 import org.eclipse.ui.IWorkbenchPage;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
@@ -48,6 +50,8 @@ final class IssueNavigation
             {
                 return false;
             }
+            // Before the editor opens, so that the line is revealed in an editor of its final size.
+            restoreMaximizedViews(page);
             ITextEditor editor = TextEditors.of(IDE.openEditor(page, file, true));
             IDocument document = editor != null
                 ? editor.getDocumentProvider().getDocument(editor.getEditorInput()) : null;
@@ -62,6 +66,32 @@ final class IssueNavigation
         {
             Platform.getLog(IssueNavigation.class).warn(e.getMessage(), e);
             return false;
+        }
+    }
+
+    /**
+     * Restores the layout when a maximized view hides the editor area: opening an editor does not do that by itself,
+     * and the module would open where nobody sees it. A maximized editor area and detached windows stay as they are.
+     *
+     * @param page the page the editor is going to open in, not {@code null}
+     */
+    static void restoreMaximizedViews(IWorkbenchPage page)
+    {
+        // A view placed inside the editor area reports the state of the area, which every editor reports too.
+        for (IEditorReference editor : page.getEditorReferences())
+        {
+            if (page.getPartState(editor) == IWorkbenchPage.STATE_MAXIMIZED)
+            {
+                return;
+            }
+        }
+        for (IViewReference view : page.getViewReferences())
+        {
+            // A detached view is never reported as maximized.
+            if (page.getPartState(view) == IWorkbenchPage.STATE_MAXIMIZED)
+            {
+                page.setPartState(view, IWorkbenchPage.STATE_RESTORED);
+            }
         }
     }
 
