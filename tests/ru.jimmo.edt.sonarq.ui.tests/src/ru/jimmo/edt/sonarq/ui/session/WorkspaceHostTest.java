@@ -58,7 +58,8 @@ public class WorkspaceHostTest
         description.setLocationURI(folder.resolve("project").toUri());
         project.create(description, null);
         project.open(null);
-        host = new WorkspaceHost(project, folder.resolve("project"), new ServerCaches(folder.resolve("cache")));
+        host = new WorkspaceHost(project, folder.resolve("project"), new ServerCaches(folder.resolve("cache")),
+            new CheckStore(folder.resolve("checks")));
     }
 
     @After
@@ -71,6 +72,7 @@ public class WorkspaceHostTest
         preferences.remove(PreferenceConstants.PREF_CERTIFICATE_FILE);
         preferences.remove(PreferenceConstants.PREF_LIVE_ANALYSIS);
         preferences.remove(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS);
+        preferences.remove(PreferenceConstants.PREF_BSL_LS_PATH);
         preferences.node("withoutServer").removeNode();
         project.delete(true, true, null);
         TempDirectories.delete(folder);
@@ -145,6 +147,29 @@ public class WorkspaceHostTest
         assertEquals(Optional.empty(), host.read("a.bsl"));
         project.getFile("a.bsl").create("text".getBytes(), true, false, null);
         assertEquals(Optional.of("text"), host.read("a.bsl"));
+    }
+
+    @Test
+    public void aCheckDependsOnTheRulesAndTheEngine() throws Exception
+    {
+        CheckConditions first = host.checkConditions();
+        assertEquals(first, host.checkConditions());
+        preferences.put(PreferenceConstants.PREF_DISABLED_BSL_DIAGNOSTICS, "Typo");
+        CheckConditions second = host.checkConditions();
+        assertNotEquals(first.rules(), second.rules());
+        assertEquals(first.engine(), second.engine());
+
+        Path configuration = folder.resolve("project").resolve(".bsl-language-server.json");
+        Files.writeString(configuration, "{}");
+        assertNotEquals(second.rules(), host.checkConditions().rules());
+
+        Path executable = folder.resolve("engine");
+        preferences.put(PreferenceConstants.PREF_BSL_LS_PATH, executable.toString());
+        assertEquals("there is no such file", "", host.checkConditions().engine());
+        Files.writeString(executable, "1");
+        String engine = host.checkConditions().engine();
+        Files.writeString(executable, "12");
+        assertNotEquals(engine, host.checkConditions().engine());
     }
 
     @Test

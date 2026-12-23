@@ -35,7 +35,7 @@ public record ListState(Kind kind, Progress progress, FailureKind failure, Strin
         /** Nothing was loaded. */
         EMPTY,
 
-        /** The list of an earlier session; the server has not been asked yet. */
+        /** The list of an earlier session: the server has not been asked yet, or there is none. */
         CACHED,
 
         /** The last refresh succeeded. */

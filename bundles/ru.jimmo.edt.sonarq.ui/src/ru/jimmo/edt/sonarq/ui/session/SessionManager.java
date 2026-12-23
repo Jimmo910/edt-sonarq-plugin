@@ -168,10 +168,11 @@ public final class SessionManager implements EditorFeed.Target
         }
         Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
         ServerCaches caches = new ServerCaches(state.resolve("server")); //$NON-NLS-1$
+        CheckStore checks = new CheckStore(state.resolve("checks")); //$NON-NLS-1$
         SessionThreads threads = new SessionThreads();
         Display display = workbench.getDisplay();
         SessionManager manager = new SessionManager(SessionManager::isOneC,
-            project -> new WorkspaceHost(project, Path.of(project.getLocation().toOSString()), caches),
+            project -> new WorkspaceHost(project, Path.of(project.getLocation().toOSString()), caches, checks),
             new InstalledEngine(state), threads, display);
         manager.install();
         EditorFeed feed = new EditorFeed(manager, threads, task ->

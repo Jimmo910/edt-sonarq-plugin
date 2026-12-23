@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import ru.jimmo.edt.sonarq.core.binding.RepositoryFacts;
 import ru.jimmo.edt.sonarq.core.merge.SourceText;
@@ -26,6 +27,7 @@ import ru.jimmo.edt.sonarq.core.scope.GitBlob;
 import ru.jimmo.edt.sonarq.core.scope.GitHead;
 import ru.jimmo.edt.sonarq.core.scope.LocalChange;
 import ru.jimmo.edt.sonarq.core.serverdata.AnalysedText.State;
+import ru.jimmo.edt.sonarq.core.state.ServerIssues;
 import ru.jimmo.edt.sonarq.ui.session.LayerTexts.OldText;
 
 /**
@@ -46,6 +48,9 @@ final class CheckedTexts implements OldTexts
     /** More modules written at once come from git, which then has their texts. */
     private static final int MAX_WRITTEN = 200;
 
+    /** Of more modules changed since an earlier session the old texts are not looked for. */
+    private static final int MAX_OUTDATED = 200;
+
     private final SessionHost host;
 
     private final Instant startedAt;
@@ -53,7 +58,7 @@ final class CheckedTexts implements OldTexts
     private final ModuleStamps stamps;
 
     /** What was checked out, {@code null} when it is not known. */
-    private final String commit;
+    private final GitHead head;
 
     private final Map<String, SourceText> kept;
 
@@ -63,27 +68,20 @@ final class CheckedTexts implements OldTexts
     /** Those of them that exist. */
     private final Set<String> uncovered;
 
-    private CheckedTexts(CheckedTexts started, Set<String> unseen, Set<String> uncovered)
-    {
-        this.host = started.host;
-        this.startedAt = started.startedAt;
-        this.stamps = started.stamps;
-        this.commit = started.commit;
-        this.kept = started.kept;
-        this.unseen = Set.copyOf(unseen);
-        this.uncovered = Set.copyOf(uncovered);
-    }
+    /** The modules that were changed before the list came back from the disk. */
+    private final Map<String, Outdated> outdated;
 
-    private CheckedTexts(SessionHost host, Instant startedAt, ModuleStamps stamps, String commit,
-        Map<String, SourceText> kept)
+    private CheckedTexts(SessionHost host, Instant startedAt, ModuleStamps stamps, GitHead head,
+        Map<String, SourceText> kept, Set<String> unseen, Set<String> uncovered, Map<String, Outdated> outdated)
     {
         this.host = host;
         this.startedAt = startedAt;
         this.stamps = stamps;
-        this.commit = commit;
+        this.head = head;
         this.kept = Map.copyOf(kept);
-        this.unseen = Set.of();
-        this.uncovered = Set.of();
+        this.unseen = Set.copyOf(unseen);
+        this.uncovered = Set.copyOf(uncovered);
+        this.outdated = Map.copyOf(outdated);
     }
 
     /**
@@ -113,8 +111,76 @@ final class CheckedTexts implements OldTexts
         {
             host.read(path).map(SourceText::of).ifPresent(text -> texts.put(path, text));
         }
-        String commit = GitHead.read(host.folder()).map(GitHead::commit).orElse(null);
-        return new CheckedTexts(host, start, stamps, commit, texts);
+        GitHead head = GitHead.read(host.folder()).orElse(null);
+        return new CheckedTexts(host, start, stamps, head, texts, Set.of(), Set.of(), Map.of());
+    }
+
+    /**
+     * Compares the modules with those of a check of an earlier session. A module that is another one now stays covered
+     * only if it has issues and git still has the checked text; of the rest the check knows nothing. Slow.
+     *
+     * @param host the project, not {@code null}
+     * @param stored the check, not {@code null}
+     * @param withIssues the project-relative paths of the files with issues, not {@code null}
+     * @param monitor cancels the work, not {@code null}
+     * @return the texts of the modules the check still covers, never {@code null}
+     * @throws IOException if the project cannot be read
+     */
+    static CheckedTexts restore(SessionHost host, StoredCheck stored, Set<String> withIssues,
+        IProgressMonitor monitor) throws IOException
+    {
+        ModuleStamps stamps = ModuleStamps.restore(host.folder(), stored.modules());
+        ModuleStamps.Present present = stamps.compareWithPresent(withIssues, monitor);
+        CheckedTexts checked = new CheckedTexts(host, stored.startedAt(), stamps, stored.head(), Map.of(), Set.of(),
+            Set.of(), Map.of());
+        Map<String, Outdated> outdated = new HashMap<>();
+        List<String> candidates = present.different().stream()
+            .filter(path -> stamps.has(path) && withIssues.contains(path)).sorted().limit(MAX_OUTDATED).toList();
+        for (String path : candidates)
+        {
+            check(monitor);
+            SourceText old = checked.readFromGit(path);
+            SourceText now = old != null ? host.read(path).map(SourceText::of).orElse(null) : null;
+            if (now != null)
+            {
+                outdated.put(path, new Outdated(old, now));
+            }
+        }
+        Map<String, SourceText> texts = new HashMap<>();
+        for (String path : stored.kept())
+        {
+            check(monitor);
+            SourceText text = present.same().contains(path) ? checked.readPresent(path) : null;
+            if (text != null)
+            {
+                texts.put(path, text);
+            }
+        }
+        Set<String> uncovered = new HashSet<>(present.different());
+        uncovered.removeAll(outdated.keySet());
+        Set<String> covered = new HashSet<>(present.same());
+        covered.addAll(outdated.keySet());
+        return new CheckedTexts(host, stored.startedAt(), stamps.only(covered), stored.head(), texts, uncovered,
+            uncovered, outdated);
+    }
+
+    private static void check(IProgressMonitor monitor)
+    {
+        if (monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
+    /**
+     * @param conditions what else the result depends on, not {@code null}
+     * @param issues the accepted issues, not {@code null}
+     * @return the check in a form for the disk, never {@code null}
+     */
+    StoredCheck toStored(CheckConditions conditions, ServerIssues issues)
+    {
+        return new StoredCheck(conditions, head, startedAt, stamps.toStored(this::covers),
+            kept.keySet().stream().filter(this::covers).toList(), issues);
     }
 
     /**
@@ -130,7 +196,7 @@ final class CheckedTexts implements OldTexts
         Set<String> different = stamps.differing(now);
         Set<String> present = new HashSet<>(different);
         present.removeIf(path -> !now.has(path));
-        return new CheckedTexts(this, different, present);
+        return new CheckedTexts(host, startedAt, stamps, head, kept, different, present, Map.of());
     }
 
     /**
@@ -140,6 +206,21 @@ final class CheckedTexts implements OldTexts
     boolean covers(String path)
     {
         return !unseen.contains(path);
+    }
+
+    /**
+     * @param path the project-relative path, not {@code null}
+     * @return whether it is a module the check saw and still knows something about
+     */
+    boolean knows(String path)
+    {
+        return stamps.has(path) && covers(path);
+    }
+
+    @Override
+    public Map<String, Outdated> outdated()
+    {
+        return outdated;
     }
 
     @Override
@@ -168,7 +249,7 @@ final class CheckedTexts implements OldTexts
 
     private OldText read(String path)
     {
-        if (!stamps.has(path) || !covers(path))
+        if (!knows(path))
         {
             return new OldText(path, State.ABSENT, null);
         }
@@ -194,6 +275,7 @@ final class CheckedTexts implements OldTexts
     /** Git may have another text than the check saw, for example when nobody had noticed a change. */
     private SourceText readFromGit(String path)
     {
+        String commit = head != null ? head.commit() : null;
         Optional<RepositoryFacts> repository = commit != null ? RepositoryFacts.read(host.folder()) : Optional.empty();
         if (repository.isEmpty())
         {

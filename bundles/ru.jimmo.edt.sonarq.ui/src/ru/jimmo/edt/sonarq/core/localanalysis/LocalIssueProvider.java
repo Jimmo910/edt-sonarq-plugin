@@ -9,6 +9,7 @@ package ru.jimmo.edt.sonarq.core.localanalysis;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -386,6 +387,11 @@ public final class LocalIssueProvider
      */
     private Path findProjectConfigFile(Path srcDir)
     {
+        return findProjectConfigFile(projectRoot, srcDir);
+    }
+
+    private static Path findProjectConfigFile(Path projectRoot, Path srcDir)
+    {
         Path atProjectRoot = projectRoot.resolve(PROJECT_CONFIG_FILE_NAME);
         if (Files.exists(atProjectRoot))
         {
@@ -393,6 +399,19 @@ public final class LocalIssueProvider
         }
         Path atSrcDir = srcDir.resolve(PROJECT_CONFIG_FILE_NAME);
         return Files.exists(atSrcDir) ? atSrcDir : null;
+    }
+
+    /**
+     * Returns the content of the configuration file the project itself has for the language server.
+     *
+     * @param projectRoot the EDT project location, not {@code null}
+     * @return the text, empty when there is no such file, never {@code null}
+     * @throws IOException if the file cannot be read
+     */
+    public static String projectConfiguration(Path projectRoot) throws IOException
+    {
+        Path file = findProjectConfigFile(projectRoot, sourceDirectory(projectRoot));
+        return file != null ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8) : ""; //$NON-NLS-1$
     }
 
     /**
@@ -445,6 +464,11 @@ public final class LocalIssueProvider
      * @return the source directory to pass to the analyzer, never {@code null}
      */
     private Path sourceDirectory()
+    {
+        return sourceDirectory(projectRoot);
+    }
+
+    private static Path sourceDirectory(Path projectRoot)
     {
         Path src = projectRoot.resolve(SRC_DIR_NAME);
         return Files.isDirectory(src) ? src : projectRoot;

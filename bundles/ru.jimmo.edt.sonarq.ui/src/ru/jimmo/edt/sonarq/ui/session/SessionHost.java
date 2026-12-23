@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.ui.session;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -66,6 +67,17 @@ public interface SessionHost
      * @throws SonarServerException when the check fails, with a text for the user
      */
     ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException;
+
+    /**
+     * @return what the result of a check of the whole project depends on now, besides the modules, never {@code null}
+     * @throws IOException if the configuration in the project cannot be read
+     */
+    CheckConditions checkConditions() throws IOException;
+
+    /**
+     * @return keeps the results of these checks, never {@code null}
+     */
+    CheckStore checks();
 
     /**
      * @return the server of the settings, never {@code null}

@@ -6,11 +6,14 @@
 
 package ru.jimmo.edt.sonarq.ui.session;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IFile;
@@ -28,6 +31,8 @@ import ru.jimmo.edt.sonarq.core.client.SonarConnection;
 import ru.jimmo.edt.sonarq.core.client.SonarDataClient;
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.client.SonarServerException;
+import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
+import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
@@ -51,18 +56,22 @@ final class WorkspaceHost implements SessionHost, ServerAccess
 
     private final ServerCaches caches;
 
+    private final CheckStore checks;
+
     private final ProjectBindingStore bindings = new ProjectBindingStore();
 
     /**
      * @param project the open project, not {@code null}
      * @param folder its folder, not {@code null}
      * @param caches the caches of all servers, not {@code null}
+     * @param checks the kept checks of all projects, not {@code null}
      */
-    WorkspaceHost(IProject project, Path folder, ServerCaches caches)
+    WorkspaceHost(IProject project, Path folder, ServerCaches caches, CheckStore checks)
     {
         this.project = project;
         this.folder = folder;
         this.caches = caches;
+        this.checks = checks;
     }
 
     @Override
@@ -126,6 +135,36 @@ final class WorkspaceHost implements SessionHost, ServerAccess
         return new ProjectCheck(new LocalCheckFactory().create(name(), folder, scope, state)
             .fetchIssues(new IssueQuery(name(), null), starting, monitor),
             !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty());
+    }
+
+    @Override
+    public CheckConditions checkConditions() throws IOException
+    {
+        SessionSettings settings = settings();
+        ProjectBinding scope = bindings.loadExplicit(project);
+        String rules = List.of(new TreeSet<>(settings.disabledRules()), new TreeSet<>(scope.subsystems()),
+            scope.baseBranch().trim(), LocalIssueProvider.projectConfiguration(folder)).toString();
+        return new CheckConditions(engine(settings.executable()), rules);
+    }
+
+    /** Identifies the engine, empty when there is none. */
+    private static String engine(Path executable) throws IOException
+    {
+        if (executable == null)
+        {
+            Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+            return BslServerInstaller.installedVersion(state).orElse(""); //$NON-NLS-1$
+        }
+        // It does not tell its version without being started.
+        return Files.isRegularFile(executable)
+            ? List.of(executable, Files.size(executable), Files.getLastModifiedTime(executable)).toString()
+            : ""; //$NON-NLS-1$
+    }
+
+    @Override
+    public CheckStore checks()
+    {
+        return checks;
     }
 
     @Override

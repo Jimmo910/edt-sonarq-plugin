@@ -18,6 +18,7 @@ import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -26,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -62,6 +64,12 @@ final class ModuleStamps
     static ModuleStamps take(Path folder, IProgressMonitor monitor) throws IOException
     {
         Map<String, Stamp> stamps = new HashMap<>();
+        walk(folder, monitor, (path, file, attributes) -> stamps.put(path, Stamp.of(file, attributes)));
+        return new ModuleStamps(folder, Map.copyOf(stamps));
+    }
+
+    private static void walk(Path folder, IProgressMonitor monitor, ModuleVisitor visitor) throws IOException
+    {
         Path source = folder.resolve(SOURCE_FOLDER);
         Files.walkFileTree(Files.isDirectory(source) ? source : folder, new SimpleFileVisitor<Path>()
         {
@@ -80,7 +88,7 @@ final class ModuleStamps
                 }
                 if (file.toString().toLowerCase(Locale.ROOT).endsWith(MODULE_SUFFIX))
                 {
-                    stamps.put(folder.relativize(file).toString().replace('\\', '/'), Stamp.of(file, attributes));
+                    visitor.visit(folder.relativize(file).toString().replace('\\', '/'), file, attributes);
                 }
                 return FileVisitResult.CONTINUE;
             }
@@ -96,7 +104,66 @@ final class ModuleStamps
                 throw failure;
             }
         });
+    }
+
+    /**
+     * @param folder the folder of the project, not {@code null}
+     * @param modules stamps written earlier, not {@code null}
+     * @return the stamps, never {@code null}
+     */
+    static ModuleStamps restore(Path folder, Collection<StoredModule> modules)
+    {
+        Map<String, Stamp> stamps = new HashMap<>();
+        modules.forEach(module -> stamps.put(module.path(),
+            new Stamp(module.size(), FileTime.fromMillis(module.millis()), module.hash())));
         return new ModuleStamps(folder, Map.copyOf(stamps));
+    }
+
+    /**
+     * @param wanted tells by the path which modules are wanted, not {@code null}
+     * @return the stamps of these modules in a form for the disk, without those that could not be read, never
+     *     {@code null}
+     */
+    List<StoredModule> toStored(Predicate<String> wanted)
+    {
+        return stamps.entrySet().stream()
+            .filter(entry -> entry.getValue().hash() != null && wanted.test(entry.getKey()))
+            .map(entry -> new StoredModule(entry.getKey(), entry.getValue().size(),
+                entry.getValue().time().toMillis(), entry.getValue().hash())).toList();
+    }
+
+    /**
+     * @param wanted the paths of the wanted modules, not {@code null}
+     * @return the stamps of these modules only, never {@code null}
+     */
+    ModuleStamps only(Set<String> wanted)
+    {
+        Map<String, Stamp> left = new HashMap<>(stamps);
+        left.keySet().retainAll(wanted);
+        return new ModuleStamps(folder, Map.copyOf(left));
+    }
+
+    /**
+     * Finds out what became of the modules. A module with the same size and time is taken for the same one without
+     * reading it, unless a mistake would matter.
+     *
+     * @param careful the paths of the modules to read in any case, not {@code null}
+     * @param monitor cancels the work, not {@code null}
+     * @return the modules that exist now, never {@code null}
+     * @throws IOException if a folder cannot be read
+     */
+    Present compareWithPresent(Set<String> careful, IProgressMonitor monitor) throws IOException
+    {
+        Present present = new Present(new HashSet<>(), new HashSet<>());
+        walk(folder, monitor, (path, file, attributes) ->
+        {
+            Stamp stamp = stamps.get(path);
+            boolean same = stamp != null && (!careful.contains(path) && stamp.size() == attributes.size()
+                && stamp.time().toMillis() == attributes.lastModifiedTime().toMillis()
+                || stamp.hash().equals(Stamp.hashOf(file)));
+            (same ? present.same() : present.different()).add(path);
+        });
+        return present;
     }
 
     /**
@@ -154,6 +221,40 @@ final class ModuleStamps
     {
         Stamp stamp = stamps.get(path);
         return stamp != null && Stamp.hash(text.getBytes(StandardCharsets.UTF_8)).equals(stamp.hash());
+    }
+
+    /** Gets every module of a project. */
+    @FunctionalInterface
+    private interface ModuleVisitor
+    {
+        void visit(String path, Path file, BasicFileAttributes attributes);
+    }
+
+    /**
+     * The modules of a project compared with their stamps.
+     *
+     * @param same the paths of those with the stamped content, not {@code null}
+     * @param different the paths of the changed and the new ones, not {@code null}
+     */
+    record Present(Set<String> same, Set<String> different)
+    {
+    }
+
+    /**
+     * A stamp in a form for the disk.
+     *
+     * @param path the project-relative path, not {@code null}
+     * @param size the size in bytes
+     * @param millis when it was written, in milliseconds
+     * @param hash the hash of the content, not {@code null}
+     */
+    record StoredModule(String path, long size, long millis, String hash)
+    {
+        StoredModule
+        {
+            Objects.requireNonNull(path);
+            Objects.requireNonNull(hash);
+        }
     }
 
     /**
