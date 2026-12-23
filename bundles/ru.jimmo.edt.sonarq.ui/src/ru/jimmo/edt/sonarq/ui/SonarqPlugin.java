@@ -6,16 +6,14 @@
 
 package ru.jimmo.edt.sonarq.ui;
 
-import org.eclipse.core.net.proxy.IProxyService;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.ServiceReference;
 
 import ru.jimmo.edt.sonarq.core.client.SonarHttpClients;
 import ru.jimmo.edt.sonarq.core.net.Network;
-import ru.jimmo.edt.sonarq.ui.settings.EclipseProxySettings;
+import ru.jimmo.edt.sonarq.ui.settings.DeferredProxySettings;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceConstants;
 import ru.jimmo.edt.sonarq.ui.settings.PreferenceMigration;
 
@@ -29,7 +27,7 @@ public class SonarqPlugin extends AbstractUIPlugin
 
     private static SonarqPlugin instance;
 
-    private EclipseProxySettings proxySettings;
+    private DeferredProxySettings proxySettings;
 
     /**
      * Returns the shared plug-in instance.
@@ -47,14 +45,8 @@ public class SonarqPlugin extends AbstractUIPlugin
         super.start(context);
         instance = this;
         PreferenceMigration.migrate(InstanceScope.INSTANCE.getNode(PLUGIN_ID));
-        proxySettings = new EclipseProxySettings(() -> proxyService(context));
+        proxySettings = new DeferredProxySettings(context);
         Network.use(new Network(proxySettings, SonarqPlugin::certificateFile));
-    }
-
-    private static IProxyService proxyService(BundleContext context)
-    {
-        ServiceReference<IProxyService> reference = context.getServiceReference(IProxyService.class);
-        return reference == null ? null : context.getService(reference);
     }
 
     private static String certificateFile()

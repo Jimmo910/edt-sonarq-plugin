@@ -116,8 +116,11 @@ public record ServerCapabilities(boolean branchesSupported, List<BranchInfo> bra
         }
         catch (SonarServerException e)
         {
-            return e.getKind() == FailureKind.NOT_FOUND
-                ? new ServerCapabilities(false, mainBranchOnly(client, projectKey), List.of(), null, null)
+            List<BranchInfo> branches =
+                e.getKind() == FailureKind.NOT_FOUND ? mainBranchOnly(client, projectKey) : List.of();
+            // Several branches come only from the plugin: then something else has refused the request.
+            return e.getKind() == FailureKind.NOT_FOUND && branches.size() <= 1
+                ? new ServerCapabilities(false, branches, List.of(), null, null)
                 : unknown(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, e);
         }
         try

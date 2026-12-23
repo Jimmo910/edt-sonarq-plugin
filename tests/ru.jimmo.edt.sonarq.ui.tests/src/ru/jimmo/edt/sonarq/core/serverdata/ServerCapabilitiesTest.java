@@ -43,8 +43,13 @@ public class ServerCapabilitiesTest
 
     private void answer(String edition, int branches, int requests)
     {
+        answer(edition, branches, BRANCHES, requests);
+    }
+
+    private void answer(String edition, int branches, String names, int requests)
+    {
         project.server.respond("/api/navigation/global", 200, edition);
-        project.server.respond("/api/project_branches/list", branches, BRANCHES);
+        project.server.respond("/api/project_branches/list", branches, names);
         project.server.respond("/api/project_pull_requests/list", requests, "{\"pullRequests\":[{\"key\":\"17\"}]}");
     }
 
@@ -72,9 +77,21 @@ public class ServerCapabilitiesTest
         assertNull(server.problem());
         assertEquals(List.of(new BranchInfo("main", true)), server.branches());
         assertEquals("17", server.mergeRequests().get(0).key());
+    }
+
+    @Test
+    public void aCommunityThatFailsIsNotTakenForOneWithoutBranches() throws Exception
+    {
         answer("{\"edition\":\"community\"}", 200, 500);
-        assertEquals("not taken for a server without branches", UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE,
-            read().problem());
+        assertEquals(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, read().problem());
+    }
+
+    @Test
+    public void severalBranchesContradictACommunityWithoutThePlugin() throws Exception
+    {
+        answer("{\"edition\":\"community\"}", 200,
+            "{\"branches\":[{\"name\":\"main\",\"isMain\":true},{\"name\":\"develop\",\"isMain\":false}]}", 404);
+        assertEquals(UnknownScopeReason.MERGE_REQUESTS_UNAVAILABLE, read().problem());
     }
 
     @Test
