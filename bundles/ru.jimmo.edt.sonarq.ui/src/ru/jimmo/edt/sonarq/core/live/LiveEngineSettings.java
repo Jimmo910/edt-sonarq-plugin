@@ -14,7 +14,7 @@ import java.util.List;
  *
  * @param command the command that starts the server, without the arguments of its LSP mode; normally only the
  *     launcher
- * @param mirrorRoot the root of the mirror folder, see {@link MirrorWorkspace}
+ * @param mirrorRoot the folder with the mirrored files, see {@link MirrorWorkspace#root()}
  * @param configuration the rules to evaluate
  * @param configurationFile the file {@link LiveConfiguration#write(Path)} has made of {@code configuration}
  * @param maxHeapMb the heap limit of the server, in megabytes
@@ -36,7 +36,7 @@ public record LiveEngineSettings(List<String> command, Path mirrorRoot, LiveConf
      * Creates settings with the default heap and time limits.
      *
      * @param executable the launcher of the server, not {@code null}
-     * @param mirrorRoot the root of the mirror folder, not {@code null}
+     * @param mirrorRoot the folder with the mirrored files, not {@code null}
      * @param configuration the rules to evaluate, not {@code null}
      * @param configurationFile the written configuration, not {@code null}
      * @return the settings, never {@code null}

@@ -50,7 +50,7 @@ public interface EngineHost
      * Makes an engine without starting it.
      *
      * @param executable the launcher, not {@code null}
-     * @param mirrorRoot the root of the mirror, not {@code null}
+     * @param mirrorRoot the folder with the mirrored files, not {@code null}
      * @param configuration the rules, not {@code null}
      * @return the stopped engine, never {@code null}
      * @throws IOException when the configuration cannot be written
@@ -60,7 +60,7 @@ public interface EngineHost
     /**
      * A mirror that is up to date.
      *
-     * @param root its root folder
+     * @param root the folder with its files
      * @param changes what the refresh changed
      */
     record Mirror(Path root, MirrorChanges changes)

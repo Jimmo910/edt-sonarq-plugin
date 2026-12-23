@@ -34,11 +34,21 @@ import java.util.stream.Stream;
  * modules through the protocol. The project itself is only read: links and hidden entries in it are skipped, so
  * nothing outside the source folder is reached. Everything in the mirror that has no counterpart in the sources
  * is deleted, which is why a folder that is neither empty nor marked as a mirror is refused.
+ *
+ * <p>The files are in a folder {@code src}, whatever the source folder is called: the server reads the metadata of a
+ * project of 1C:EDT only from {@code src/Configuration/Configuration.mdo}. Without the metadata it does not know what
+ * kind of module it analyses, and then reports the variables and handlers of a form as unused.
+ *
+ * <p>The descriptions of the forms ({@code *.form}) are left out. The server only looks for broken data paths in them,
+ * and they are many times larger than all the metadata.
  */
 public final class MirrorWorkspace
 {
     /** Marks a folder as a mirror. */
     static final String MARKER_NAME = ".sonarq-mirror"; //$NON-NLS-1$
+
+    /** The folder of the files inside the mirror. */
+    private static final Path SOURCES = Path.of("src"); //$NON-NLS-1$
 
     private static final String METADATA_SUFFIX = ".mdo"; //$NON-NLS-1$
     private static final String MODULE_SUFFIX = ".bsl"; //$NON-NLS-1$
@@ -106,13 +116,14 @@ public final class MirrorWorkspace
     }
 
     /**
-     * The root of the mirror, without links; the workspace folder of the engine.
+     * The folder with the mirrored files, without links; the workspace folder of the engine. It is there after a
+     * {@link #refresh(BooleanSupplier)}.
      *
      * @return the folder, never {@code null}
      */
     public Path root()
     {
-        return mirror;
+        return mirror.resolve(SOURCES);
     }
 
     /**
@@ -138,6 +149,7 @@ public final class MirrorWorkspace
 
         int copied = 0;
         int created = 0;
+        Files.createDirectories(root());
         Set<Path> folders = new HashSet<>();
         for (Map.Entry<Path, BasicFileAttributes> entry : scan.files.entrySet())
         {
@@ -157,7 +169,7 @@ public final class MirrorWorkspace
                 Files.createFile(target);
                 created++;
             }
-            else if (copy(source.resolve(relative), target, entry.getValue()))
+            else if (copy(source.resolve(SOURCES.relativize(relative)), target, entry.getValue()))
             {
                 copied++;
             }
@@ -227,11 +239,11 @@ public final class MirrorWorkspace
         return file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(suffix);
     }
 
-    /** Collects the files to mirror. A folder that cannot be read fails the scan. */
+    /** Collects the files to mirror by their paths in the mirror. A folder that cannot be read fails the scan. */
     private final class SourceScan extends SimpleFileVisitor<Path>
     {
         private final Map<Path, BasicFileAttributes> files = new HashMap<>();
-        private final Set<Path> folders = new HashSet<>();
+        private final Set<Path> folders = new HashSet<>(Set.of(SOURCES));
         private final BooleanSupplier cancelled;
 
         SourceScan(BooleanSupplier cancelled)
@@ -254,7 +266,7 @@ public final class MirrorWorkspace
             // Without FOLLOW_LINKS a link comes here as itself, not as a regular file, and is left out.
             if (attributes.isRegularFile() && !isHidden(file) && (isModule(file) || hasSuffix(file, METADATA_SUFFIX)))
             {
-                Path relative = source.relativize(file);
+                Path relative = SOURCES.resolve(source.relativize(file));
                 files.put(relative, attributes);
                 for (Path parent = relative.getParent(); parent != null && folders.add(parent);)
                 {

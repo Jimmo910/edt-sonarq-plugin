@@ -201,7 +201,7 @@ public class WorkspaceHostTest
         assertEquals(1, mirror.changes().created());
         assertFalse(engine.refreshMirror("p", source, () -> false).changes().any());
 
-        TempDirectories.delete(mirror.root());
+        TempDirectories.delete(mirror.root().getParent());
         assertThrows(IOException.class, () -> engine.refreshMirror("p", source, () -> false));
         assertEquals(1, engine.refreshMirror("p", source, () -> false).changes().created());
         assertNull(host.settings().executable());

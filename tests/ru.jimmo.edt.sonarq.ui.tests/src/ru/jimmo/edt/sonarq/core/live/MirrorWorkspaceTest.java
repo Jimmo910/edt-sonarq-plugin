@@ -85,8 +85,44 @@ public class MirrorWorkspaceTest
 
         assertEquals("<mdclass:CommonModule/>", Files.readString(mirror.root().resolve(METADATA)));
         assertEquals(0L, Files.size(mirror.root().resolve(MODULE)));
-        assertEquals("two files and the marker", 3L, files(mirror.root()));
+        assertEquals("the form is left out", 2L, files(mirror.root()));
+        assertEquals("nothing but the marker is beside them", 3L, files(target));
         assertEquals("nothing is written into the project", before, files(source));
+    }
+
+    /** The server reads the metadata of a project only from a folder of this name. */
+    @Test
+    public void putsTheFilesIntoTheFolderTheServerReads() throws IOException
+    {
+        Path other = folder.resolve("sources");
+        Files.move(source, other);
+        MirrorWorkspace mirror = new MirrorWorkspace(other, target);
+        refresh(mirror);
+        assertEquals(target.resolve("src"), mirror.root());
+        assertTrue(Files.exists(target.resolve("src").resolve(METADATA)));
+    }
+
+    /** Earlier versions put the files beside the marker. */
+    @Test
+    public void replacesTheMirrorOfAnEarlierVersion() throws IOException
+    {
+        write(target.resolve(MirrorWorkspace.MARKER_NAME), "");
+        write(target.resolve(METADATA), "<mdclass:CommonModule/>");
+        write(target.resolve(MODULE), "");
+        MirrorWorkspace mirror = new MirrorWorkspace(source, target);
+        assertTrue(refresh(mirror).any());
+        assertFalse(Files.exists(target.resolve("CommonModules")));
+        assertEquals(2L, files(mirror.root()));
+        assertFalse(refresh(mirror).any());
+    }
+
+    @Test
+    public void theMirrorOfAnEmptyProjectIsAFolder() throws IOException
+    {
+        MirrorWorkspace mirror = new MirrorWorkspace(Files.createDirectories(folder.resolve("empty")), target);
+        assertFalse(refresh(mirror).any());
+        assertFalse(refresh(mirror).any());
+        assertTrue(Files.isDirectory(mirror.root()));
     }
 
     @Test

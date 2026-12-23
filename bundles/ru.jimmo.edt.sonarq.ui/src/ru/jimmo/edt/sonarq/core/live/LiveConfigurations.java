@@ -8,13 +8,16 @@ package ru.jimmo.edt.sonarq.core.live;
 
 import java.math.BigDecimal;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -37,10 +40,12 @@ public final class LiveConfigurations
     static final String PARSE_ERROR = "ParseError"; //$NON-NLS-1$
 
     /**
-     * Rules that give false findings in live analysis. {@code MissingCommonModuleMethod} looks for methods in
-     * modules that are empty in the mirror.
+     * Rules that give false findings in live analysis: they look for methods in other modules, which are empty in the
+     * mirror. Sorted, because the order gets into the configuration and its fingerprint.
      */
-    static final Set<String> ALWAYS_OFF = Set.of("MissingCommonModuleMethod"); //$NON-NLS-1$
+    static final SortedSet<String> ALWAYS_OFF = Collections.unmodifiableSortedSet(new TreeSet<>(List.of(
+        "MissingCommonModuleMethod", "MissingEventSubscriptionHandler", //$NON-NLS-1$ //$NON-NLS-2$
+        "ScheduledJobHandler", "UnknownMember"))); //$NON-NLS-1$ //$NON-NLS-2$
 
     private static final String DIAGNOSTICS = "diagnostics"; //$NON-NLS-1$
     private static final String PARAMETERS = "parameters"; //$NON-NLS-1$
