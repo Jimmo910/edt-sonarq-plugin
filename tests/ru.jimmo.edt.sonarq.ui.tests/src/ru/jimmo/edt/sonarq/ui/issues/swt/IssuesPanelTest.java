@@ -461,8 +461,10 @@ public class IssuesPanelTest
         assertEquals("нет такого", search.getText());
         Event cross = new Event();
         cross.detail = SWT.ICON_CANCEL;
+        window.run(Duration.ofSeconds(5), () -> window.panel.model().page() != null);
         search.notifyListeners(SWT.DefaultSelection, cross);
         assertEquals("", search.getText());
+        assertNull("the list is back at once", window.panel.model().page());
     }
 
     /** The dark theme of EDT sets the colours of all texts when another part becomes active. */

@@ -54,6 +54,14 @@ public class RuleDescriptionTest
     }
 
     @Test
+    public void asterisksInsideALineStay()
+    {
+        String line = "Шаблон \\s*;\\s*\\S+ и hashFiles('**/*.bsl')";
+        assertEquals(List.of(new TextBlock(Kind.PARAGRAPH, line), new TextBlock(Kind.PARAGRAPH, "Правильно:")),
+            RuleDescription.parse(line + "\n**Правильно**:", ""));
+    }
+
+    @Test
     public void technicalNotesAtTheEndAreLeftOut()
     {
         assertEquals(List.of(new TextBlock(Kind.PARAGRAPH, "Text.")),

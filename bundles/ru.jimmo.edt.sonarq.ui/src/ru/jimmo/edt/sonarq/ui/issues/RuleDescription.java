@@ -30,8 +30,8 @@ final class RuleDescription
     private static final Set<String> PARAMETER_HEADINGS =
         Set.of("Параметры", "Parameters"); //$NON-NLS-1$ //$NON-NLS-2$
 
-    /** A line in asterisks. */
-    private static final Pattern EMPHASIS = Pattern.compile("\\*+([^*]+)\\*+"); //$NON-NLS-1$
+    /** A whole line in asterisks; inside a line they may belong to an example. */
+    private static final Pattern EMPHASIS = Pattern.compile("^(\\*{1,2})([^*]+)\\1(:?)$"); //$NON-NLS-1$
 
     /** The last heading, followed by technical notes on switching the rule off. */
     private static final Set<String> TAIL_HEADINGS = Set.of("Сниппеты", "Snippets"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -91,7 +91,7 @@ final class RuleDescription
             else if (!trimmed.isEmpty() && !DESCRIPTION_HEADINGS.contains(trimmed)
                 && !(blocks.isEmpty() && isTitle(trimmed, name)))
             {
-                blocks.add(new TextBlock(TextBlock.Kind.PARAGRAPH, EMPHASIS.matcher(trimmed).replaceFirst("$1")));
+                blocks.add(new TextBlock(TextBlock.Kind.PARAGRAPH, EMPHASIS.matcher(trimmed).replaceFirst("$2$3")));
             }
         }
         flush(code, blocks);
