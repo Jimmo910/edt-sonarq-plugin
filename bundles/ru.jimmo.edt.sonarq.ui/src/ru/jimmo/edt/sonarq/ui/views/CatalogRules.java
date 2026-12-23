@@ -93,7 +93,11 @@ final class CatalogRules implements RuleTexts
         {
             return;
         }
-        job = Job.create(Messages.BslChecksPage_FetchJob_Name, monitor -> read(engineWorks, monitor, changed));
+        // A block, so that the compiler can tell which of the two kinds of job this is.
+        job = Job.create(Messages.BslChecksPage_FetchJob_Name, monitor ->
+        {
+            read(engineWorks, monitor, changed);
+        });
         job.setSystem(true);
         job.setPriority(Job.DECORATE);
         job.schedule();
