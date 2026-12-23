@@ -11,10 +11,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.DiagnosticsCatalog;
+
 /**
  * Splits the plain text of a rule description into headings, paragraphs and code. The local catalogue keeps no
- * markup, so the headings are recognized by their fixed texts and the code by its look: a line of the text is
- * either a whole paragraph or a line of code.
+ * markup but the fences of the listings, so the headings are recognized by their fixed texts. A line of the text is
+ * either a whole paragraph or a line of code. Outside of fences code is also recognized by its look, which is all
+ * there is in a catalogue saved without them.
  */
 final class RuleDescription
 {
@@ -39,10 +42,11 @@ final class RuleDescription
     private static final String KEYWORDS = "Процедура|Функция|Если|Иначе|ИначеЕсли|Для|Пока" //$NON-NLS-1$
         + "|Попытка|Исключение|Procedure|Function|If|Else|ElsIf|For|While|Try|Except"; //$NON-NLS-1$
 
-    /** A comment, a directive, a continued string, an assignment or a call, a keyword of a block. */
+    /** A comment, a directive, a continued string, an assignment or a call, a keyword that opens or closes a block. */
     private static final Pattern CODE_LINE = Pattern.compile("(?iu)\\s*(//.*|[&|#]\\S.*" //$NON-NLS-1$
         + "|[\\p{L}_][^:]*[=()].*;(\\s*//.*)?|[\\p{L}_]+;(\\s*//.*)?" //$NON-NLS-1$
         + "|(Возврат|Return)\\s.*;|(Попытка|Иначе|Исключение|Try|Else|Except)" //$NON-NLS-1$
+        + "|(Конец(Процедуры|Функции|Если|Цикла|Попытки)|End(Procedure|Function|If|Do|Try));?(\\s*//.*)?" //$NON-NLS-1$
         + "|(" + KEYWORDS + ")\\s.*(Тогда|Then|Цикл|Do|\\)|Экспорт|Export))\\s*"); //$NON-NLS-1$ //$NON-NLS-2$
 
     private RuleDescription()
@@ -59,8 +63,23 @@ final class RuleDescription
         List<TextBlock> blocks = new ArrayList<>();
         List<String> code = new ArrayList<>();
         boolean parameters = false;
+        boolean fenced = false;
         for (String line : text.lines().toList())
         {
+            if (line.equals(DiagnosticsCatalog.CODE_FENCE))
+            {
+                flush(code, blocks);
+                fenced = !fenced;
+                continue;
+            }
+            if (fenced)
+            {
+                if (!parameters)
+                {
+                    code.add(line.stripTrailing());
+                }
+                continue;
+            }
             String trimmed = line.strip();
             if (TAIL_HEADINGS.contains(trimmed))
             {
@@ -107,11 +126,12 @@ final class RuleDescription
 
     private static void flush(List<String> code, List<TextBlock> blocks)
     {
-        if (!code.isEmpty())
+        String listing = String.join("\n", code).stripTrailing(); //$NON-NLS-1$
+        if (!listing.isEmpty())
         {
-            blocks.add(new TextBlock(TextBlock.Kind.CODE, String.join("\n", code).stripTrailing())); //$NON-NLS-1$
-            code.clear();
+            blocks.add(new TextBlock(TextBlock.Kind.CODE, listing));
         }
+        code.clear();
     }
 
     private static boolean isTitle(String line, String name)

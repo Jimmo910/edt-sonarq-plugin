@@ -157,6 +157,17 @@ public class BslChecksPreferencePageTest
     }
 
     @Test
+    public void descriptionBodyShowsListingsWithoutTheirFences()
+    {
+        BslChecksPreferencePage.DiagKey diagKey = new BslChecksPreferencePage.DiagKey("Rule", //$NON-NLS-1$
+            "Rule name", DiagnosticCategory.GENERAL, null, "Code smell", List.of()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String body = BslChecksPreferencePage.descriptionBody(diagKey, "Text.\n```\nА = 1;\n```"); //$NON-NLS-1$
+
+        assertTrue(body.endsWith("Text.\nА = 1;")); //$NON-NLS-1$
+    }
+
+    @Test
     public void descriptionBodyFallsBackToEmptyHintWhenDescriptionIsBlankOrNull()
     {
         BslChecksPreferencePage.DiagKey diagKey = new BslChecksPreferencePage.DiagKey("MethodSize", "Method size",

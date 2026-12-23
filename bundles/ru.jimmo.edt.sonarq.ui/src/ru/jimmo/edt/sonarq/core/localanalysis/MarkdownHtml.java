@@ -82,7 +82,7 @@ public final class MarkdownHtml
                 i++;
                 continue;
             }
-            if (trimmed.startsWith(FENCE))
+            if (opensCodeBlock(trimmed))
             {
                 flushParagraph(html, paragraph);
                 i = appendCodeBlock(html, lines, i);
@@ -207,6 +207,24 @@ public final class MarkdownHtml
         String content = trimmed.substring(level).trim();
         html.append('<').append(tag).append('>').append(applyInline(content))
             .append("</").append(tag).append('>'); //$NON-NLS-1$
+    }
+
+    /**
+     * Tells whether a line opens a fenced code block. A backtick after the fence makes it inline code written with
+     * three backticks, which begins a sentence in some descriptions.
+     */
+    private static boolean opensCodeBlock(String trimmed)
+    {
+        if (!trimmed.startsWith(FENCE))
+        {
+            return false;
+        }
+        int info = FENCE.length();
+        while (info < trimmed.length() && trimmed.charAt(info) == '`')
+        {
+            info++;
+        }
+        return trimmed.indexOf('`', info) < 0;
     }
 
     /**

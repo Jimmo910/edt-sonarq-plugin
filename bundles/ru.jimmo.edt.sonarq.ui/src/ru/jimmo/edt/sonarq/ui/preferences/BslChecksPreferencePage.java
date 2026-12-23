@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -632,8 +633,15 @@ public class BslChecksPreferencePage extends PreferencePage implements IWorkbenc
         body.append('\n');
         body.append('\n');
         boolean hasDescription = description != null && !description.isBlank();
-        body.append(hasDescription ? description : Messages.BslChecksPage_Description_Empty);
+        body.append(hasDescription ? withoutFences(description) : Messages.BslChecksPage_Description_Empty);
         return body.toString();
+    }
+
+    /** The plain text area shows listings as they are, without the lines that mark them. */
+    private static String withoutFences(String description)
+    {
+        return description.lines().filter(line -> !line.equals(DiagnosticsCatalog.CODE_FENCE))
+            .collect(Collectors.joining("\n")); //$NON-NLS-1$
     }
 
     /**

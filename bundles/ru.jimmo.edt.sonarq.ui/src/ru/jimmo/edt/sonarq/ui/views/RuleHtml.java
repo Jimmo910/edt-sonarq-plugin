@@ -10,6 +10,8 @@ import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.DiagnosticsCatalog;
+
 /** Small helpers to render rule descriptions. */
 public final class RuleHtml
 {
@@ -25,6 +27,9 @@ public final class RuleHtml
     // target are replaced with meaningful whitespace instead of disappearing into no separator at all -
     // otherwise adjacent block elements (paragraphs, list items, table cells) would run their text together
     // (e.g. "paragraph oneparagraph two"), which is unreadable even though no HTML markup remains visible.
+    private static final Pattern CODE_BOUNDS =
+        Pattern.compile("(?i)<pre\\b[^>]*>(\\s*<code\\b[^>]*>)?|(</code>\\s*)?</pre\\s*>"); //$NON-NLS-1$
+
     private static final Pattern BREAK_TAG = Pattern.compile("(?i)<\\s*br\\s*/?\\s*>"); //$NON-NLS-1$
 
     private static final Pattern LIST_ITEM_OPEN_TAG = Pattern.compile("(?i)<\\s*li\\b[^>]*>"); //$NON-NLS-1$
@@ -32,7 +37,7 @@ public final class RuleHtml
     private static final Pattern TABLE_CELL_CLOSE_TAGS = Pattern.compile("(?i)</\\s*(td|th)\\s*>"); //$NON-NLS-1$
 
     private static final Pattern BLOCK_CLOSE_TAGS =
-        Pattern.compile("(?i)</\\s*(p|div|h[1-6]|tr|pre)\\s*>"); //$NON-NLS-1$
+        Pattern.compile("(?i)</\\s*(p|div|h[1-6]|tr)\\s*>"); //$NON-NLS-1$
 
     private static final Pattern ANY_TAG = Pattern.compile("<[^>]+>"); //$NON-NLS-1$
 
@@ -64,20 +69,22 @@ public final class RuleHtml
      * {@code Browser} is available or preferred (for example on GTK, or when persisting a description into
      * the diagnostics catalog).
      *
-     * <p>Block-level tags ({@code <p>}, {@code <div>}, headings, {@code <li>}, table rows/cells,
-     * {@code <pre>}) and {@code <br>} are turned into line breaks (and a {@code "- "} bullet for list
-     * items) before the remaining markup is stripped, so paragraphs, list items and table cells stay
-     * legible instead of being concatenated with no separator. HTML entities - the four predefined XML
-     * entities, {@code &nbsp;}, and decimal/hex numeric character references - are then decoded, trailing
-     * whitespace a table cell's tab left at a line end is trimmed, and runs of more than one blank line are
-     * collapsed to one.
+     * <p>Block-level tags ({@code <p>}, {@code <div>}, headings, {@code <li>}, table rows/cells) and
+     * {@code <br>} are turned into line breaks (and a {@code "- "} bullet for list items) before the remaining
+     * markup is stripped, so paragraphs, list items and table cells stay legible instead of being concatenated
+     * with no separator. A {@code <pre>} block is put between two {@link DiagnosticsCatalog#CODE_FENCE} lines.
+     * HTML entities - the four predefined XML entities, {@code &nbsp;}, and decimal/hex numeric character
+     * references - are then decoded, trailing whitespace a table cell's tab left at a line end is trimmed, and
+     * runs of more than one blank line are collapsed to one.
      *
      * @param htmlFragment the fragment, not {@code null}
      * @return the plain text, never {@code null}
      */
     public static String toPlainText(String htmlFragment)
     {
-        String withBreaks = BREAK_TAG.matcher(htmlFragment).replaceAll(NEWLINE);
+        String fence = NEWLINE + DiagnosticsCatalog.CODE_FENCE + NEWLINE;
+        String withFences = CODE_BOUNDS.matcher(htmlFragment).replaceAll(fence);
+        String withBreaks = BREAK_TAG.matcher(withFences).replaceAll(NEWLINE);
         withBreaks = LIST_ITEM_OPEN_TAG.matcher(withBreaks).replaceAll(BULLET_PREFIX);
         withBreaks = TABLE_CELL_CLOSE_TAGS.matcher(withBreaks).replaceAll(TAB);
         withBreaks = BLOCK_CLOSE_TAGS.matcher(withBreaks).replaceAll(NEWLINE);
