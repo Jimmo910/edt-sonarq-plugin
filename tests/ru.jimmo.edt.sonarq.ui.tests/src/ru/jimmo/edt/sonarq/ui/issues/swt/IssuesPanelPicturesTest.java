@@ -140,6 +140,8 @@ public class IssuesPanelPicturesTest
             });
         shoot("64-largest-check-show-more", WIDE, input, whole.withGrouping(Grouping.NONE), window ->
         {
+            // The list scrolls to its selection once after it was opened.
+            window.settle();
             Tree tree = window.panel.table().control();
             tree.showItem(tree.getItem(tree.getItemCount() - 1));
         });
