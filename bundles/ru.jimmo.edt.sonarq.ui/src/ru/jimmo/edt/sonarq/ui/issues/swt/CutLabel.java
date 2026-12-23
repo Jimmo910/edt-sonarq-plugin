@@ -127,16 +127,17 @@ final class CutLabel extends Canvas
         gc.setBackground(getParent().getBackground());
         gc.fillRectangle(0, 0, size.x, size.y);
         Palette palette = Palette.of(getParent());
+        gc.setForeground(palette.dim());
+        String shown = shortText != null && widthOf(text) > size.x ? shortText : text;
+        String cut = TextCut.cut(shown, size.x - dotWidth(), part -> gc.textExtent(part).x);
+        gc.drawText(cut, dotWidth(), (size.y - gc.getFontMetrics().getHeight()) / 2, true);
+        // After the text: on Windows smooth drawing moves a text down, and its lower part is cut off.
         if (dot != Dot.NONE)
         {
             gc.setAntialias(SWT.ON);
             gc.setBackground(color(palette));
             gc.fillOval(1, (size.y - DOT_SIZE) / 2, DOT_SIZE, DOT_SIZE);
         }
-        gc.setForeground(palette.dim());
-        String shown = shortText != null && widthOf(text) > size.x ? shortText : text;
-        String cut = TextCut.cut(shown, size.x - dotWidth(), part -> gc.textExtent(part).x);
-        gc.drawText(cut, dotWidth(), (size.y - gc.getFontMetrics().getHeight()) / 2, true);
     }
 
     private Color color(Palette palette)
