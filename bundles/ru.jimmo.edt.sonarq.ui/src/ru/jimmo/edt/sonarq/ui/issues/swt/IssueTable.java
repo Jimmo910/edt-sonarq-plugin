@@ -7,6 +7,7 @@
 package ru.jimmo.edt.sonarq.ui.issues.swt;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -36,14 +37,17 @@ import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssueList;
 import ru.jimmo.edt.sonarq.ui.issues.IssueList.Position;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesMessages;
+import ru.jimmo.edt.sonarq.ui.issues.ListWindows;
 import ru.jimmo.edt.sonarq.ui.issues.OriginKind;
 import ru.jimmo.edt.sonarq.ui.issues.RowTexts;
+import ru.jimmo.edt.sonarq.ui.issues.RowWindow;
 import ru.jimmo.edt.sonarq.ui.issues.SeverityGroup;
 import ru.jimmo.edt.sonarq.ui.issues.TextCut;
 
 /**
  * The list of issues: a virtual tree that asks for the texts of a row when the row becomes visible. The
- * selection, the expanded groups and the scroll position survive an update of the data.
+ * selection, the expanded groups and the scroll position survive an update of the data. Only a part of a long list has
+ * rows, see {@link ListWindows}; a row before and a row after this part show more of it.
  */
 final class IssueTable
 {
@@ -69,8 +73,15 @@ final class IssueTable
         VIEW
     }
 
-    /** Above this number of rows only the expanded groups get their rows at once. */
-    private static final int EAGER_LIMIT = 2000;
+    /**
+     * A row that stands for the rest of a list.
+     *
+     * @param group the key of the group whose rest it is, {@code null} for the top level
+     * @param direction {@link RowWindow#EARLIER} or {@link RowWindow#LATER}
+     */
+    private record More(String group, int direction)
+    {
+    }
 
     /** The width to plan the columns for until the real one is known. */
     private static final int INITIAL_WIDTH = 600;
@@ -104,6 +115,9 @@ final class IssueTable
 
     private IssueList list = IssueList.EMPTY;
 
+    /** Which parts of the list have rows. */
+    private ListWindows windows = new ListWindows(IssueList.EMPTY);
+
     private ColumnPlan plan;
 
     /** One object, so that starting its timer again replaces the earlier start. */
@@ -125,6 +139,7 @@ final class IssueTable
 
     private MergedIssue selected;
 
+    /** The place of the selected issue, or of the one next to a selected row that shows more. */
     private Position selectedPosition;
 
     /** The key of the group and the row the selected issue had while its place in the code was known. */
@@ -134,6 +149,12 @@ final class IssueTable
 
     /** The key of the selected group, {@code null} when an issue or nothing is selected. */
     private String selectedGroup;
+
+    /** The selected row that shows more, {@code null} for another row. */
+    private More selectedMore;
+
+    /** Counts what makes a request to show more outdated: other rows or another selection. */
+    private int revision;
 
     /**
      * @param parent the parent, not {@code null}
@@ -159,7 +180,7 @@ final class IssueTable
         tree.addListener(SWT.Resize, _ -> resized());
         tree.addListener(SWT.Selection, event -> selectionReported((TreeItem)event.item));
         tree.addListener(SWT.DefaultSelection, event -> activate((TreeItem)event.item));
-        tree.addListener(SWT.Expand, event -> expansionChanged((TreeItem)event.item, true));
+        tree.addListener(SWT.Expand, event -> expanding((TreeItem)event.item));
         tree.addListener(SWT.Collapse, event -> expansionChanged((TreeItem)event.item, false));
         tree.addListener(SWT.MouseMove, event -> showHint(hint(new Point(event.x, event.y))));
         tree.addListener(SWT.KeyDown, event ->
@@ -215,6 +236,13 @@ final class IssueTable
         boolean firstRows = list.groups().isEmpty();
         boolean columnsChanged = newList.grouping() != list.grouping();
         list = newList;
+        windows = change == Change.DATA ? windows.following(list) : new ListWindows(list);
+        Position topPlace = placeOf(top);
+        boolean keepsMore = change == Change.DATA && keepsMore(topPlace);
+        Position wanted = keepsMore ? null : wanted(change);
+        // Without room for both the list stays where the user looks, and the selection has no row for a while.
+        windows.reveal(topPlace, wanted);
+        revision++;
         fitWanted = true;
         tree.setRedraw(false);
         try
@@ -225,8 +253,17 @@ final class IssueTable
                 fitColumns();
             }
             createRows();
-            reselect(change);
-            scrollTo(top);
+            if (keepsMore)
+            {
+                TreeItem more = moreItem();
+                tree.setSelection(more);
+                remember(more);
+            }
+            else
+            {
+                reselect(wanted);
+            }
+            scrollTo(topPlace);
         }
         finally
         {
@@ -247,30 +284,32 @@ final class IssueTable
 
     private void createRows()
     {
-        if (flat())
+        RowWindow root = windows.root();
+        tree.setItemCount(root.rows());
+        for (int i = root.start(); !flat() && i < root.end(); i++)
         {
-            tree.setItemCount(list.shown());
-            return;
-        }
-        tree.setItemCount(list.groups().size());
-        boolean eager = list.shown() <= EAGER_LIMIT;
-        for (int i = 0; i < list.groups().size(); i++)
-        {
-            IssueGroup group = list.groups().get(i);
-            if (eager || group.expanded())
+            boolean expanded = list.groups().get(i).expanded();
+            if (windows.complete() || expanded)
             {
                 // Asking the tree for all its roots would create every one of them.
-                TreeItem root = tree.getItem(i);
-                if (group.expanded())
+                TreeItem item = tree.getItem(root.row(i));
+                if (expanded)
                 {
-                    setExpanded(root, i, true);
+                    setExpanded(item, i, true);
                 }
                 else
                 {
-                    root.setItemCount(group.issues().size());
+                    item.setItemCount(rows(i));
                 }
             }
         }
+    }
+
+    /** The number of rows in a group. A folded group of a long list has only one, for the sign that unfolds it. */
+    private int rows(int group)
+    {
+        RowWindow window = windows.group(group);
+        return window != null ? window.rows() : 1;
     }
 
     /**
@@ -279,15 +318,34 @@ final class IssueTable
      */
     private void setExpanded(TreeItem item, int group, boolean expanded)
     {
-        fillGroup(item, list.groups().get(group));
+        if (expanded)
+        {
+            windows.open(group);
+        }
+        fillGroup(item, group);
+        if (expanded)
+        {
+            clearRows(item);
+        }
         item.setExpanded(expanded);
     }
 
-    private void reselect(Change change)
+    /** The rows of a group show other issues than before. */
+    private void clearRows(TreeItem group)
     {
-        if (change == Change.DATA && selected == null && reselectGroup())
+        if (!windows.complete())
         {
-            return;
+            group.clearAll(false);
+        }
+    }
+
+    /** The place to select after the rows changed, {@code null} for none. */
+    private Position wanted(Change change)
+    {
+        int group = change == Change.DATA && selected == null ? indexOfGroup(selectedGroup) : -1;
+        if (group >= 0)
+        {
+            return new Position(group, -1);
         }
         Optional<Position> position = list.find(selected != null ? IssueKey.of(selected) : null);
         if (position.isEmpty() && change == Change.DATA && selectedPosition != null)
@@ -298,15 +356,29 @@ final class IssueTable
         {
             position = Optional.of(new Position(0, 0));
         }
+        return position.orElse(null);
+    }
+
+    private void reselect(Position position)
+    {
+        selectedMore = null;
+        if (position != null && position.row() < 0)
+        {
+            if (windows.contains(position))
+            {
+                tree.setSelection(item(position));
+            }
+            return;
+        }
         MergedIssue before = selected;
-        selected = position.map(list::at).orElse(null);
-        selectedPosition = position.orElse(null);
+        selected = position != null ? list.at(position) : null;
+        selectedPosition = position;
         rememberPlace();
         selectedGroup = null;
-        if (position.isPresent())
+        if (position != null && windows.contains(position))
         {
-            expand(position.get());
-            tree.setSelection(item(position.get()));
+            expand(position);
+            tree.setSelection(item(position));
         }
         if (selected == null || !selected.equals(before))
         {
@@ -344,22 +416,12 @@ final class IssueTable
         return selectedPosition;
     }
 
-    private boolean reselectGroup()
-    {
-        int group = indexOfGroup(selectedGroup);
-        if (group >= 0)
-        {
-            tree.setSelection(tree.getItem(group));
-        }
-        return group >= 0;
-    }
-
     /** Makes the row at a position visible. */
     private void expand(Position position)
     {
         if (!flat() && !list.groups().get(position.group()).expanded())
         {
-            TreeItem group = tree.getItem(position.group());
+            TreeItem group = item(new Position(position.group(), -1));
             setExpanded(group, position.group(), true);
             expansionChanged(group, true);
         }
@@ -378,7 +440,8 @@ final class IssueTable
         {
             return false;
         }
-        expand(position.get());
+        revision++;
+        reveal(position.get());
         TreeItem item = item(position.get());
         tree.setSelection(item);
         tree.showItem(item);
@@ -386,37 +449,138 @@ final class IssueTable
         return true;
     }
 
+    /** Gives a row to an issue of the shown list and unfolds its group. */
+    private void reveal(Position position)
+    {
+        if (!windows.contains(position))
+        {
+            RowWindow root = windows.root();
+            Map<Integer, RowWindow> open = windows.openGroups();
+            windows.reveal(position, null);
+            tree.setRedraw(false);
+            try
+            {
+                showChanges(root, open);
+            }
+            finally
+            {
+                tree.setRedraw(true);
+            }
+        }
+        expand(position);
+    }
+
+    /** Gives the tree the rows of the windows after some of them changed. */
+    private void showChanges(RowWindow rootBefore, Map<Integer, RowWindow> openBefore)
+    {
+        fitWanted = true;
+        if (!rootBefore.equals(windows.root()))
+        {
+            changeRoot();
+        }
+        else
+        {
+            windows.changedSince(openBefore).forEach(group -> changeRows(group.intValue()));
+        }
+    }
+
+    /** The window of the top level moved. */
+    private void changeRoot()
+    {
+        if (flat())
+        {
+            tree.setItemCount(windows.root().rows());
+            tree.clearAll(false);
+        }
+        else
+        {
+            // The rows of the groups cannot be used again: some of them are expanded.
+            tree.removeAll();
+            createRows();
+        }
+    }
+
+    /** The window of a group moved, opened or closed. */
+    private void changeRows(int group)
+    {
+        TreeItem item = item(new Position(group, -1));
+        item.setItemCount(rows(group));
+        clearRows(item);
+    }
+
+    /** Shows more of the list instead of the row that stands for it, and selects the first new row. */
+    private void showMore(TreeItem item)
+    {
+        TreeItem parent = item.getParentItem();
+        int group = parent != null ? index(parent) : -1;
+        Position top = place(tree.getTopItem());
+        RowWindow root = windows.root();
+        Map<Integer, RowWindow> open = windows.openGroups();
+        int element = windows.page(group, index(item) == RowWindow.LATER);
+        Position first = parent == null && !flat() ? new Position(element, -1)
+            : new Position(Math.max(0, group), element);
+        tree.setRedraw(false);
+        try
+        {
+            showChanges(root, open);
+            tree.setSelection(item(first));
+            scrollTo(top);
+        }
+        finally
+        {
+            tree.setRedraw(true);
+        }
+        tree.showItem(item(first));
+        userSelected(item(first));
+    }
+
+    /** The row at a place that has one. */
     private TreeItem item(Position position)
     {
-        return flat() ? tree.getItem(position.row()) : tree.getItem(position.group()).getItem(position.row());
+        if (flat())
+        {
+            return tree.getItem(windows.root().row(position.row()));
+        }
+        TreeItem group = tree.getItem(windows.root().row(position.group()));
+        return position.row() < 0 ? group : group.getItem(windows.group(position.group()).row(position.row()));
     }
 
     /** What a row shows, in a form that can be found again after the data changed. */
     private Object identity(TreeItem item)
     {
-        if (item == null || item.isDisposed())
+        Position place = item != null && !item.isDisposed() ? place(item) : null;
+        if (place == null)
         {
             return null;
         }
-        MergedIssue issue = issue(item);
-        if (issue != null)
-        {
-            return IssueKey.of(issue);
-        }
-        IssueGroup group = group(item);
-        return group != null ? group.key() : null;
+        return place.row() < 0 ? list.groups().get(place.group()).key() : IssueKey.of(list.at(place));
     }
 
-    private void scrollTo(Object identity)
+    /** The place of what {@link #identity} found, {@code null} when it is gone or folded. */
+    private Position placeOf(Object identity)
     {
         if (identity instanceof IssueKey key)
         {
-            list.find(key).filter(position -> flat() || list.groups().get(position.group()).expanded())
-                .ifPresent(position -> tree.setTopItem(item(position)));
+            return list.find(key).filter(position -> flat() || list.groups().get(position.group()).expanded())
+                .orElse(null);
         }
-        else if (indexOfGroup(identity) >= 0)
+        int group = indexOfGroup(identity);
+        return group >= 0 ? new Position(group, -1) : null;
+    }
+
+    private void scrollTo(Position top)
+    {
+        if (top == null)
         {
-            tree.setTopItem(tree.getItem(indexOfGroup(identity)));
+            return;
+        }
+        if (windows.contains(top))
+        {
+            tree.setTopItem(item(top));
+        }
+        else if (tree.getSelectionCount() > 0)
+        {
+            tree.showItem(tree.getSelection()[0]);
         }
     }
 
@@ -455,16 +619,97 @@ final class IssueTable
     /** The number of visible rows from the beginning of the list to a row, including it. */
     private int rowsUpTo(Position position)
     {
+        RowWindow root = windows.root();
         if (flat())
         {
-            return position.row() + 1;
+            return root.row(position.row()) + 1;
         }
-        int rows = position.group() + 1;
-        for (IssueGroup group : list.groups().subList(0, position.group()))
+        int rows = root.row(position.group()) + 1;
+        for (int i = root.start(); i < position.group(); i++)
         {
-            rows += group.expanded() ? group.issues().size() : 0;
+            rows += list.groups().get(i).expanded() ? rows(i) : 0;
         }
-        return rows + position.row() + 1;
+        RowWindow window = windows.group(position.group());
+        return rows + (window != null ? window.row(position.row()) + 1 : 0);
+    }
+
+    /** What a row shows: the index of a group or of an issue in its group, or one of the constants for the rest. */
+    private int index(TreeItem item)
+    {
+        TreeItem parent = item.getParentItem();
+        if (parent == null)
+        {
+            return windows.root().at(tree.indexOf(item));
+        }
+        return index(windowOf(parent), parent.indexOf(item));
+    }
+
+    private static int index(RowWindow window, int row)
+    {
+        return window != null ? window.at(row) : row;
+    }
+
+    /** The window of the rows of a group, {@code null} when they are not shown. */
+    private RowWindow windowOf(TreeItem group)
+    {
+        int index = index(group);
+        return index >= 0 && index < list.groups().size() ? windows.group(index) : null;
+    }
+
+    /** The place of a row, for a row that stands for the rest the place next to it; {@code null} for none. */
+    private Position place(TreeItem item)
+    {
+        TreeItem parent = item.getParentItem();
+        RowWindow window = parent != null ? windowOf(parent) : windows.root();
+        int index = window != null ? window.neighbour(index(item)) : -1;
+        if (parent == null && !flat())
+        {
+            return index >= 0 && index < list.groups().size() ? new Position(index, -1) : null;
+        }
+        int group = parent != null ? index(parent) : 0;
+        if (parent != null && index < 0)
+        {
+            // The only row of a group without room.
+            return at(group, 0) != null ? new Position(group, -1) : null;
+        }
+        return at(group, index) != null ? new Position(group, index) : null;
+    }
+
+    /** Whether the selected row that shows more is still there while the top row stays. */
+    private boolean keepsMore(Position top)
+    {
+        if (selectedMore == null)
+        {
+            return false;
+        }
+        windows.reveal(top, null);
+        int group = indexOfGroup(selectedMore.group());
+        if (selectedMore.group() == null)
+        {
+            return windows.root().row(selectedMore.direction()) >= 0;
+        }
+        return group >= 0 && list.groups().get(group).expanded() && windows.root().contains(group)
+            && windows.group(group) != null && windows.group(group).row(selectedMore.direction()) >= 0;
+    }
+
+    /** The selected row that shows more, after {@link #keepsMore}. */
+    private TreeItem moreItem()
+    {
+        if (selectedMore.group() == null)
+        {
+            return tree.getItem(windows.root().row(selectedMore.direction()));
+        }
+        int group = indexOfGroup(selectedMore.group());
+        return item(new Position(group, -1)).getItem(windows.group(group).row(selectedMore.direction()));
+    }
+
+    /** The text of a row that stands for the rest, {@code null} for another row. */
+    private String moreText(TreeItem item)
+    {
+        TreeItem parent = item.getParentItem();
+        RowWindow window = parent != null ? windowOf(parent) : windows.root();
+        int index = index(item);
+        return window != null && index < 0 ? window.text(index) : null;
     }
 
     /** The issue of a row, {@code null} for a group. */
@@ -475,9 +720,7 @@ final class IssueTable
         {
             return null;
         }
-        int group = parent != null ? tree.indexOf(parent) : 0;
-        int row = parent != null ? parent.indexOf(item) : tree.indexOf(item);
-        return at(group, row);
+        return at(parent != null ? index(parent) : 0, index(item));
     }
 
     private MergedIssue at(int group, int row)
@@ -489,7 +732,7 @@ final class IssueTable
 
     private IssueGroup group(TreeItem item)
     {
-        int index = flat() || item.getParentItem() != null ? -1 : tree.indexOf(item);
+        int index = flat() || item.getParentItem() != null ? -1 : index(item);
         return index >= 0 && index < list.groups().size() ? list.groups().get(index) : null;
     }
 
@@ -497,26 +740,35 @@ final class IssueTable
     {
         TreeItem item = (TreeItem)event.item;
         TreeItem parent = item.getParentItem();
+        RowWindow window = parent != null ? windowOf(parent) : windows.root();
+        int index = index(window, event.index);
+        if (index < 0)
+        {
+            item.setText(MESSAGE, window.text(index));
+            item.setData(null);
+            return;
+        }
         if (parent == null && !flat())
         {
-            if (event.index < list.groups().size())
+            if (index < list.groups().size())
             {
-                fillGroup(item, list.groups().get(event.index));
+                fillGroup(item, index);
             }
             return;
         }
-        MergedIssue issue = at(parent != null ? tree.indexOf(parent) : 0, event.index);
+        MergedIssue issue = at(parent != null ? index(parent) : 0, index);
         if (issue != null)
         {
             fillRow(item, texts.apply(issue));
         }
     }
 
-    private void fillGroup(TreeItem item, IssueGroup group)
+    private void fillGroup(TreeItem item, int index)
     {
-        if (item.getItemCount() != group.issues().size())
+        IssueGroup group = list.groups().get(index);
+        if (item.getItemCount() != rows(index))
         {
-            item.setItemCount(group.issues().size());
+            item.setItemCount(rows(index));
         }
         // The whole title, for screen readers; paintGroup draws it.
         item.setText(MESSAGE, group.title());
@@ -589,7 +841,7 @@ final class IssueTable
      */
     private void erase(Event event)
     {
-        if (event.index != MESSAGE || !flat() && ((TreeItem)event.item).getParentItem() == null)
+        if (event.index != MESSAGE || group((TreeItem)event.item) != null)
         {
             event.detail &= ~SWT.FOREGROUND;
         }
@@ -782,7 +1034,8 @@ final class IssueTable
     private void selectionReported(TreeItem item)
     {
         TreeItem[] selection = tree.getSelection();
-        if (item == (selection.length > 0 ? selection[0] : null))
+        boolean withoutRow = item == null && selectedPosition != null && !windows.contains(selectedPosition);
+        if (item == (selection.length > 0 ? selection[0] : null) && !withoutRow)
         {
             userSelected(item);
         }
@@ -790,17 +1043,31 @@ final class IssueTable
 
     private void userSelected(TreeItem item)
     {
-        selected = item != null ? issue(item) : null;
-        selectedPosition = list.find(selected != null ? IssueKey.of(selected) : null).orElse(null);
-        // The row of another issue says nothing about this one.
-        knownGroup = null;
-        rememberPlace();
-        IssueGroup group = item != null ? group(item) : null;
-        selectedGroup = group != null ? group.key() : null;
+        remember(item);
+        if (selectedMore == null)
+        {
+            revision++;
+        }
         handler.selected(selected);
     }
 
-    /** Enter or a double click: opens an issue, folds or unfolds a group. */
+    private void remember(TreeItem item)
+    {
+        Position place = item != null ? place(item) : null;
+        boolean inGroup = place != null && place.row() >= 0;
+        selected = item != null ? issue(item) : null;
+        selectedPosition = inGroup ? place : null;
+        // The row of another issue says nothing about this one.
+        knownGroup = null;
+        rememberPlace();
+        selectedGroup = place != null && !inGroup ? list.groups().get(place.group()).key() : null;
+        TreeItem parent = item != null ? item.getParentItem() : null;
+        IssueGroup group = parent != null ? group(parent) : null;
+        selectedMore = item != null && moreText(item) != null
+            ? new More(group != null ? group.key() : null, index(item)) : null;
+    }
+
+    /** Enter or a double click: opens an issue, folds or unfolds a group, shows more of the list. */
     private void activate(TreeItem item)
     {
         MergedIssue issue = item != null ? issue(item) : null;
@@ -808,11 +1075,48 @@ final class IssueTable
         {
             handler.opened(issue);
         }
-        else if (item != null)
+        else if (item != null && group(item) != null)
         {
             boolean expanded = !item.getExpanded();
-            setExpanded(item, tree.indexOf(item), expanded);
+            setExpanded(item, index(item), expanded);
             expansionChanged(item, expanded);
+        }
+        else if (item != null && moreText(item) != null)
+        {
+            // The toolkit still works with the row while it reports the event.
+            int asked = revision;
+            tree.getDisplay().asyncExec(() ->
+            {
+                if (!tree.isDisposed() && revision == asked && !item.isDisposed() && moreText(item) != null)
+                {
+                    revision++;
+                    showMore(item);
+                }
+            });
+        }
+    }
+
+    /** The user unfolds a group; the toolkit does it after this event. */
+    private void expanding(TreeItem item)
+    {
+        if (group(item) != null)
+        {
+            int index = index(item);
+            windows.open(index);
+            fillGroup(item, index);
+            clearRows(item);
+            expansionChanged(item, true);
+        }
+    }
+
+    /** Folded groups keep no rows, otherwise they would take the room of the open ones. */
+    private void dropFoldedRows()
+    {
+        if (!tree.isDisposed() && !windows.complete())
+        {
+            Map<Integer, RowWindow> open = windows.openGroups();
+            windows.closeFolded(list);
+            showChanges(windows.root(), open);
         }
     }
 
@@ -821,15 +1125,21 @@ final class IssueTable
         IssueGroup group = group(item);
         if (group != null)
         {
-            int index = tree.indexOf(item);
+            int index = index(item);
             list = list.withExpansion(index, expanded);
             fitWanted = true;
             handler.expansionChanged(group.key(), expanded);
-            if (!expanded && selectedPosition != null && selectedPosition.group() == index)
+            boolean moreInGroup = selectedMore != null && group.key().equals(selectedMore.group());
+            if (!expanded && (moreInGroup || selectedPosition != null && selectedPosition.group() == index))
             {
                 // A hidden row must not stay selected.
                 tree.setSelection(item);
                 userSelected(item);
+            }
+            if (!expanded && !windows.complete())
+            {
+                // The toolkit still works with the rows while it reports the event.
+                tree.getDisplay().asyncExec(this::dropFoldedRows);
             }
         }
     }
@@ -849,6 +1159,11 @@ final class IssueTable
         if (item == null)
         {
             return null;
+        }
+        String more = moreText(item);
+        if (more != null)
+        {
+            return escaped(more + '\n' + IssuesMessages.List_MoreHint);
         }
         IssueGroup group = group(item);
         MergedIssue issue = group == null ? issue(item) : null;

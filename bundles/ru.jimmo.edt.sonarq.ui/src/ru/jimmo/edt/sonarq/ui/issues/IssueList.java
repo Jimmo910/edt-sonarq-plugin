@@ -29,7 +29,7 @@ public record IssueList(Grouping grouping, boolean flat, List<IssueGroup> groups
      * The place of a row.
      *
      * @param group the index of the group
-     * @param row the index in the group
+     * @param row the index in the group, negative for the group itself
      */
     public record Position(int group, int row)
     {

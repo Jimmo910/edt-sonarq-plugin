@@ -131,6 +131,9 @@ public final class IssuesMessages extends NLS
     public static String Language;
     public static String Line_None;
     public static String Line_Number;
+    public static String List_Earlier;
+    public static String List_Later;
+    public static String List_MoreHint;
     public static String List_Name;
     public static String Live_Failed_Crashed;
     public static String Live_Failed_EngineFile;

@@ -55,6 +55,7 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
+import ru.jimmo.edt.sonarq.ui.issues.IssueGroup;
 import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
 import ru.jimmo.edt.sonarq.ui.issues.IssueList;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
@@ -577,6 +578,172 @@ public class IssuesPanelTest
         }
         Duration spent = Duration.ofNanos(System.nanoTime() - start);
         assertTrue("took " + spent, spent.compareTo(OPEN_BOUND) < 0);
+    }
+
+    @Test
+    public void aHugeFlatListHasFewRowsAndShowsMoreOnRequest()
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        ViewInput large = Samples.input().withSnapshot(Samples.large(50_000));
+        open(1200, 400, Samples.input());
+        window.panel.setChoices(whole.withGrouping(Grouping.NONE));
+        window.panel.setInput(large);
+        window.panel.setChoices(whole.withGrouping(Grouping.SEVERITY).withGrouping(Grouping.NONE));
+        window.settle();
+        List<MergedIssue> all = window.panel.model().list().groups().getFirst().issues();
+        assertEquals(50_000, all.size());
+        assertTrue("" + tree().getItemCount(), tree().getItemCount() <= 2002);
+
+        MergedIssue far = all.get(30_000);
+        assertTrue(window.panel.reveal(IssueKey.of(far)));
+        window.settle();
+        assertEquals(far, window.panel.getSelectedIssue());
+        assertEquals(1002, tree().getItemCount());
+        TreeItem chosen = tree().getSelection()[0];
+        assertTrue(chosen.getText(), chosen.getText().startsWith("Замечание"));
+        int bottom = chosen.getBounds().y + tree().getItemHeight();
+        assertTrue("" + bottom, bottom > 0 && bottom <= tree().getClientArea().height + 2);
+
+        window.panel.setInput(large.withSnapshot(Samples.large(49_990)));
+        window.settle();
+        assertEquals("an update keeps the place", far.id(), window.panel.getSelectedIssue().id());
+        assertTrue("" + tree().getItemCount(), tree().getItemCount() <= 2002);
+
+        all = window.panel.model().list().groups().getFirst().issues();
+        TreeItem later = tree().getItem(tree().getItemCount() - 1);
+        tree().showItem(later);
+        window.settle();
+        assertTrue(later.getText(), later.getText().startsWith("Показать следующие"));
+        int last = all.indexOf(issueAbove(later));
+        tree().setSelection(later);
+        send(tree(), SWT.Selection, later);
+        assertNull("this row is not an issue", window.panel.getSelectedIssue());
+        window.panel.setInput(large.withSnapshot(Samples.large(49_980)));
+        window.settle();
+        later = tree().getSelection()[0];
+        assertTrue(later.getText(), later.getText().startsWith("Показать следующие"));
+        assertNull("an update does not select an issue instead", window.panel.getSelectedIssue());
+        all = window.panel.model().list().groups().getFirst().issues();
+        last = all.indexOf(issueAbove(later));
+        send(tree(), SWT.DefaultSelection, later);
+        window.settle();
+        assertEquals(all.get(last + 1), window.panel.getSelectedIssue());
+        assertTrue("" + tree().getItemCount(), tree().getItemCount() <= 2002);
+        assertTrue(window.actions.isEmpty());
+
+        TreeItem earlier = tree().getItem(0);
+        tree().showItem(earlier);
+        window.settle();
+        assertTrue(earlier.getText(), earlier.getText().startsWith("Показать предыдущие"));
+        send(tree(), SWT.DefaultSelection, earlier);
+        window.settle();
+        assertTrue(all.indexOf(window.panel.getSelectedIssue()) < last);
+    }
+
+    @Test
+    public void aLaterChoiceCancelsARequestToShowMore()
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        open(1200, 400, Samples.input().withSnapshot(Samples.large(50_000)));
+        window.panel.setChoices(whole.withGrouping(Grouping.NONE));
+        window.settle();
+        List<MergedIssue> all = window.panel.model().list().groups().getFirst().issues();
+        assertTrue(window.panel.reveal(IssueKey.of(all.get(5000))));
+        window.settle();
+        send(tree(), SWT.DefaultSelection, tree().getItem(1001));
+        assertTrue(window.panel.reveal(IssueKey.of(all.get(30_000))));
+        window.settle();
+        assertEquals(all.get(30_000), window.panel.getSelectedIssue());
+        assertEquals(1002, tree().getItemCount());
+    }
+
+    @Test
+    public void manyExpandedModulesHaveAFixedNumberOfRows()
+    {
+        open(1200, 400, Samples.input());
+        ViewInput large = Samples.input().withSnapshot(Samples.large(50_000, 100));
+        window.panel.setInput(large);
+        window.panel.setChoices(ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT));
+        ViewChoices expanded = window.panel.getChoices();
+        for (IssueGroup group : window.panel.model().list().groups())
+        {
+            expanded = expanded.withExpansion(group.key(), true);
+        }
+        window.panel.setChoices(expanded);
+        window.settle();
+        checkRows();
+        TreeItem last = tree().getItem(499);
+        assertEquals(1, last.getItemCount());
+        tree().showItem(last.getItem(0));
+        window.settle();
+        send(tree(), SWT.DefaultSelection, last.getItem(0));
+        window.settle();
+        assertEquals(window.panel.model().list().groups().getLast().issues().getFirst(),
+            window.panel.getSelectedIssue());
+        assertEquals(100, last.getItemCount());
+        checkRows();
+        window.panel.setInput(large.withSnapshot(Samples.large(49_900, 100)));
+        window.settle();
+        checkRows();
+    }
+
+    private void checkRows()
+    {
+        int rows = tree().getItemCount();
+        for (TreeItem group : tree().getItems())
+        {
+            rows += group.getItemCount();
+        }
+        assertTrue("" + rows, rows <= 3002);
+    }
+
+    /** The issue of the row before a row, found by selecting it. */
+    private MergedIssue issueAbove(TreeItem item)
+    {
+        TreeItem above = tree().getItem(tree().indexOf(item) - 1);
+        tree().setSelection(above);
+        send(tree(), SWT.Selection, above);
+        return window.panel.getSelectedIssue();
+    }
+
+    @Test
+    public void aHugeGroupGetsAPartOfItsRowsWhenItIsUnfolded()
+    {
+        ViewChoices whole = ViewChoices.DEFAULT.withTab(IssuesTab.WHOLE_PROJECT);
+        open(1200, 400, Samples.input().withSnapshot(Samples.large(50_000)));
+        window.panel.setChoices(whole.withGrouping(Grouping.SEVERITY));
+        window.settle();
+        for (TreeItem group : tree().getItems())
+        {
+            if (group.getExpanded())
+            {
+                send(tree(), SWT.DefaultSelection, group);
+            }
+        }
+        window.settle();
+        List<IssueGroup> groups = window.panel.model().list().groups();
+        assertTrue(groups.size() > 1);
+        TreeItem first = tree().getItem(0);
+        assertEquals("only the sign to unfold it", 1, first.getItemCount());
+
+        send(tree(), SWT.DefaultSelection, first);
+        window.settle();
+        assertTrue(first.getExpanded());
+        assertEquals(1001, first.getItemCount());
+        assertTrue(first.getItem(0).getText(), first.getItem(0).getText().startsWith("Замечание"));
+
+        MergedIssue far = groups.getFirst().issues().get(5000);
+        assertTrue(window.panel.reveal(IssueKey.of(far)));
+        window.settle();
+        assertEquals(far, window.panel.getSelectedIssue());
+        assertEquals(1002, first.getItemCount());
+        assertTrue(first.getItem(0).getText(), first.getItem(0).getText().startsWith("Показать предыдущие"));
+
+        send(tree(), SWT.DefaultSelection, first);
+        window.settle();
+        assertFalse(first.getExpanded());
+        assertEquals("a folded group gives its rows back", 1, first.getItemCount());
+        assertNull(window.panel.getSelectedIssue());
     }
 
     /** The rows the tree of GTK created an object for. */
