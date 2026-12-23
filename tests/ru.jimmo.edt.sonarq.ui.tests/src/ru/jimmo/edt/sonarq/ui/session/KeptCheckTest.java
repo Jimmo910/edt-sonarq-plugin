@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -92,6 +93,14 @@ public class KeptCheckTest
         return kit.repository.root().resolve(path);
     }
 
+    private Path keptFile() throws IOException
+    {
+        try (Stream<Path> files = Files.list(kit.folder.resolve("cache").resolve("checks")))
+        {
+            return files.findFirst().orElseThrow();
+        }
+    }
+
     private ListState list()
     {
         return kit.session.state().list();
@@ -144,7 +153,116 @@ public class KeptCheckTest
         assertEquals(List.of("a@3", "live@5"), kit.shown(SessionKit.A));
         assertFalse("never at the place in the old text", seen.contains("a@2"));
         assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
-        assertEquals(Set.of(), list().uncovered());
+        assertEquals("the check did not see its text", Set.of(SessionKit.A), list().uncovered());
+    }
+
+    /** The only issue is gone, and nobody has looked for new ones. */
+    @Test
+    public void aComparedModuleDoesNotCountAsChecked() throws Exception
+    {
+        check();
+        kit.end();
+        kit.host.setLive(false);
+        kit.repository.write(SessionKit.A, "// one\nMARK(2);\n// three\n");
+        kit.repository.remoteBranch("main", kit.repository.commit());
+        begin();
+        assertEquals(Set.of(), kit.session.state().changes().scope().paths());
+        assertEquals(Set.of(SessionKit.A), list().uncovered());
+    }
+
+    /** The scan of git and the live analysis have nothing to do with these modules. */
+    @Test
+    public void afterACheckoutTheModulesAreComparedAgain() throws Exception
+    {
+        check();
+        restart();
+        checkoutWithAnotherText();
+        assertEquals(List.of("a@3"), kit.shown(SessionKit.A));
+        assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+        assertEquals(ListState.Kind.STALE, list().kind());
+        assertTrue(kit.session.issues().baseline().stale());
+        assertEquals(CHECKED, kit.session.issues().baseline().loadedAt());
+        assertEquals(1, kit.host.checks);
+    }
+
+    @Test
+    public void afterACheckoutAnIncompleteResultLosesTheIssuesOfUnknownTexts() throws Exception
+    {
+        kit.host.limited = true;
+        kit.repository.write(SessionKit.A, "// one\nMARK(); // not in git\n");
+        check();
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        checkoutWithAnotherText();
+        assertEquals("only what the live analysis found", List.of("live@3"), kit.shown(SessionKit.A));
+        assertEquals(List.of("b@2"), kit.shown(SessionKit.B));
+    }
+
+    private void checkoutWithAnotherText() throws Exception
+    {
+        kit.repository.write(SessionKit.A, SessionKit.TEXT);
+        kit.repository.branch("other");
+        kit.repository.write(SessionKit.A, "// zero\n" + SessionKit.TEXT);
+        kit.repository.remoteBranch("main", kit.repository.commit());
+        kit.session.headMayHaveChanged();
+        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+        kit.scan();
+    }
+
+    /** The disk has an older result than the view. */
+    @Test
+    public void afterACheckoutAnOlderResultDoesNotComeBack() throws Exception
+    {
+        check();
+        Path kept = keptFile();
+        // The next result cannot be written.
+        Files.createDirectory(kept.resolveSibling(kept.getFileName() + ".tmp"));
+        kit.host.whole = found(issue("b2", SessionKit.B));
+        check();
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
+        assertTrue(Files.exists(kept));
+        kit.repository.branch("other");
+        kit.session.headMayHaveChanged();
+        kit.scheduler.advance(ProjectSession.HEAD_PAUSE);
+        assertEquals(List.of("b2@2"), kit.shown(SessionKit.B));
+        assertEquals(List.of(), kit.shown(SessionKit.A));
+        assertEquals(ListState.Kind.STALE, list().kind());
+    }
+
+    @Test
+    public void anUnsavedModuleIsComparedAtOnce()
+    {
+        check();
+        kit.end();
+        kit.create(kit.scheduler, 0);
+        List<String> seen = new ArrayList<>();
+        kit.session.addListener((state, issues) -> seen.addAll(kit.shown(SessionKit.A)));
+        kit.session.editorChanged(SessionKit.A, "// zero\n" + SessionKit.TEXT, true);
+        kit.activate();
+        assertEquals(List.of("a@3"), kit.shown(SessionKit.A));
+        assertFalse(seen.contains("a@2"));
+    }
+
+    @Test
+    public void onlySomeTextsAreReadAtOnce() throws Exception
+    {
+        int modules = CheckedTexts.MAX_READ_AT_ONCE + 30;
+        List<String> paths = new ArrayList<>();
+        for (int index = 0; index < modules; index++)
+        {
+            paths.add("src/CommonModules/M" + index + "/Module.bsl");
+            kit.repository.write(paths.getLast(), SessionKit.TEXT);
+        }
+        kit.save(SessionKit.A, MORE);
+        kit.scan();
+        check();
+        kit.end();
+        kit.host.reads.clear();
+        kit.create(kit.scheduler, 0);
+        kit.activate();
+        assertEquals(CheckedTexts.MAX_READ_AT_ONCE,
+            kit.host.reads.values().stream().mapToInt(Integer::intValue).sum());
+        assertTrue("those with issues come first", kit.host.reads.containsKey(SessionKit.A));
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
     }
 
     /** As after a pull: git does not take the module for a change of the user. */
@@ -270,14 +388,27 @@ public class KeptCheckTest
     }
 
     @Test
+    public void aResultIsNotKeptWhenTheEngineOfTheSettingsBecameAnotherOne()
+    {
+        CheckConditions used = kit.host.conditions;
+        CheckConditions other = new CheckConditions("1.1", used.rules());
+        kit.host.duringCheck.set(() -> kit.host.conditions = other);
+        check();
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        for (CheckConditions now : List.of(other, used))
+        {
+            kit.host.conditions = now;
+            restart();
+            assertNothingCameBack();
+        }
+    }
+
+    @Test
     public void aDamagedFileIsNoObstacle() throws Exception
     {
         check();
         kit.end();
-        try (Stream<Path> files = Files.list(kit.folder.resolve("cache").resolve("checks")))
-        {
-            Files.writeString(files.findFirst().orElseThrow(), "damaged");
-        }
+        Files.writeString(keptFile(), "damaged");
         begin();
         assertNothingCameBack();
         check();
@@ -318,6 +449,27 @@ public class KeptCheckTest
         assertEquals(ListState.Kind.STALE, list().kind());
         assertEquals(FailureKind.OTHER, list().failure());
         assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    /** The same happens when it is started later. */
+    @Test
+    public void anIncompleteCheckStartedMeanwhileDoesNotReplaceACompleteOne()
+    {
+        check();
+        kit.host.whole = new IssueSnapshot(new IssueQuery("p", null), List.of(issue("b2", SessionKit.B)), 20_000,
+            CHECKED.plusSeconds(60));
+        kit.host.onConditions.set(() ->
+        {
+            kit.session.checkWholeProject();
+            kit.scheduler.run();
+        });
+        restart();
+        assertEquals(2, kit.host.checks);
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        assertFalse(list().isLoading());
+        restart();
+        assertEquals("it is not kept either", List.of("a@2"), kit.shown(SessionKit.A));
+        assertEquals(CHECKED, kit.session.issues().baseline().loadedAt());
     }
 
     @Test

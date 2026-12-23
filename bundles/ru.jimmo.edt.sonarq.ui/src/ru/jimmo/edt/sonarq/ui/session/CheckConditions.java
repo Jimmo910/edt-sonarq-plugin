@@ -24,4 +24,20 @@ public record CheckConditions(String engine, String rules)
         Objects.requireNonNull(engine);
         Objects.requireNonNull(rules);
     }
+
+    /**
+     * Tells what a check depended on. The settings may change while the engine is installed or works, and then nobody
+     * knows which of them were used.
+     *
+     * @param before the conditions before the preparations, {@code null} when they are not known
+     * @param usedEngine identifies the engine that was really started, {@code null} when it is not known
+     * @param after the conditions after the end, {@code null} when they are not known
+     * @return the conditions, or {@code null} when they are not known for sure
+     */
+    static CheckConditions ofCheck(CheckConditions before, String usedEngine, CheckConditions after)
+    {
+        boolean known = before != null && after != null && before.rules().equals(after.rules())
+            && after.engine().equals(usedEngine) && !usedEngine.isEmpty();
+        return known ? after : null;
+    }
 }

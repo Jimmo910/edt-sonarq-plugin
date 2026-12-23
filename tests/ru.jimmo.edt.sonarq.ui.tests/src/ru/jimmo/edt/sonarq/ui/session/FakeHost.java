@@ -197,6 +197,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
         checks++;
+        CheckConditions before = conditions;
         runOnce(duringInstallation);
         starting.run();
         runOnce(duringCheck);
@@ -204,7 +205,8 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
         {
             throw new SonarServerException("The engine is broken\nline 2", new IOException());
         }
-        return new ProjectCheck(whole, limited);
+        return new ProjectCheck(whole, limited,
+            CheckConditions.ofCheck(before, before.engine(), conditions));
     }
 
     @Override

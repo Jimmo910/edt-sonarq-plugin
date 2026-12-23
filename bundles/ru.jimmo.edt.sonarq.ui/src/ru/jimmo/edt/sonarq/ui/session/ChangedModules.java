@@ -257,16 +257,38 @@ final class ChangedModules
                 }
             }
         }
-        layers.forEach((layer, texts) -> texts.outdated().forEach((path, known) ->
+        layers.forEach((layer, texts) ->
         {
-            TrackedModule module = modules.computeIfAbsent(path, TrackedModule::new);
-            module.put(layer,
-                new TrackedModule.Old(texts, new OldText(path, AnalysedText.State.PRESENT, known.old())));
-            acceptOld(module, layer);
-            arrived.put(path, known.present());
-        }));
+            texts.outdated().forEach((path, known) ->
+            {
+                putOld(modules.computeIfAbsent(path, TrackedModule::new), layer, texts, known.old());
+                arrived.put(path, known.present());
+            });
+            texts.ready().forEach((path, old) ->
+            {
+                if (modules.containsKey(path))
+                {
+                    putOld(modules.get(path), layer, texts, old);
+                }
+            });
+        });
         update();
         arrived.clear();
+    }
+
+    private void putOld(TrackedModule module, Layer layer, OldTexts texts, SourceText old)
+    {
+        module.put(layer,
+            new TrackedModule.Old(texts, new OldText(module.path, AnalysedText.State.PRESENT, old)));
+        acceptOld(module, layer);
+    }
+
+    /**
+     * @return the paths of the modules open in editors, never {@code null}
+     */
+    Set<String> openPaths()
+    {
+        return Set.copyOf(open.keySet());
     }
 
     /**

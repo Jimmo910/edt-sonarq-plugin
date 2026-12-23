@@ -8,6 +8,7 @@ package ru.jimmo.edt.sonarq.ui.session;
 
 import java.io.BufferedWriter;
 import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -26,9 +27,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
+
+import org.eclipse.core.runtime.Platform;
 
 import ru.jimmo.edt.sonarq.core.localanalysis.SafeFileNames;
 
@@ -37,7 +41,8 @@ import ru.jimmo.edt.sonarq.core.localanalysis.SafeFileNames;
  * compressed file each. So a list that took long to make, and that no server has, survives a restart.
  *
  * <p>A file is replaced as a whole, and its checksum tells a damaged one. The files written longest ago are deleted
- * when there are too many. All methods are slow and may be called from any thread.
+ * when there are too many. All methods may be called from any thread.
+ * Those that use the files are slow and exclude each other.
  */
 public final class CheckStore
 {
@@ -62,6 +67,9 @@ public final class CheckStore
 
     private final long maxUnpacked;
 
+    /** By the name of the project. Guarded by itself. */
+    private final Map<String, ProjectLane> lanes = new HashMap<>();
+
     /**
      * @param folder the folder for the files, created when needed, not {@code null}
      */
@@ -79,12 +87,35 @@ public final class CheckStore
     }
 
     /**
+     * Gives the lane for the work with the check of a project. It outlives the sessions, so that a project opened again
+     * sees what the session before it still had to write.
+     *
+     * @param project the name of the project, not {@code null}
+     * @param pool runs the work, not {@code null}
+     * @return the lane, the same one for the same project and pool, never {@code null}
+     */
+    Executor laneOf(String project, Executor pool)
+    {
+        synchronized (lanes)
+        {
+            ProjectLane known = lanes.get(project);
+            if (known == null || known.pool() != pool)
+            {
+                known = new ProjectLane(pool, new SerialLane(pool, failure -> Platform.getLog(CheckStore.class)
+                    .warn("The kept check of the project cannot be used", failure))); //$NON-NLS-1$
+                lanes.put(project, known);
+            }
+            return known.lane();
+        }
+    }
+
+    /**
      * @param project the name of the project, not {@code null}
      * @param projectFolder its folder, not {@code null}
      * @param conditions the present conditions, not {@code null}
      * @return the last check, empty when there is none, it is of no use here or its file is damaged or too big
      */
-    Optional<StoredCheck> read(String project, Path projectFolder, CheckConditions conditions)
+    synchronized Optional<StoredCheck> read(String project, Path projectFolder, CheckConditions conditions)
     {
         Path file = fileOf(project);
         try
@@ -123,8 +154,8 @@ public final class CheckStore
         try
         {
             try (OutputStream packed = Files.newOutputStream(temporary);
-                Writer output = new BufferedWriter(
-                    new OutputStreamWriter(new GZIPOutputStream(packed), StandardCharsets.UTF_8)))
+                Writer output = new BufferedWriter(new OutputStreamWriter(
+                    new LimitedOutput(new GZIPOutputStream(packed), maxUnpacked), StandardCharsets.UTF_8)))
             {
                 CheckCodec.write(output, project, projectFolder.toString(), check);
             }
@@ -180,6 +211,51 @@ public final class CheckStore
     private Path fileOf(String project)
     {
         return folder.resolve(SafeFileNames.segmentFor(project) + SUFFIX);
+    }
+
+    /**
+     * The lane of one project.
+     *
+     * @param pool runs its work
+     * @param lane the lane
+     */
+    private record ProjectLane(Executor pool, Executor lane)
+    {
+    }
+
+    /** Fails when more is written than may be read later. */
+    private static final class LimitedOutput extends FilterOutputStream
+    {
+        private long left;
+
+        LimitedOutput(OutputStream output, long limit)
+        {
+            super(output);
+            this.left = limit;
+        }
+
+        @Override
+        public void write(int value) throws IOException
+        {
+            count(1);
+            out.write(value);
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) throws IOException
+        {
+            count(length);
+            out.write(buffer, offset, length);
+        }
+
+        private void count(int bytes) throws IOException
+        {
+            left -= bytes;
+            if (left < 0)
+            {
+                throw new IOException("The result of the check is too big to be kept"); //$NON-NLS-1$
+            }
+        }
     }
 
     /** Fails when there is more to read than allowed, because a small file may unpack to a very big one. */

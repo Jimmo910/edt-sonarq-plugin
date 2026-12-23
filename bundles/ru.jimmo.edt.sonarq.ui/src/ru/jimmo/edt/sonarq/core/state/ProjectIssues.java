@@ -195,6 +195,24 @@ public final class ProjectIssues
      */
     public Acceptance acceptRefresh(RefreshTicket ticket, ServerIssues issues)
     {
+        return accept(ticket, issues, false);
+    }
+
+    /**
+     * Takes a result in place of the current one, however complete either of them is. For a result that is the current
+     * one itself, reduced to what still holds.
+     *
+     * @param ticket the ticket of the refresh, not {@code null}
+     * @param issues the result, not {@code null}
+     * @return what was done with the result, never {@code null}
+     */
+    public Acceptance replace(RefreshTicket ticket, ServerIssues issues)
+    {
+        return accept(ticket, issues, true);
+    }
+
+    private Acceptance accept(RefreshTicket ticket, ServerIssues issues, boolean replacing)
+    {
         IssueMapping currentMapping;
         LayerData current;
         synchronized (lock)
@@ -204,7 +222,7 @@ public final class ProjectIssues
                 return Acceptance.OUTDATED;
             }
             currentMapping = mapping;
-            current = layers.get(ticket.layer());
+            current = replacing ? null : layers.get(ticket.layer());
         }
         // Grouping thousands of issues does not need the lock; whatever changes the layer or the mapping meanwhile
         // voids the ticket.

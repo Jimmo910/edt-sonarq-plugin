@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -34,6 +35,7 @@ import ru.jimmo.edt.sonarq.core.client.SonarServerException;
 import ru.jimmo.edt.sonarq.core.localanalysis.BslServerInstaller;
 import ru.jimmo.edt.sonarq.core.localanalysis.LocalIssueProvider;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
+import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
 import ru.jimmo.edt.sonarq.core.serverdata.ServerDataCache;
 import ru.jimmo.edt.sonarq.core.settings.ProjectBinding;
 import ru.jimmo.edt.sonarq.ui.SonarqPlugin;
@@ -130,11 +132,49 @@ final class WorkspaceHost implements SessionHost, ServerAccess
     @Override
     public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
-        Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+        CheckConditions before = knownConditions();
         ProjectBinding scope = bindings.loadExplicit(project);
-        return new ProjectCheck(new LocalCheckFactory().create(name(), folder, scope, state)
-            .fetchIssues(new IssueQuery(name(), null), starting, monitor),
-            !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty());
+        AtomicReference<String> used = new AtomicReference<>();
+        IssueSnapshot found = new LocalCheckFactory().create(name(), folder, scope, stateFolder())
+            .fetchIssues(new IssueQuery(name(), null), executable ->
+            {
+                used.set(knownEngine(executable));
+                starting.run();
+            }, monitor);
+        return new ProjectCheck(found, !scope.baseBranch().isBlank() || !scope.subsystems().isEmpty(),
+            CheckConditions.ofCheck(before, used.get(), knownConditions()));
+    }
+
+    private static Path stateFolder()
+    {
+        return Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
+    }
+
+    /** Gives {@code null} instead of a failure, which must not stop a check. */
+    private CheckConditions knownConditions()
+    {
+        try
+        {
+            return checkConditions();
+        }
+        catch (IOException e)
+        {
+            Platform.getLog(WorkspaceHost.class).warn("The result of the check will not be kept", e); //$NON-NLS-1$
+            return null;
+        }
+    }
+
+    private static String knownEngine(Path executable)
+    {
+        try
+        {
+            return engine(executable);
+        }
+        catch (IOException e)
+        {
+            Platform.getLog(WorkspaceHost.class).warn("The result of the check will not be kept", e); //$NON-NLS-1$
+            return null;
+        }
     }
 
     @Override
@@ -144,16 +184,19 @@ final class WorkspaceHost implements SessionHost, ServerAccess
         ProjectBinding scope = bindings.loadExplicit(project);
         String rules = List.of(new TreeSet<>(settings.disabledRules()), new TreeSet<>(scope.subsystems()),
             scope.baseBranch().trim(), LocalIssueProvider.projectConfiguration(folder)).toString();
-        return new CheckConditions(engine(settings.executable()), rules);
+        Path executable = settings.executable();
+        String engine = executable != null ? engine(executable)
+            : BslServerInstaller.installedVersion(stateFolder()).orElse(""); //$NON-NLS-1$
+        return new CheckConditions(engine, rules);
     }
 
-    /** Identifies the engine, empty when there is none. */
+    /** Identifies an engine: a downloaded one by its version, empty when there is no such file. */
     private static String engine(Path executable) throws IOException
     {
-        if (executable == null)
+        Optional<String> version = BslServerInstaller.versionOf(stateFolder(), executable);
+        if (version.isPresent())
         {
-            Path state = Path.of(SonarqPlugin.getInstance().getStateLocation().toOSString());
-            return BslServerInstaller.installedVersion(state).orElse(""); //$NON-NLS-1$
+            return version.get();
         }
         // It does not tell its version without being started.
         return Files.isRegularFile(executable)

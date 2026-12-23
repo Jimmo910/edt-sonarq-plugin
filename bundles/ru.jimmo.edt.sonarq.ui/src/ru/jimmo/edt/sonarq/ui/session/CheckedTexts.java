@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
@@ -51,6 +53,9 @@ final class CheckedTexts implements OldTexts
     /** Of more modules changed since an earlier session the old texts are not looked for. */
     private static final int MAX_OUTDATED = 200;
 
+    /** So many texts are read when a check comes back; the others are read when they are asked for. */
+    static final int MAX_READ_AT_ONCE = 200;
+
     private final SessionHost host;
 
     private final Instant startedAt;
@@ -71,8 +76,12 @@ final class CheckedTexts implements OldTexts
     /** The modules that were changed before the list came back from the disk. */
     private final Map<String, Outdated> outdated;
 
+    /** The texts of the modules that were open when the list came back. */
+    private final Map<String, SourceText> ready;
+
     private CheckedTexts(SessionHost host, Instant startedAt, ModuleStamps stamps, GitHead head,
-        Map<String, SourceText> kept, Set<String> unseen, Set<String> uncovered, Map<String, Outdated> outdated)
+        Map<String, SourceText> kept, Set<String> unseen, Set<String> uncovered, Map<String, Outdated> outdated,
+        Map<String, SourceText> ready)
     {
         this.host = host;
         this.startedAt = startedAt;
@@ -82,6 +91,7 @@ final class CheckedTexts implements OldTexts
         this.unseen = Set.copyOf(unseen);
         this.uncovered = Set.copyOf(uncovered);
         this.outdated = Map.copyOf(outdated);
+        this.ready = Map.copyOf(ready);
     }
 
     /**
@@ -112,7 +122,7 @@ final class CheckedTexts implements OldTexts
             host.read(path).map(SourceText::of).ifPresent(text -> texts.put(path, text));
         }
         GitHead head = GitHead.read(host.folder()).orElse(null);
-        return new CheckedTexts(host, start, stamps, head, texts, Set.of(), Set.of(), Map.of());
+        return new CheckedTexts(host, start, stamps, head, texts, Set.of(), Set.of(), Map.of(), Map.of());
     }
 
     /**
@@ -122,20 +132,24 @@ final class CheckedTexts implements OldTexts
      * @param host the project, not {@code null}
      * @param stored the check, not {@code null}
      * @param withIssues the project-relative paths of the files with issues, not {@code null}
+     * @param open the paths of the modules open in editors, not {@code null}
      * @param monitor cancels the work, not {@code null}
      * @return the texts of the modules the check still covers, never {@code null}
      * @throws IOException if the project cannot be read
      */
-    static CheckedTexts restore(SessionHost host, StoredCheck stored, Set<String> withIssues,
+    static CheckedTexts restore(SessionHost host, StoredCheck stored, Set<String> withIssues, Set<String> open,
         IProgressMonitor monitor) throws IOException
     {
         ModuleStamps stamps = ModuleStamps.restore(host.folder(), stored.modules());
         ModuleStamps.Present present = stamps.compareWithPresent(withIssues, monitor);
         CheckedTexts checked = new CheckedTexts(host, stored.startedAt(), stamps, stored.head(), Map.of(), Set.of(),
-            Set.of(), Map.of());
+            Set.of(), Map.of(), Map.of());
+        Comparator<String> openFirst =
+            Comparator.comparing((String path) -> !open.contains(path)).thenComparing(Comparator.naturalOrder());
         Map<String, Outdated> outdated = new HashMap<>();
         List<String> candidates = present.different().stream()
-            .filter(path -> stamps.has(path) && withIssues.contains(path)).sorted().limit(MAX_OUTDATED).toList();
+            .filter(path -> stamps.has(path) && withIssues.contains(path)).sorted(openFirst)
+            .limit(MAX_OUTDATED).toList();
         for (String path : candidates)
         {
             check(monitor);
@@ -147,10 +161,16 @@ final class CheckedTexts implements OldTexts
             }
         }
         Map<String, SourceText> texts = new HashMap<>();
-        for (String path : stored.kept())
+        // They may change at any moment, and git does not have the texts of the kept ones.
+        List<String> soon = Stream.concat(open.stream(), stored.kept().stream()).distinct()
+            .filter(present.same()::contains)
+            .sorted(Comparator.comparing((String path) -> !open.contains(path))
+                .thenComparing(path -> !withIssues.contains(path)).thenComparing(Comparator.naturalOrder()))
+            .limit(MAX_READ_AT_ONCE).toList();
+        for (String path : soon)
         {
             check(monitor);
-            SourceText text = present.same().contains(path) ? checked.readPresent(path) : null;
+            SourceText text = checked.readPresent(path);
             if (text != null)
             {
                 texts.put(path, text);
@@ -160,8 +180,10 @@ final class CheckedTexts implements OldTexts
         uncovered.removeAll(outdated.keySet());
         Set<String> covered = new HashSet<>(present.same());
         covered.addAll(outdated.keySet());
+        Map<String, SourceText> ready = new HashMap<>(texts);
+        ready.keySet().retainAll(open);
         return new CheckedTexts(host, stored.startedAt(), stamps.only(covered), stored.head(), texts, uncovered,
-            uncovered, outdated);
+            uncovered, outdated, ready);
     }
 
     private static void check(IProgressMonitor monitor)
@@ -196,7 +218,8 @@ final class CheckedTexts implements OldTexts
         Set<String> different = stamps.differing(now);
         Set<String> present = new HashSet<>(different);
         present.removeIf(path -> !now.has(path));
-        return new CheckedTexts(host, startedAt, stamps, head, kept, different, present, Map.of());
+        return new CheckedTexts(host, startedAt, stamps, head, kept, different, present, Map.of(),
+            Map.of());
     }
 
     /**
@@ -221,6 +244,23 @@ final class CheckedTexts implements OldTexts
     public Map<String, Outdated> outdated()
     {
         return outdated;
+    }
+
+    @Override
+    public Map<String, SourceText> ready()
+    {
+        return ready;
+    }
+
+    /**
+     * @return the paths of the modules whose present text the check did not see, so that its silence proves nothing for
+     *     them, never {@code null}
+     */
+    Set<String> unchecked()
+    {
+        Set<String> paths = new HashSet<>(uncovered);
+        paths.addAll(outdated.keySet());
+        return paths;
     }
 
     @Override

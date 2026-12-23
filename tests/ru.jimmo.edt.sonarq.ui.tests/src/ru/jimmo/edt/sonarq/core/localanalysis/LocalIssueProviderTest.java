@@ -808,6 +808,20 @@ public class LocalIssueProviderTest
     }
 
     @Test
+    public void tellsWhichEngineIsUsedBeforeItStarts() throws Exception
+    {
+        FakeRunner runner = new FakeRunner();
+        List<Path> told = new ArrayList<>();
+        new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null, "", 4, BslUpdateChannel.STABLE,
+            runner).fetchIssues(new IssueQuery(PROJECT_KEY, null), executable ->
+            {
+                assertNull(runner.capturedExecutable);
+                told.add(executable);
+            }, new NullProgressMonitor());
+        assertEquals(List.of(runner.capturedExecutable), told);
+    }
+
+    @Test
     public void theMonitorHearsEveryPhase() throws Exception
     {
         LocalIssueProvider provider = new LocalIssueProvider(PROJECT_KEY, projectRoot, stateDir, override, null,

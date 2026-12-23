@@ -23,8 +23,8 @@ import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
  * @param subject what the text about the failure names, for example the proxy, may be empty, not {@code null}
  * @param detail technical text about the failure, may be empty, not {@code null}
  * @param stopping whether the running check of the whole project was cancelled, but has not ended yet
- * @param uncovered the project-relative paths of the modules that were changed during the check, so that the list says
- *     nothing about them, not {@code null}
+ * @param uncovered the project-relative paths of the modules that were changed since the check began, so that the list
+ *     says nothing about their present texts, not {@code null}
  */
 public record ListState(Kind kind, Progress progress, FailureKind failure, String subject, String detail,
     boolean stopping, Set<String> uncovered)

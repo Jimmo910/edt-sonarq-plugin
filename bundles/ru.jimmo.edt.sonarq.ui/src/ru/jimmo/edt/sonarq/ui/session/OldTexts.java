@@ -44,6 +44,15 @@ interface OldTexts
     }
 
     /**
+     * @return the texts of open modules that were read together with the list, by the project-relative path, so that
+     *     its issues are at the right places of an unsaved text at once. Never {@code null}
+     */
+    default Map<String, SourceText> ready()
+    {
+        return Map.of();
+    }
+
+    /**
      * Reads a file as the analysis saw it. A renamed file is looked for at both paths, because nobody knows whether
      * the analysis already has the new one. Slow.
      *

@@ -32,11 +32,13 @@ record RestoredCheck(CheckedTexts texts, ServerIssues issues, boolean otherCheck
      * Reads the last check of a project. Slow.
      *
      * @param host the project, not {@code null}
+     * @param open the paths of the modules open in editors, not {@code null}
      * @param monitor cancels the work, not {@code null}
      * @return the check, empty when there is none that is of use
      * @throws IOException if the project cannot be read
      */
-    static Optional<RestoredCheck> read(SessionHost host, IProgressMonitor monitor) throws IOException
+    static Optional<RestoredCheck> read(SessionHost host, Set<String> open, IProgressMonitor monitor)
+        throws IOException
     {
         Optional<StoredCheck> found = host.checks().read(host.name(), host.folder(), host.checkConditions());
         if (found.isEmpty())
@@ -47,7 +49,7 @@ record RestoredCheck(CheckedTexts texts, ServerIssues issues, boolean otherCheck
         GitHead head = GitHead.read(host.folder()).orElse(null);
         Set<String> withIssues = new HashSet<>();
         stored.issues().issues().forEach(issue -> withIssues.add(pathOf(issue, host.name())));
-        CheckedTexts texts = CheckedTexts.restore(host, stored, withIssues, monitor);
+        CheckedTexts texts = CheckedTexts.restore(host, stored, withIssues, open, monitor);
         boolean sameCheckout = stored.head() != null && head != null && head.isSameCheckout(stored.head());
         return Optional.of(new RestoredCheck(texts, covered(stored.issues(), texts, host.name()), !sameCheckout));
     }

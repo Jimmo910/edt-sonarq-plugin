@@ -7,6 +7,8 @@
 package ru.jimmo.edt.sonarq.ui.session;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -23,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -188,6 +191,25 @@ public class CheckStoreTest
         {
             assertEquals("nothing else is left", 1, files.count());
         }
+    }
+
+    /** Such a file would be refused later, and the earlier one would be lost. */
+    @Test
+    public void aCheckThatWouldUnpackToTooMuchLeavesTheEarlierOne() throws IOException
+    {
+        StoredCheck earlier = check(GitHead.NONE, 1);
+        CheckStore small = new CheckStore(folder, 3, LIMIT, 2_000);
+        small.write("p", PROJECT, earlier);
+        assertThrows(IOException.class, () -> small.write("p", PROJECT, check(GitHead.NONE, 1_000)));
+        assertEquals(Optional.of(earlier), read(small));
+    }
+
+    @Test
+    public void aProjectHasOneLane()
+    {
+        Executor pool = Runnable::run;
+        assertSame(store.laneOf("p", pool), store.laneOf("p", pool));
+        assertNotSame(store.laneOf("p", pool), store.laneOf("q", pool));
     }
 
     @Test
