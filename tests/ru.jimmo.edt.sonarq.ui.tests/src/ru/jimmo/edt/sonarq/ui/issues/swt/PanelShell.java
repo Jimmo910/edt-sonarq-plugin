@@ -21,6 +21,7 @@ import ru.jimmo.edt.sonarq.core.merge.MergedIssue;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesActions;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesActions.Failure;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesPresenter;
+import ru.jimmo.edt.sonarq.ui.issues.RuleTexts;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.ViewInput;
 
@@ -38,11 +39,16 @@ final class PanelShell implements AutoCloseable
 
     PanelShell(int width, int height, ViewInput input)
     {
+        this(width, height, input, Samples.rules());
+    }
+
+    PanelShell(int width, int height, ViewInput input, RuleTexts rules)
+    {
         display = Display.getDefault();
         shell = new Shell(display, SWT.NO_TRIM);
         shell.setLayout(new FillLayout());
         shell.setBounds(0, 0, width, height);
-        panel = new IssuesPanel(shell, new IssuesPresenter(Samples.rules(), Samples.clock()), new Recorder());
+        panel = new IssuesPanel(shell, new IssuesPresenter(rules, Samples.clock()), new Recorder());
         panel.setInput(input);
         shell.open();
         settle();

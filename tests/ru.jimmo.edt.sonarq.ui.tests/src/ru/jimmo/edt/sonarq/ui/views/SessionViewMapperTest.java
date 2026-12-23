@@ -28,6 +28,7 @@ import ru.jimmo.edt.sonarq.core.binding.BindingEvidence;
 import ru.jimmo.edt.sonarq.core.binding.BindingProposal;
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
 import ru.jimmo.edt.sonarq.core.live.LiveFailure;
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
 import ru.jimmo.edt.sonarq.core.model.MergeRequestInfo;
 import ru.jimmo.edt.sonarq.core.scope.LocalChanges;
 import ru.jimmo.edt.sonarq.core.serverdata.ScopeChoice;
@@ -485,6 +486,17 @@ public class SessionViewMapperTest
             SessionSamples.scopes(SessionSamples.SCOPE, null), loading, SessionSamples.READY));
         assertEquals(new RefreshProgress(2100, 4560), input.progress());
         assertNull(map(SessionSamples.good()).progress());
+    }
+
+    @Test
+    public void theStageOfTheCheckIsPassedOn()
+    {
+        CheckStage stage = CheckStage.analyzing(5);
+        ListState checking = new ListState(ListState.Kind.LOADED,
+            new ListState.Progress(665, 2184, false, null, stage), null, "");
+        assertEquals(new RefreshProgress(665, 2184, false, null, null, stage),
+            map(SessionSamples.state(binding(BindingState.Kind.WITHOUT_SERVER, null, null),
+                SessionSamples.scopes(null, null), checking, SessionSamples.READY)).progress());
     }
 
     @Test

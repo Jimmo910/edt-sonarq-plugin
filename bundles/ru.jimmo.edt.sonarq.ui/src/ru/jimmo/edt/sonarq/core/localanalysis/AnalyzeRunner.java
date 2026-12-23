@@ -30,7 +30,8 @@ public interface AnalyzeRunner
      * @param outputDir the directory to write the report into, not {@code null}
      * @param configPath the language server checks configuration file to pass to the launcher, or
      *     {@code null} to run with the launcher's own defaults
-     * @param monitor the progress monitor checked for cancellation, or {@code null}
+     * @param monitor the progress monitor checked for cancellation; one that implements {@link AnalysisProgress}
+     *     is also told the progress. May be {@code null}
      * @return the path to the produced SARIF file, never {@code null}
      * @throws IOException if the analysis cannot be run or fails
      * @throws InterruptedException if the calling thread is interrupted while waiting for the analysis

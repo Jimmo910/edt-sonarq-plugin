@@ -21,6 +21,9 @@ import org.junit.Before;
 import org.junit.Test;
 
 import ru.jimmo.edt.sonarq.core.client.FailureKind;
+import ru.jimmo.edt.sonarq.core.localanalysis.AnalysisProgress;
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
+import ru.jimmo.edt.sonarq.core.localanalysis.EngineProgress;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
 import ru.jimmo.edt.sonarq.core.model.IssueQuery;
 import ru.jimmo.edt.sonarq.core.model.IssueSnapshot;
@@ -316,6 +319,104 @@ public class WholeCheckTest
         kit.host.duringInstallation.set(() -> installing.add(progress().installing()));
         check();
         assertEquals(List.of(false), installing);
+    }
+
+    private void tell(int done, long elapsed, long remaining)
+    {
+        ((AnalysisProgress)kit.host.checkMonitor).analyzed(new EngineProgress(done, 2184, elapsed, remaining));
+    }
+
+    private static ListState.Progress checking(int done, CheckStage stage)
+    {
+        return new ListState.Progress(done, 2184, false, null, stage);
+    }
+
+    @Test
+    public void theProgressOfTheEngineIsToldStageByStage()
+    {
+        List<ListState.Progress> told = new ArrayList<>();
+        kit.host.duringCheck.set(() ->
+        {
+            told.add(progress());
+            tell(665, 25, 57);
+            told.add(progress());
+            kit.scheduler.advance(1000);
+            tell(2180, 107, 0);
+            told.add(progress());
+            kit.scheduler.advance(1000);
+            tell(2184, 107, 0);
+            told.add(progress());
+        });
+        check();
+        assertEquals(List.of(new ListState.Progress(0, 0), checking(665, CheckStage.analyzing(1)),
+            checking(2180, CheckStage.LAST_FILES), new ListState.Progress(0, 0, false, null, CheckStage.LISTING)),
+            told);
+        assertNull(kit.session.state().list().progress());
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void fastUpdatesAreToldTwiceASecondAndTheNewestIsNotLost()
+    {
+        List<Integer> told = new ArrayList<>();
+        kit.host.duringCheck.set(() ->
+        {
+            tell(100, 1, 20);
+            told.add(progress().loaded());
+            for (int done = 101; done <= 200; done++)
+            {
+                tell(done, 1, 20);
+            }
+            kit.scheduler.advance(CheckMonitor.REPORT_PAUSE - 1);
+            told.add(progress().loaded());
+            kit.scheduler.advance(1);
+            told.add(progress().loaded());
+        });
+        check();
+        assertEquals(List.of(100, 100, 200), told);
+    }
+
+    @Test
+    public void aCancelledOrReplacedCheckShowsNoProgress()
+    {
+        kit.host.duringCheck.set(() ->
+        {
+            tell(665, 25, 57);
+            kit.scheduler.run();
+            tell(700, 26, 55);
+            kit.session.cancelRefresh();
+            kit.scheduler.advance(1000);
+            assertTrue(kit.session.state().list().stopping());
+            assertEquals(new ListState.Progress(0, 0), progress());
+        });
+        check();
+        AnalysisProgress old = (AnalysisProgress)kit.host.checkMonitor;
+        old.analyzed(new EngineProgress(800, 2184, 27, 50));
+        kit.scheduler.advance(1000);
+        assertNull(progress());
+
+        kit.host.duringCheck.set(() ->
+        {
+            old.analyzed(new EngineProgress(900, 2184, 28, 45));
+            kit.scheduler.advance(1000);
+            assertEquals(new ListState.Progress(0, 0), progress());
+        });
+        check();
+        assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+    }
+
+    @Test
+    public void theEarlierListStaysDuringARepeatedCheck()
+    {
+        check();
+        kit.host.duringCheck.set(() ->
+        {
+            tell(665, 25, 57);
+            assertEquals(checking(665, CheckStage.analyzing(1)), progress());
+            assertEquals(List.of("a@2"), kit.shown(SessionKit.A));
+        });
+        check();
+        assertNull(progress());
     }
 
     @Test

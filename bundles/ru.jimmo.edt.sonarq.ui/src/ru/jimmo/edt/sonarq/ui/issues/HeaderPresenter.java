@@ -78,8 +78,7 @@ final class HeaderPresenter
                 return new State(Dot.BUSY, IssuesMessages.State_Stopping, IssuesMessages.State_Stopping);
             }
             return input.withoutServer()
-                ? new State(Dot.BUSY, input.progress().note() != null ? input.progress().note()
-                    : IssuesMessages.State_Checking, IssuesMessages.State_Checking)
+                ? new State(Dot.BUSY, CheckTexts.full(input.progress()), CheckTexts.brief(input.progress()))
                 : loading(input.progress());
         }
         if (input.withoutServer())

@@ -19,6 +19,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.LiveMode;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
@@ -197,6 +198,11 @@ public class IssuesPanelPicturesTest
             Samples.input().withLive(LiveStatus.failed("Не хватило памяти на чтение конфигурации")),
             ViewChoices.DEFAULT);
         shoot("33-live-preparing", WIDE, Samples.input().withLive(LiveStatus.PREPARING), ViewChoices.DEFAULT);
+        ViewInput checking = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER)
+            .withProgress(new RefreshProgress(665, 2184, false, null, null, CheckStage.analyzing(5)));
+        shoot("43-checking-narrow", NARROW, checking, ViewChoices.DEFAULT);
+        shoot("44-checking-wide", WIDE, checking, ViewChoices.DEFAULT);
+        page("45-checking-without-list", checking.withSnapshot(null));
         shoot("34-refreshing", NARROW, Samples.input().withProgress(new RefreshProgress(2100, 4560)),
             ViewChoices.DEFAULT);
     }

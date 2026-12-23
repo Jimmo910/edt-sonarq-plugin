@@ -51,8 +51,27 @@ public final class SecretScrubber
         + "(?:token|secret|password|passwd|pwd|apikey|api_key|auth|credential|signature)" //$NON-NLS-1$
         + "[A-Za-z0-9_.\\-]*\\s*[=:]\\s*)[^\\s&;,)\\]}\"']+"); //$NON-NLS-1$
 
+    /**
+     * What a Java process prints about the options it takes from its environment, normally "Picked up NAME: VALUE".
+     * They may hold a proxy password. The first name also matches as the end of JDK_JAVA_OPTIONS.
+     */
+    private static final Pattern OPTIONS_ECHO =
+        Pattern.compile("^Picked up |_JAVA_OPTIONS|JAVA_TOOL_OPTIONS"); //$NON-NLS-1$
+
     private SecretScrubber()
     {
+    }
+
+    /**
+     * Tells whether a line of the output of a Java process repeats the options from its environment. Such a line has
+     * to be left out as a whole: a secret in it need not look like one.
+     *
+     * @param line the line, not {@code null}
+     * @return whether it does
+     */
+    public static boolean isOptionsEcho(String line)
+    {
+        return OPTIONS_ECHO.matcher(line).find();
     }
 
     /**

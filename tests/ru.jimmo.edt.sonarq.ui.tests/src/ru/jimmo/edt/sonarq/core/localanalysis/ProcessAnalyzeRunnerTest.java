@@ -12,10 +12,13 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -55,6 +58,9 @@ public class ProcessAnalyzeRunnerTest
     private static final long START_TIMEOUT_MILLIS = 3000L;
     private static final long DEATH_TIMEOUT_MILLIS = 5000L;
     private static final long JOIN_TIMEOUT_MILLIS = 5000L;
+
+    private static final String PROGRESS =
+        "Analyzing files...  30% [======      ]  665/2184 (0:00:25 / 0:00:57) ";
 
     private Path scratchDir;
 
@@ -440,7 +446,7 @@ public class ProcessAnalyzeRunnerTest
             Messages.LocalAnalysis_ExitCode = "EXIT-SENTINEL {0}";
             Messages.LocalAnalysis_FullLog = "LOG-SENTINEL {0}";
 
-            String message = ProcessAnalyzeRunner.failureMessage(3, logFile, false);
+            String message = ProcessAnalyzeRunner.failureMessage(3, logFile, false, null);
 
             assertEquals("EXIT-SENTINEL 3" + System.lineSeparator() + "LOG-SENTINEL "
                 + logFile.toAbsolutePath() + System.lineSeparator() + "the last log line", message);
@@ -471,7 +477,7 @@ public class ProcessAnalyzeRunnerTest
             Messages.LocalAnalysis_ExitCode = "EXIT-SENTINEL {0}";
             Messages.LocalAnalysis_FullLog = "LOG-SENTINEL {0}";
 
-            String message = ProcessAnalyzeRunner.failureMessage(1, logFile, true);
+            String message = ProcessAnalyzeRunner.failureMessage(1, logFile, true, null);
 
             assertEquals("OOM-SENTINEL" + System.lineSeparator() + "EXIT-SENTINEL 1" + System.lineSeparator()
                 + "LOG-SENTINEL " + logFile.toAbsolutePath() + System.lineSeparator()
@@ -483,6 +489,95 @@ public class ProcessAnalyzeRunnerTest
             Messages.LocalAnalysis_ExitCode = exitCode;
             Messages.LocalAnalysis_FullLog = fullLog;
         }
+    }
+
+    private String tailOf(String output) throws IOException
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-tail-test");
+        Path logFile = scratchDir.resolve("analyze.log");
+        try (OutputStream log = Files.newOutputStream(logFile))
+        {
+            EngineOutput filter = new EngineOutput(log, _ ->
+            {
+                // Only the log matters.
+            });
+            byte[] bytes = output.getBytes(StandardCharsets.UTF_8);
+            filter.write(bytes, bytes.length);
+            filter.end();
+        }
+        return ProcessAnalyzeRunner.tailLog(logFile);
+    }
+
+    /** They may hold a password that does not look like one. */
+    @Test
+    public void theTailHasNoOptionsOfTheEnvironmentAndNoCredentials() throws Exception
+    {
+        String tail = tailOf("Picked up _JAVA_OPTIONS: -Dword=s3cr3t -Djavax.net.ssl.trustStorePassword=s3cr3t\n"
+            + "NOTE: Picked up JDK_JAVA_OPTIONS: s3cr3t\n" + (PROGRESS + '\r').repeat(100)
+            + "cannot reach http://user:s3cr3t@proxy/ with -Dhttp.proxyPassword=s3cr3t\n");
+        assertFalse(tail, tail.contains("s3cr3t"));
+        assertFalse(tail, tail.contains("JAVA_OPTIONS"));
+        assertTrue(tail, tail.startsWith("cannot reach http://***@proxy/"));
+    }
+
+    @Test
+    public void theProgressDoesNotPushTheCauseOutOfTheTail() throws Exception
+    {
+        String cause = "java.lang.IllegalStateException: the cause\n" + "\tat a.B.c(B.java:1)\n".repeat(19);
+        assertEquals(cause.lines().toList(), tailOf((PROGRESS + '\r').repeat(100) + cause + PROGRESS + "\r\n\r"
+            + PROGRESS + "\r\n").lines().toList());
+    }
+
+    @Test
+    public void aLongLastLineIsStillShown() throws Exception
+    {
+        assertTrue(tailOf(PROGRESS + "\rfailed " + "x".repeat(100_000) + " the end").endsWith("x the end"));
+    }
+
+    @Test
+    public void theMessageTellsHowFarTheAnalysisCame() throws Exception
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-checked-test");
+        Path logFile = scratchDir.resolve("analyze.log");
+        Files.writeString(logFile, "the cause\n");
+        String message = ProcessAnalyzeRunner.failureMessage(1, logFile, false, new EngineProgress(665, 2184, 25, 57));
+        assertEquals(NLS.bind(Messages.LocalAnalysis_Checked, 665, 2184), message.lines().toList().get(1));
+        assertTrue(message, message.endsWith("the cause"));
+    }
+
+    /** Takes the place of the monitor of a check. */
+    private static final class Follower extends NullProgressMonitor implements AnalysisProgress
+    {
+        private final List<EngineProgress> seen = new ArrayList<>();
+
+        @Override
+        public synchronized void analyzed(EngineProgress progress)
+        {
+            seen.add(progress);
+        }
+
+        synchronized List<EngineProgress> seen()
+        {
+            return List.copyOf(seen);
+        }
+    }
+
+    @Test
+    public void theMonitorIsToldTheProgressOfTheProcess() throws Exception
+    {
+        scratchDir = Files.createTempDirectory("sonarq-process-analyze-runner-progress-test");
+        String before = "Analyzing files...  30";
+        String after = " [======      ]  665/2184 (0:00:25 / 0:00:57)";
+        Path script = scratchDir.resolve(isWindows() ? "sonarq-progress.bat" : "sonarq-progress.sh");
+        Files.writeString(script, isWindows() ? "@echo off\r\necho " + before + "%%" + after + "\r\necho done\r\n"
+            : "#!/bin/sh\nprintf '" + before + "%%" + after + "\\rdone\\n'\n");
+        script.toFile().setExecutable(true);
+        Path outputDir = scratchDir.resolve("out");
+        Follower monitor = new Follower();
+        new ProcessAnalyzeRunner().analyze(script, scratchDir, outputDir, null, monitor);
+        assertEquals(List.of(new EngineProgress(665, 2184, 25, 57)), monitor.seen());
+        assertEquals("done", Files.readString(outputDir.resolve("analyze.log")).lines()
+            .filter(line -> !line.isBlank()).findFirst().orElseThrow());
     }
 
     /**

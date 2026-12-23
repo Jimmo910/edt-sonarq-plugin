@@ -87,6 +87,9 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
 
     volatile int checks;
 
+    /** The monitor of the last check. */
+    volatile IProgressMonitor checkMonitor;
+
     volatile CheckConditions conditions = new CheckConditions("1.0", "all");
 
     /** Run once when the conditions of a check are read, for example at the beginning of the search for a kept one. */
@@ -197,6 +200,7 @@ final class FakeHost implements SessionHost, ServerAccess, AutoCloseable
     public ProjectCheck checkWholeProject(Runnable starting, IProgressMonitor monitor) throws SonarServerException
     {
         checks++;
+        checkMonitor = monitor;
         CheckConditions before = conditions;
         runOnce(duringInstallation);
         starting.run();

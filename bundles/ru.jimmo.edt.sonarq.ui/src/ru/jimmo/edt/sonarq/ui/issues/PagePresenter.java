@@ -165,8 +165,7 @@ final class PagePresenter
         if (input.progress() != null)
         {
             return PageModel.belowHeader(IssuesMessages.Page_CheckingProject,
-                List.of(input.progress().note() != null ? sentence(input.progress().note())
-                    : IssuesMessages.Page_CheckingProject_Text),
+                List.of(checking(input.progress())),
                 ViewAction.button(IssuesMessages.Action_Cancel, UserCommand.CANCEL)).withProgress(input.progress());
         }
         boolean changed = input.snapshot() != null && !input.snapshot().files().isEmpty();
@@ -189,6 +188,16 @@ final class PagePresenter
             case OFF -> PageModel.belowHeader(IssuesMessages.Page_LiveIdle, lines(sentence(input.live().note())),
                 check, connect);
         };
+    }
+
+    /** One line in every stage: the page is kept then, and with it the focus on its button. */
+    private static String checking(RefreshProgress progress)
+    {
+        if (progress.stage() != null)
+        {
+            return sentence(CheckTexts.full(progress)) + ' ' + IssuesMessages.Page_GoOn;
+        }
+        return progress.note() != null ? sentence(progress.note()) : IssuesMessages.Page_CheckingProject_Text;
     }
 
     private static PageModel pageWithoutList(ViewInput input)

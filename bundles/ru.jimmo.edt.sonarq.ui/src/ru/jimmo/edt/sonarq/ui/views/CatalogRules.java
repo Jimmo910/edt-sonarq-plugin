@@ -49,6 +49,12 @@ final class CatalogRules implements RuleTexts
         return texts.find(rule);
     }
 
+    @Override
+    public Object revision()
+    {
+        return texts;
+    }
+
     /**
      * Reads the catalogue in the background, unless it is known or being read. Must be called in the UI thread.
      *

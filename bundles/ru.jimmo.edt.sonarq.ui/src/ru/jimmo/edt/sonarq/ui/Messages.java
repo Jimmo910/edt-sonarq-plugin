@@ -116,6 +116,7 @@ public final class Messages extends NLS
     public static String IssuesView_FileUnavailable;
     public static String IssuesView_Status_AuthError;
     public static String IssuesView_Status_Error;
+    public static String LocalAnalysis_Checked;
     public static String LocalAnalysis_ExitCode;
     public static String LocalAnalysis_FullLog;
     public static String LocalAnalysis_NoEngineFile;

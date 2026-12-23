@@ -9,7 +9,9 @@ package ru.jimmo.edt.sonarq.ui.issues.swt;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
@@ -17,7 +19,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import org.eclipse.swt.SWT;
@@ -41,6 +46,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import ru.jimmo.edt.sonarq.core.localanalysis.CheckStage;
+import ru.jimmo.edt.sonarq.core.localanalysis.DiagnosticsCatalog;
 import ru.jimmo.edt.sonarq.core.merge.FileIssues;
 import ru.jimmo.edt.sonarq.core.merge.IssuePlace;
 import ru.jimmo.edt.sonarq.core.merge.LiveState;
@@ -49,8 +56,10 @@ import ru.jimmo.edt.sonarq.core.model.SonarSeverity;
 import ru.jimmo.edt.sonarq.ui.issues.ConnectionStatus;
 import ru.jimmo.edt.sonarq.ui.issues.Grouping;
 import ru.jimmo.edt.sonarq.ui.issues.IssueKey;
+import ru.jimmo.edt.sonarq.ui.issues.IssueList;
 import ru.jimmo.edt.sonarq.ui.issues.IssuesTab;
 import ru.jimmo.edt.sonarq.ui.issues.RefreshProgress;
+import ru.jimmo.edt.sonarq.ui.issues.RuleTexts;
 import ru.jimmo.edt.sonarq.ui.issues.RussianTexts;
 import ru.jimmo.edt.sonarq.ui.issues.Samples;
 import ru.jimmo.edt.sonarq.ui.issues.ScopeOption;
@@ -641,6 +650,54 @@ public class IssuesPanelTest
         assertEquals(stopped, bar.phase());
         window.panel.setInput(loading);
         checkMoves(find(window.panel, PagePane.ThinProgress.class).getFirst());
+    }
+
+    @Test
+    public void theProgressOfACheckLeavesTheListAlone()
+    {
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        open(1200, 400, input.withProgress(new RefreshProgress(0, 0)));
+        window.settle();
+        AtomicInteger read = new AtomicInteger();
+        tree().addListener(SWT.SetData, _ -> read.incrementAndGet());
+        window.panel.setInput(
+            input.withProgress(new RefreshProgress(665, 2184, false, null, null, CheckStage.analyzing(5))));
+        window.settle();
+        assertEquals("no row is read again", 0, read.get());
+        assertEquals("Проверено 665 из 2184 модулей, осталось около 5 минут", window.panel.model().header().state());
+        assertEquals(47, window.panel.getSelectedIssue().issue().line());
+        window.panel.setInput(input);
+        assertFalse(window.panel.model().header().refreshing());
+    }
+
+    /** The catalogue may be read while a check runs, and the view hears of both at once. */
+    @Test
+    public void rulesThatBecameKnownAreShownWithTheNextProgress()
+    {
+        AtomicReference<RuleTexts> known = new AtomicReference<>(RuleTexts.of(List.of()));
+        RuleTexts rules = new RuleTexts()
+        {
+            @Override
+            public Optional<DiagnosticsCatalog.Entry> find(String rule)
+            {
+                return known.get().find(rule);
+            }
+
+            @Override
+            public Object revision()
+            {
+                return known.get();
+            }
+        };
+        ViewInput input = Samples.input().withConnection(ConnectionStatus.WITHOUT_SERVER);
+        window = new PanelShell(1200, 400, input.withProgress(new RefreshProgress(1, 2184)), rules);
+        window.panel.setChoices(ViewChoices.DEFAULT.withGrouping(Grouping.RULE));
+        IssueList before = window.panel.model().list();
+        window.panel.setInput(input.withProgress(new RefreshProgress(2, 2184)));
+        assertSame(before, window.panel.model().list());
+        known.set(Samples.rules());
+        window.panel.setInput(input.withProgress(new RefreshProgress(3, 2184)));
+        assertNotEquals("the groups have their names", before, window.panel.model().list());
     }
 
     private void checkMoves(PagePane.ThinProgress bar)

@@ -6,6 +6,7 @@
 
 package ru.jimmo.edt.sonarq.core.localanalysis;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -19,6 +20,8 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -26,6 +29,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.osgi.util.NLS;
 
 import ru.jimmo.edt.sonarq.core.analysis.Processes;
+import ru.jimmo.edt.sonarq.core.analysis.SecretScrubber;
 // Layering compromise, as in LocalIssueProvider: this "core" package has no NLS facility of its own, but the
 // whole analysis-failure message below (its out-of-memory hint, its exit-code headline and the pointer to the
 // full log) is shown to the user on the view's status line and in the details dialog, so it borrows the UI
@@ -38,8 +42,9 @@ import ru.jimmo.edt.sonarq.ui.Messages;
  * <p>The launcher is invoked directly through {@link ProcessBuilder} (no shell, no {@code -jar}
  * indirection; see {@link BslAnalyzeCommand}). Standard output and error are merged
  * ({@link ProcessBuilder#redirectErrorStream(boolean)}) and pumped to {@code <outputDir>/analyze.log} on
- * a daemon thread, while the calling thread polls {@code process.waitFor} with a short timeout so it can
- * check the monitor for cancellation in between. A cancelled monitor destroys the process and raises
+ * a daemon thread, except for the progress ({@link EngineOutput}), which a monitor that implements
+ * {@link AnalysisProgress} is told, while the calling thread polls {@code process.waitFor} with a short
+ * timeout so it can check the monitor for cancellation in between. A cancelled monitor destroys the process and raises
  * {@link OperationCanceledException}; a non-zero exit raises an {@link IOException} carrying the absolute
  * path to the full log file and the tail of the log (BSL LS itself does not name the offending module, so
  * pointing at the full log is the best we can do). The wait is also wrapped so that an
@@ -136,7 +141,16 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
 
         Process process = start(builder, serverExecutable);
         RunningEngines.add(serverExecutable, process);
-        Thread pump = new Thread(() -> pumpToFile(process, logFile), PUMP_THREAD_NAME);
+        AtomicReference<EngineProgress> last = new AtomicReference<>();
+        Consumer<EngineProgress> listener = progress ->
+        {
+            last.set(progress);
+            if (monitor instanceof AnalysisProgress follower)
+            {
+                follower.analyzed(progress);
+            }
+        };
+        Thread pump = new Thread(() -> pumpToFile(process, logFile, listener), PUMP_THREAD_NAME);
         pump.setDaemon(true);
         pump.start();
 
@@ -164,7 +178,7 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
         int exit = process.exitValue();
         if (exit != 0)
         {
-            throw new IOException(failureMessage(exit, logFile, logContainsOutOfMemory(logFile)));
+            throw new IOException(failureMessage(exit, logFile, logContainsOutOfMemory(logFile), last.get()));
         }
         return outputDir.resolve(SARIF_FILE_NAME);
     }
@@ -199,13 +213,16 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
      * @param logFile the merged output log file, not {@code null}
      * @param outOfMemory {@code true} when the log mentions an {@code OutOfMemoryError}, which prepends the
      *     actionable heap hint
+     * @param last the last progress, which is not in the log, or {@code null} when there was none
      * @return the failure message, never {@code null}
      */
-    static String failureMessage(int exit, Path logFile, boolean outOfMemory)
+    static String failureMessage(int exit, Path logFile, boolean outOfMemory, EngineProgress last)
     {
         String hint = outOfMemory ? Messages.LocalAnalysis_OutOfMemory + System.lineSeparator() : EMPTY;
+        String checked = last == null ? EMPTY : NLS.bind(Messages.LocalAnalysis_Checked, Integer.valueOf(last.done()),
+            Integer.valueOf(last.total())) + System.lineSeparator();
         return hint + NLS.bind(Messages.LocalAnalysis_ExitCode, Integer.valueOf(exit)) + System.lineSeparator()
-            + NLS.bind(Messages.LocalAnalysis_FullLog, logFile.toAbsolutePath()) + System.lineSeparator()
+            + checked + NLS.bind(Messages.LocalAnalysis_FullLog, logFile.toAbsolutePath()) + System.lineSeparator()
             + tailLog(logFile);
     }
 
@@ -241,18 +258,27 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
      *
      * @param process the running process, not {@code null}
      * @param logFile the file to write the merged output to, not {@code null}
+     * @param listener gets the progress, which is not written, not {@code null}
      */
-    private static void pumpToFile(Process process, Path logFile)
+    private static void pumpToFile(Process process, Path logFile, Consumer<EngineProgress> listener)
     {
         try (InputStream in = process.getInputStream();
-            OutputStream out = Files.newOutputStream(logFile))
+            OutputStream out = new BufferedOutputStream(Files.newOutputStream(logFile)))
         {
-            byte[] buffer = new byte[CHUNK_SIZE];
-            int read = in.read(buffer);
-            while (read >= 0)
+            EngineOutput output = new EngineOutput(out, listener);
+            try
             {
-                out.write(buffer, 0, read);
-                read = in.read(buffer);
+                byte[] buffer = new byte[CHUNK_SIZE];
+                int read = in.read(buffer);
+                while (read >= 0)
+                {
+                    output.write(buffer, read);
+                    read = in.read(buffer);
+                }
+            }
+            finally
+            {
+                output.end();
             }
         }
         catch (IOException e)
@@ -332,16 +358,18 @@ public final class ProcessAnalyzeRunner implements AnalyzeRunner
     }
 
     /**
-     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window.
+     * Keeps the last {@value #LOG_TAIL_LINES} lines of a decoded tail window that are not blank, without credentials:
+     * the text gets into messages and into the error log.
      *
      * @param tail the decoded tail window, not {@code null}
      * @return the last lines, joined with the platform line separator, never {@code null}
      */
     private static String lastLines(String tail)
     {
-        List<String> lines = tail.lines().toList();
+        List<String> lines = tail.lines()
+            .filter(line -> !line.isBlank() && !SecretScrubber.isOptionsEcho(line)).toList();
         int from = Math.max(0, lines.size() - LOG_TAIL_LINES);
-        return String.join(System.lineSeparator(), lines.subList(from, lines.size()));
+        return SecretScrubber.scrub(String.join(System.lineSeparator(), lines.subList(from, lines.size())));
     }
 
     /**

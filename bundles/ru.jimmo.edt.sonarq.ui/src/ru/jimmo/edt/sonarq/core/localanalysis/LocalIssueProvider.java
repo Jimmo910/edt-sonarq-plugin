@@ -287,8 +287,9 @@ public final class LocalIssueProvider
     /**
      * Starts indeterminate progress reporting for one {@link #fetchIssues} call, best-effort.
      *
-     * <p>The BSL Language Server CLI reports no per-file progress, so any fixed total this class could pick
-     * would be fake: an earlier version reported a two-step total and called {@code worked(1)} after the
+     * <p>The number of files is known only minutes later, when the engine has read the metadata, and not every
+     * engine tells it; a monitor that wants it implements {@link AnalysisProgress}. So any fixed total this class
+     * could pick would be fake: an earlier version reported a two-step total and called {@code worked(1)} after the
      * "preparing the engine" phase, which left the Progress view bar frozen at a misleading 50% for the
      * entire "analyzing sources" phase (issue #4). {@link IProgressMonitor#UNKNOWN} makes the platform render
      * an animated, indeterminate bar instead, so {@link #fetchIssues} must never call {@code worked(...)} on

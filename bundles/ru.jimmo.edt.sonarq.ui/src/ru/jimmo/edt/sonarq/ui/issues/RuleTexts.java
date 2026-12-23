@@ -24,6 +24,14 @@ public interface RuleTexts
     Optional<DiagnosticsCatalog.Entry> find(String rule);
 
     /**
+     * @return another object as soon as other texts are found, never {@code null}
+     */
+    default Object revision()
+    {
+        return this;
+    }
+
+    /**
      * @param entries the local catalogue, not {@code null}
      * @return the texts of the catalogue, never {@code null}
      */
