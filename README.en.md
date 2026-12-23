@@ -198,6 +198,10 @@ through the menu was not tried. In a copy of EDT with this file added the plugin
    downloaded zip, select the **SonarQ in EDT** feature, and finish the wizard.
 3. Restart EDT when prompted.
 
+During the installation EDT may show two prompts in English. "Trust Authorities" may ask about `https://code.1c.ai`,
+which is 1C's own update site and not part of this plugin. "Trust Artifacts" warns that the plugin is not signed; in
+both prompts the "Trust Selected" button becomes active only after you tick the box.
+
 **From the command line** (p2 director) — for scripted / unattended installs:
 
 ```
