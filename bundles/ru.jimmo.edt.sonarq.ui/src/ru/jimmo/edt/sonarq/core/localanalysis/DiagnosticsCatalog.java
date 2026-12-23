@@ -36,6 +36,12 @@ public final class DiagnosticsCatalog
 
     private static final String NAME_MEMBER = "name"; //$NON-NLS-1$
 
+    /**
+     * A line of its own that opens and closes a listing in {@link Entry#description()}: the plain text keeps no other
+     * markup, and code cannot be told from prose by its look.
+     */
+    public static final String CODE_FENCE = "```"; //$NON-NLS-1$
+
     private static final String DESCRIPTION_MEMBER = "description"; //$NON-NLS-1$
 
     private static final String EMPTY = ""; //$NON-NLS-1$

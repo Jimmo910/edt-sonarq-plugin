@@ -197,4 +197,14 @@ public class MarkdownHtmlTest
         assertFalse(html.contains("<script>"));
         assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     }
+
+    @Test
+    public void threeBackticksAroundAWordAtTheStartOfALineDoNotOpenACodeBlock()
+    {
+        String html = MarkdownHtml.toHtml("```Перейти``` мешает читать.\\nДальше."); //$NON-NLS-1$
+
+        assertFalse(html.contains("<pre>")); //$NON-NLS-1$
+        assertTrue(html.contains("Перейти")); //$NON-NLS-1$
+        assertTrue(html.contains("Дальше.")); //$NON-NLS-1$
+    }
 }
