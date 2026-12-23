@@ -2,9 +2,9 @@
 name: Update site
 
 on:
-  # A release published by a person. release.yml calls this workflow itself.
+  # A release published, promoted from a pre-release or withdrawn by a person. release.yml calls this workflow itself.
   release:
-    types: [ published ]
+    types: [ released, unpublished ]
   workflow_call:
   workflow_dispatch:
 
