@@ -159,6 +159,9 @@ public class SessionViewMapperTest
             BindingProposal.undecided(BindingConfidence.NONE, List.of(), List.of("trade"));
         ConnectionStatus missing = connection(binding(BindingState.Kind.NONE, nothing, FailureKind.NOT_FOUND));
         assertEquals(Kind.MISSING, missing.kind());
+        BindingProposal unsearched = BindingProposal.undecided(BindingConfidence.NONE, List.of(), List.of());
+        assertEquals("the server was not asked before", Kind.FAILED,
+            connection(binding(BindingState.Kind.NONE, unsearched, FailureKind.NOT_FOUND)).kind());
         assertEquals("the search itself was not answered: the address is wrong", Kind.FAILED,
             connection(binding(BindingState.Kind.NONE, null, FailureKind.NOT_FOUND)).kind());
     }

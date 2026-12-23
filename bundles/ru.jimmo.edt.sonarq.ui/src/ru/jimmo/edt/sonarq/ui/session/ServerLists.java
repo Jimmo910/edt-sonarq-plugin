@@ -410,6 +410,9 @@ final class ServerLists
         ScopeState next = scope.withChoice(current.inputs.choice()).with(capabilities, resolution);
         if (layers.isEmpty() || scope.hasListsOf(next.scope()))
         {
+            // The chosen branch may be gone from the server; then the header must not go on naming it.
+            scope = next;
+            list = list.loading(0, 0, otherScope(current));
             use(next);
         }
         else

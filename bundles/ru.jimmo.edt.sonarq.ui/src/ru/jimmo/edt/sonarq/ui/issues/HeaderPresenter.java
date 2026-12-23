@@ -130,12 +130,16 @@ final class HeaderPresenter
     /** Another branch or merge request than the shown one is being loaded. */
     private static State loadingOther(ScopeOption scope, RefreshProgress progress)
     {
-        boolean request = scope.mergeRequest() != null;
-        String text = request ? IssuesMessages.format(IssuesMessages.State_LoadingRequest, scope.mergeRequest())
-            : IssuesMessages.format(IssuesMessages.State_LoadingBranch, scope.name());
-        return new State(Dot.BUSY, progress.total() <= 0 ? text
-            : IssuesMessages.format(IssuesMessages.State_LoadingScopeOf, text, progress.loaded(), progress.total()),
-            request ? text : IssuesMessages.State_LoadingBranchShort);
+        if (scope.mergeRequest() != null)
+        {
+            // First comes the whole list of its branch, so the numbers are not those of the merge request.
+            String request = IssuesMessages.format(IssuesMessages.State_LoadingRequest, scope.mergeRequest());
+            return new State(Dot.BUSY, request, request);
+        }
+        String branch = IssuesMessages.format(IssuesMessages.State_LoadingBranch, scope.name());
+        return new State(Dot.BUSY, progress.total() <= 0 ? branch
+            : IssuesMessages.format(IssuesMessages.State_LoadingScopeOf, branch, progress.loaded(), progress.total()),
+            IssuesMessages.State_LoadingBranchShort);
     }
 
     private State withoutServer(ViewInput input)

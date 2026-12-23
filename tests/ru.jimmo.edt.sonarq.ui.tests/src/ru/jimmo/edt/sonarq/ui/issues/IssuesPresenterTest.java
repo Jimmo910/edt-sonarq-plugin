@@ -123,8 +123,10 @@ public class IssuesPresenterTest
         assertEquals("Загружаем ветку", branch.shortState());
         assertEquals("the shown list is still the old one", "Merge request 147: Остатки по складам",
             branch.scope());
+        assertEquals("Загружаем ветку release: 2100 из 4560",
+            loading(4560, ScopeOption.branch("b", "release")).state());
         HeaderModel request = loading(4560, ScopeOption.mergeRequest("r", "113", "113"));
-        assertEquals("Загружаем MR 113: 2100 из 4560", request.state());
+        assertEquals("the numbers may be those of its branch", "Загружаем MR 113", request.state());
         assertEquals("Загружаем MR 113", request.shortState());
     }
 

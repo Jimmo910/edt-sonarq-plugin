@@ -153,9 +153,10 @@ public final class SessionViewMapper
 
     private static ConnectionStatus notFound(BindingState binding)
     {
-        if (binding.failure() == FailureKind.NOT_FOUND && binding.proposal() != null)
+        if (binding.failure() == FailureKind.NOT_FOUND && binding.proposal() != null
+            && !binding.proposal().searchedNames().isEmpty())
         {
-            // The search got its answer from this address, so it is the key the user chose that is wrong.
+            // The server answered the search at this address, so it is the key the user chose that is wrong.
             return ConnectionStatus.failed(ConnectionStatus.Kind.MISSING,
                 ServerFailureMessages.headline(FailureKind.NOT_FOUND, binding.subject()));
         }

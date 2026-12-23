@@ -137,6 +137,9 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
 
     private Reveal reveal;
 
+    /** What had the focus when the issue to reveal had to be waited for, or {@code null}. */
+    private Control waitingFocus;
+
     @Override
     public void createPartControl(Composite parent)
     {
@@ -539,6 +542,7 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
         }
         Reveal wanted = new Reveal(file.getProjectRelativePath().toString(), issueKey);
         reveal = wanted;
+        waitingFocus = null;
         display.timerExec(REVEAL_WAIT, () ->
         {
             if (reveal == wanted)
@@ -547,6 +551,11 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
             }
         });
         follow();
+        if (reveal != null && isActivePart())
+        {
+            panel.setFocus();
+            waitingFocus = display.getFocusControl();
+        }
         return reveal == null;
     }
 
@@ -571,10 +580,18 @@ public final class IssuesView extends ViewPart implements IssueRevealTarget
     /** The view got the focus before it had the list, but the user may be typing somewhere else by now. */
     private void focusList()
     {
-        if (getSite().getPage().getActivePart() == this)
+        boolean moved = waitingFocus != null && !waitingFocus.isDisposed() && waitingFocus.isVisible()
+            && display.getFocusControl() != waitingFocus;
+        waitingFocus = null;
+        if (!moved && isActivePart())
         {
             panel.setFocus();
         }
+    }
+
+    private boolean isActivePart()
+    {
+        return getSite().getPage().getActivePart() == this;
     }
 
     /**

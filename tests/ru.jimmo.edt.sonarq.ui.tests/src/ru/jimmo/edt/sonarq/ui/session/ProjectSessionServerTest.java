@@ -393,6 +393,24 @@ public class ProjectSessionServerTest
     }
 
     @Test
+    public void aChosenBranchThatIsGoneIsNotNamedAnyLonger()
+    {
+        chooseNext();
+        kit.sonar.branches.remove("next");
+        List<ScopeChoice> loading = new ArrayList<>();
+        kit.session.addListener((state, issues) ->
+        {
+            if (state.list().isLoading() && state.scope().choice() != null)
+            {
+                loading.add(state.list().progress().scope());
+            }
+        });
+        kit.scheduler.run();
+        assertFalse(loading.isEmpty());
+        assertTrue(loading.stream().allMatch(Objects::isNull));
+    }
+
+    @Test
     public void aCancelledChangeOfTheBranchLeavesTheEarlierOneWithItsList()
     {
         chooseNext();
