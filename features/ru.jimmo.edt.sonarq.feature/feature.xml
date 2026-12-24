@@ -3,7 +3,7 @@
 <feature
       id="ru.jimmo.edt.sonarq.feature"
       label="%featureName"
-      version="1.0.1.qualifier"
+      version="1.0.2.qualifier"
       provider-name="%providerName">
 
    <description>
@@ -22,7 +22,7 @@
          id="ru.jimmo.edt.sonarq.ui"
          download-size="0"
          install-size="0"
-         version="1.0.1.qualifier"
+         version="1.0.2.qualifier"
          unpack="false"/>
 
 </feature>
