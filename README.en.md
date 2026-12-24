@@ -216,7 +216,7 @@ To update the plugin, open `Help` → `Install New Software…` and follow the `
 During the installation EDT may show two prompts in English. "Trust Authorities" may ask about `https://code.1c.ai`,
 which is 1C's own update site and not part of this plugin. With the update site the same prompt may also list
 `https://jimmo910.github.io`, the site of this plugin. "Trust Artifacts" warns that the plugin is not signed; in
-both prompts the "Trust Selected" button becomes active only after you tick the box.
+both prompts the "Trust Selected" button becomes active only after you tick every row.
 
 **From the command line** (p2 director) — for scripted / unattended installs:
 
