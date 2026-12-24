@@ -49,6 +49,9 @@ project. The Configuration Problems view of EDT does not show them.
 
 *The hover in the editor: the description of the rule, suppression and the way to the list.*
 
+Where EDT has a message of its own on the same text, its hover is shown, because it offers quick fixes. The SonarQube
+issue stays in the list, and the icon in the ruler shows its message as well.
+
 To suppress a false positive, choose Suppress in the context menu or in the hover. The plugin puts the comments
 `// BSLLS:<Rule>-off` and `// BSLLS:<Rule>-on` around the code. Both BSL Language Server and the BSL plugin for
 SonarQube understand them.
