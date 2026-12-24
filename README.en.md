@@ -213,10 +213,10 @@ To update the plugin, open `Help` → `Install New Software…` and follow the `
    downloaded zip, select the **SonarQ in EDT** feature, and finish the wizard.
 3. Restart EDT when prompted.
 
-During the installation EDT may show two prompts in English. "Trust Authorities" may ask about `https://code.1c.ai`,
-which is 1C's own update site and not part of this plugin. With the update site the same prompt may also list
-`https://jimmo910.github.io`, the site of this plugin. "Trust Artifacts" warns that the plugin is not signed; in
-both prompts the "Trust Selected" button becomes active only after you tick every row.
+During the installation EDT may show two prompts in English. "Trust Authorities" asks whether to trust the sites:
+`https://code.1c.ai` (1C's own update site, not part of this plugin) and `https://jimmo910.github.io` (the site of this
+plugin). When both are listed, "Trust Selected" becomes active only after you tick both. "Trust Artifacts" warns that
+the plugin is not signed: tick the rows `ru.jimmo.edt.sonarq`.
 
 **From the command line** (p2 director) — for scripted / unattended installs:
 
